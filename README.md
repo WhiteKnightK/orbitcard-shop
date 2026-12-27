@@ -4,7 +4,7 @@
 
 > **小白 10 分钟全自动开店教程（AI + EGO 浏览器）**：查看 [TUTORIAL.md](./TUTORIAL.md)
 >
-> **快捷入口**：[Orbitcard 上游注册](https://orbitcard.cc/register/4BMZHFM8FS) · [码支付收款注册](https://mzf.net.cn/r/Z62S0) · [币安买 U 注册（邀请码 `GRO_28502_7WL0S`）](https://www.binance.com/join?ref=GRO_28502_7WL0S) · [EGO 浏览器下载](https://lite.ego.app/)
+> **快捷入口**：[薄荷云 ¥8.8/月 服务器](https://www.boheidc.cn/aff/AVLAPHHO) · [Orbitcard 上游注册](https://orbitcard.cc/register/4BMZHFM8FS) · [码支付收款注册](https://mzf.net.cn/r/Z62S0) · [币安买 U 注册（邀请码 `GRO_28502_7WL0S`）](https://www.binance.com/join?ref=GRO_28502_7WL0S) · [EGO 浏览器下载](https://lite.ego.app/)
 
 ## 核心能力
 
