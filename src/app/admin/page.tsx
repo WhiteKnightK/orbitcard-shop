@@ -1,0 +1,2854 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  BarChart3,
+  BellRing,
+  Check,
+  Copy,
+  CreditCard,
+  Download,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  Lock,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Send,
+  Settings,
+  ShoppingBag,
+  Tags,
+  Ticket,
+  TrendingUp,
+  Users,
+  Wallet,
+  X,
+  XCircle,
+} from "lucide-react";
+import { SERVICE_META } from "@/lib/catalog";
+import {
+  AdminOrderRecord,
+  OrderStatus,
+  PaymentMethod,
+  PlanItem,
+  RedeemCodeRecord,
+  RedeemCodeStatus,
+  ServiceCode,
+} from "@/types/subscription";
+
+type AdminSection =
+  | "overview"
+  | "orders"
+  | "codes"
+  | "pricing"
+  | "support"
+  | "settings";
+
+interface DailyMetricRow {
+  date: string;
+  uv: number;
+  pv: number;
+  ordersTotal: number;
+  ordersPaid: number;
+  ordersSucceeded: number;
+  ordersFailed: number;
+  directCount: number;
+  redeemCount: number;
+  revenueCny: number;
+  costCny: number;
+  profitCny: number;
+}
+
+interface PlanInterestRow {
+  serviceCode: string;
+  planType: string;
+  planName: string;
+  views: number;
+  uniqueViewers: number;
+  ordersPaid: number;
+  ordersSucceeded: number;
+  revenueCny: number;
+  profitCny: number;
+}
+
+interface DashboardPayload {
+  windowDays: number;
+  fxRate: number;
+  isDefaultPassword: boolean;
+  today: DailyMetricRow;
+  allTime: {
+    uv: number;
+    pv: number;
+    ordersTotal: number;
+    ordersPaid: number;
+    ordersSucceeded: number;
+    ordersFailed: number;
+    revenueCny: number;
+    costCny: number;
+    profitCny: number;
+  };
+  redeemSummary: {
+    total: number;
+    unused: number;
+    used: number;
+    disabled: number;
+  };
+  daily: DailyMetricRow[];
+  planBreakdown: PlanInterestRow[];
+  upstream: {
+    configured: boolean;
+    connected: boolean;
+    availableBalance?: string;
+    totalBalance?: string;
+    activeCardCount?: number;
+    error?: string;
+  };
+}
+
+interface SupportSessionSummary {
+  sessionId: string;
+  lastMessage: string;
+  lastSender: "visitor" | "admin";
+  lastAt: string;
+  orderNo?: string;
+  messageCount: number;
+  unreadByAdmin: number;
+}
+
+interface SupportMessageItem {
+  id: number;
+  sessionId: string;
+  sender: "visitor" | "admin";
+  content: string;
+  orderNo?: string;
+  createdAt: string;
+}
+
+interface SiteContactItem {
+  id: string;
+  label: string;
+  value: string;
+  note?: string;
+}
+
+interface AdminSettingsPayload {
+  fxRate: number;
+  priceOverrides: Record<string, number>;
+  plans: PlanItem[];
+  pushPlus: {
+    enabled: boolean;
+    recipients: number;
+  };
+  epay: {
+    configured: boolean;
+    apiUrl: string;
+    pid: string;
+    hasKey: boolean;
+    maskedKey: string;
+    siteBaseUrl: string;
+  };
+  contacts: SiteContactItem[];
+  payment: {
+    provider: string;
+    allowMockPayment: boolean;
+    webhookSecretConfigured: boolean;
+    webhookEndpoint: string;
+  };
+  orbitcard: {
+    configured: boolean;
+    baseUrl: string;
+    autoCreateCard: boolean;
+    maxAutoCards: number;
+    fxBuffer: number;
+  };
+}
+
+const ORDER_STATUS_BADGE: Record<OrderStatus, { label: string; cls: string }> = {
+  pending_payment: { label: "待支付", cls: "bg-neutral-100 text-neutral-700" },
+  queued: { label: "排队中", cls: "bg-neutral-100 text-neutral-700" },
+  processing: { label: "开通中", cls: "bg-[#141915] text-white" },
+  awaiting_captcha: { label: "待验证", cls: "bg-neutral-200 text-[#141915]" },
+  captcha_submitted: { label: "已提交验证", cls: "bg-[#141915] text-white" },
+  succeeded: { label: "成功", cls: "bg-emerald-50 text-emerald-700" },
+  failed: { label: "失败", cls: "bg-neutral-100 text-neutral-500 line-through" },
+};
+
+const CODE_STATUS_BADGE: Record<
+  RedeemCodeStatus,
+  { label: string; cls: string }
+> = {
+  unused: { label: "未使用", cls: "bg-emerald-50 text-emerald-700" },
+  used: { label: "已核销", cls: "bg-[#141915] text-white" },
+  disabled: { label: "已作废", cls: "bg-neutral-100 text-neutral-500" },
+};
+
+const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = {
+  overview: {
+    title: "数据概览",
+    subtitle: "每日访问流量、跑单量、成本与毛利核心指标",
+  },
+  orders: {
+    title: "订单管理",
+    subtitle: "查看全部直付与卡密订单，核对单笔利润与上游状态",
+  },
+  codes: {
+    title: "卡密发卡",
+    subtitle: "按账号类型、套餐与地区批量生成、导出与管理兑换码",
+  },
+  pricing: {
+    title: "商品定价",
+    subtitle: "在线调整各平台套餐与地区人民币售价，保存后前台实时生效",
+  },
+  support: {
+    title: "在线客服",
+    subtitle: "实时回复前台访客留言，收发消息自动触发 PushPlus 推送",
+  },
+  settings: {
+    title: "系统设置",
+    subtitle: "PushPlus 微信推送、记账汇率、支付 Hook 与上游通道配置",
+  },
+};
+
+// 【功能】标准侧边栏架构的 AI 代充运营管理后台
+export default function AdminPage() {
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [isDefaultPassword, setIsDefaultPassword] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
+  const [section, setSection] = useState<AdminSection>("overview");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [days, setDays] = useState<number>(7);
+  const [loadingData, setLoadingData] = useState(false);
+
+  const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
+  const [orders, setOrders] = useState<AdminOrderRecord[]>([]);
+  const [codes, setCodes] = useState<RedeemCodeRecord[]>([]);
+  const [settingsData, setSettingsData] = useState<AdminSettingsPayload | null>(
+    null
+  );
+
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = useState<
+    OrderStatus | "all"
+  >("all");
+  const [orderMethodFilter, setOrderMethodFilter] = useState<
+    PaymentMethod | "all"
+  >("all");
+  const [syncingOrderNo, setSyncingOrderNo] = useState<string | null>(null);
+
+  const [codeStatusFilter, setCodeStatusFilter] = useState<
+    RedeemCodeStatus | "all"
+  >("all");
+  const [codeSearch, setCodeSearch] = useState("");
+  const [genService, setGenService] = useState<ServiceCode>("chatgpt");
+  const [genPlanType, setGenPlanType] = useState<string>("gpt-plus");
+  const [genRegion, setGenRegion] = useState<string>("PH");
+  const [genSeats, setGenSeats] = useState<number>(2);
+  const [genPrice, setGenPrice] = useState<string>("138");
+  const [genQty, setGenQty] = useState<number>(5);
+  const [genNote, setGenNote] = useState<string>("");
+  const [generating, setGenerating] = useState(false);
+  const [lastGeneratedCodes, setLastGeneratedCodes] = useState<
+    RedeemCodeRecord[]
+  >([]);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [pricingServiceFilter, setPricingServiceFilter] =
+    useState<ServiceCode>("chatgpt");
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [savingPricing, setSavingPricing] = useState(false);
+  const [pricingSavedHint, setPricingSavedHint] = useState<string | null>(null);
+
+  const [fxRateDraft, setFxRateDraft] = useState<string>("7.25");
+  const [savingFxRate, setSavingFxRate] = useState(false);
+  const [fxSavedHint, setFxSavedHint] = useState<string | null>(null);
+  const [savingPushPlus, setSavingPushPlus] = useState(false);
+  const [testingPushPlus, setTestingPushPlus] = useState(false);
+  const [pushTestHint, setPushTestHint] = useState<string | null>(null);
+
+  const [epayApiUrl, setEpayApiUrl] = useState("");
+  const [epayPid, setEpayPid] = useState("");
+  const [epayKey, setEpayKey] = useState("");
+  const [epaySiteBaseUrl, setEpaySiteBaseUrl] = useState("");
+  const [savingEpay, setSavingEpay] = useState(false);
+  const [epaySavedHint, setEpaySavedHint] = useState<string | null>(null);
+
+  const [contactsDraft, setContactsDraft] = useState<SiteContactItem[]>([]);
+  const [newContactLabel, setNewContactLabel] = useState("");
+  const [newContactValue, setNewContactValue] = useState("");
+  const [newContactNote, setNewContactNote] = useState("");
+  const [savingContacts, setSavingContacts] = useState(false);
+  const [contactsSavedHint, setContactsSavedHint] = useState<string | null>(
+    null
+  );
+
+  const [supportSessions, setSupportSessions] = useState<
+    SupportSessionSummary[]
+  >([]);
+  const [unreadSupport, setUnreadSupport] = useState<number>(0);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>(
+    []
+  );
+  const [replyInput, setReplyInput] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+
+  const effectivePlans = useMemo(
+    () => settingsData?.plans ?? [],
+    [settingsData]
+  );
+
+  const servicePlans = useMemo(
+    () => effectivePlans.filter((p) => p.serviceCode === genService),
+    [effectivePlans, genService]
+  );
+
+  const selectedGenPlan = useMemo(
+    () => servicePlans.find((p) => p.type === genPlanType) ?? servicePlans[0],
+    [servicePlans, genPlanType]
+  );
+
+  const pricingPlans = useMemo(
+    () => effectivePlans.filter((p) => p.serviceCode === pricingServiceFilter),
+    [effectivePlans, pricingServiceFilter]
+  );
+
+  const handleSelectGenService = (svc: ServiceCode) => {
+    setGenService(svc);
+    const first = effectivePlans.find((p) => p.serviceCode === svc);
+    if (first) {
+      setGenPlanType(first.type);
+      const defReg = first.regions.find((r) => r.default) ?? first.regions[0];
+      if (defReg) {
+        setGenRegion(defReg.code);
+        setGenPrice(String(defReg.priceCny));
+      }
+    }
+  };
+
+  const handleSelectGenPlan = (planType: string) => {
+    setGenPlanType(planType);
+    const plan = effectivePlans.find((p) => p.type === planType);
+    if (plan) {
+      const defReg = plan.regions.find((r) => r.default) ?? plan.regions[0];
+      if (defReg) {
+        setGenRegion(defReg.code);
+        const total = plan.requiresSeatQuantity
+          ? defReg.priceCny * genSeats
+          : defReg.priceCny;
+        setGenPrice(String(total));
+      }
+    }
+  };
+
+  const handleSelectGenRegion = (regionCode: string) => {
+    setGenRegion(regionCode);
+    if (!selectedGenPlan) return;
+    const reg = selectedGenPlan.regions.find((r) => r.code === regionCode);
+    const unit = reg?.priceCny ?? selectedGenPlan.basePriceCny;
+    const total = selectedGenPlan.requiresSeatQuantity ? unit * genSeats : unit;
+    setGenPrice(String(total));
+  };
+
+  const loadDashboard = useCallback(
+    async (windowDays = days) => {
+      try {
+        const res = await fetch(`/api/admin/dashboard?days=${windowDays}`, {
+          cache: "no-store",
+        });
+        if (res.status === 401) {
+          setAuthenticated(false);
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as DashboardPayload;
+          setDashboard(data);
+          setIsDefaultPassword(data.isDefaultPassword);
+        }
+      } catch {
+        // Ignore transient network error
+      }
+    },
+    [days]
+  );
+
+  const loadOrders = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (orderStatusFilter !== "all") params.set("status", orderStatusFilter);
+      if (orderMethodFilter !== "all")
+        params.set("paymentMethod", orderMethodFilter);
+      if (orderSearch.trim()) params.set("q", orderSearch.trim());
+      const res = await fetch(`/api/admin/orders?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as { orders: AdminOrderRecord[] };
+        setOrders(data.orders || []);
+      }
+    } catch {
+      // Ignore transient network error
+    }
+  }, [orderStatusFilter, orderMethodFilter, orderSearch]);
+
+  const loadCodes = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (codeStatusFilter !== "all") params.set("status", codeStatusFilter);
+      if (codeSearch.trim()) params.set("q", codeSearch.trim());
+      const res = await fetch(`/api/admin/redeem-codes?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as { codes: RedeemCodeRecord[] };
+        setCodes(data.codes || []);
+      }
+    } catch {
+      // Ignore transient network error
+    }
+  }, [codeStatusFilter, codeSearch]);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/settings", { cache: "no-store" });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as AdminSettingsPayload;
+        setSettingsData(data);
+        setFxRateDraft(String(data.fxRate));
+        setEpayApiUrl(data.epay?.apiUrl || "");
+        setEpayPid(data.epay?.pid || "");
+        setEpaySiteBaseUrl(data.epay?.siteBaseUrl || "");
+        setContactsDraft(data.contacts || []);
+      }
+    } catch {
+      // Ignore transient network error
+    }
+  }, []);
+
+  const loadSupportSessions = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/support", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          sessions?: SupportSessionSummary[];
+          unreadTotal?: number;
+        };
+        setSupportSessions(data.sessions || []);
+        setUnreadSupport(Number(data.unreadTotal || 0));
+      }
+    } catch {
+      // Ignore transient network error
+    }
+  }, []);
+
+  const loadSessionMessages = useCallback(async (sessionId: string) => {
+    try {
+      const res = await fetch(
+        `/api/admin/support?sessionId=${encodeURIComponent(sessionId)}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          messages?: SupportMessageItem[];
+          unreadTotal?: number;
+        };
+        setSupportMessages(data.messages || []);
+        setUnreadSupport(Number(data.unreadTotal || 0));
+        setSupportSessions((prev) =>
+          prev.map((s) =>
+            s.sessionId === sessionId ? { ...s, unreadByAdmin: 0 } : s
+          )
+        );
+      }
+    } catch {
+      // Ignore transient network error
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    setLoadingData(true);
+    try {
+      await Promise.all([
+        loadDashboard(days),
+        loadOrders(),
+        loadCodes(),
+        loadSettings(),
+        loadSupportSessions(),
+      ]);
+      if (activeSessionId) {
+        await loadSessionMessages(activeSessionId);
+      }
+    } finally {
+      setLoadingData(false);
+    }
+  }, [
+    days,
+    activeSessionId,
+    loadDashboard,
+    loadOrders,
+    loadCodes,
+    loadSettings,
+    loadSupportSessions,
+    loadSessionMessages,
+  ]);
+
+  useEffect(() => {
+    fetch("/api/admin/auth", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((data: { authenticated?: boolean; isDefaultPassword?: boolean }) => {
+        setAuthenticated(Boolean(data.authenticated));
+        setIsDefaultPassword(Boolean(data.isDefaultPassword));
+      })
+      .catch(() => {
+        setAuthenticated(false);
+      })
+      .finally(() => setAuthLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (authenticated) {
+      void refreshAll();
+    }
+  }, [authenticated, refreshAll]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: passwordInput }),
+      });
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        isDefaultPassword?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.authenticated) {
+        setAuthError(data.error || "密码错误");
+        return;
+      }
+      setAuthenticated(true);
+      setIsDefaultPassword(Boolean(data.isDefaultPassword));
+      setPasswordInput("");
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/admin/auth", { method: "DELETE" });
+    setAuthenticated(false);
+    setDashboard(null);
+  };
+
+  const handleGenerateCodes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedGenPlan) return;
+    setGenerating(true);
+    try {
+      const res = await fetch("/api/admin/redeem-codes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serviceCode: genService,
+          planType: selectedGenPlan.type,
+          paymentRegion: genRegion,
+          seatQuantity: selectedGenPlan.requiresSeatQuantity
+            ? genSeats
+            : undefined,
+          priceCny: Number(genPrice || 0),
+          quantity: genQty,
+          note: genNote.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        codes?: RedeemCodeRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.codes) {
+        alert(data.error || "生成卡密失败");
+        return;
+      }
+      setLastGeneratedCodes(data.codes);
+      await Promise.all([loadCodes(), loadDashboard(days)]);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleUpdateCodeStatus = async (
+    code: string,
+    status: RedeemCodeStatus
+  ) => {
+    const res = await fetch("/api/admin/redeem-codes", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, status }),
+    });
+    if (res.ok) {
+      await Promise.all([loadCodes(), loadDashboard(days)]);
+    }
+  };
+
+  const handleExportUnusedCodesTxt = () => {
+    const unused = codes.filter((c) => c.status === "unused");
+    if (unused.length === 0) {
+      alert("当前列表中没有未使用的卡密可导出");
+      return;
+    }
+    const content = unused.map((c) => c.code).join("\n");
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `redeem-codes-unused-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportOrdersCsv = () => {
+    if (orders.length === 0) {
+      alert("暂无订单可导出");
+      return;
+    }
+    const header = [
+      "订单号",
+      "时间",
+      "平台",
+      "套餐",
+      "地区",
+      "支付方式",
+      "卡密",
+      "目标账号",
+      "售价(CNY)",
+      "成本(CNY)",
+      "毛利(CNY)",
+      "状态",
+    ];
+    const rows = orders.map((o) => [
+      o.orderNo,
+      o.createdAt,
+      o.serviceCode,
+      o.planName,
+      o.paymentRegion,
+      o.paymentMethod === "redeem_code" ? "卡密兑换" : "平台直付",
+      o.redeemCode || "",
+      o.targetEmail || "",
+      o.amountCny.toFixed(2),
+      o.costCny.toFixed(2),
+      o.status === "succeeded" ? o.profitCny.toFixed(2) : "0.00",
+      o.status,
+    ]);
+    const csv = [header, ...rows]
+      .map((line) =>
+        line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")
+      )
+      .join("\n");
+    const blob = new Blob(["\uFEFF" + csv], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSyncOrder = async (orderNo: string) => {
+    setSyncingOrderNo(orderNo);
+    try {
+      await fetch(`/api/orders/${encodeURIComponent(orderNo)}?force=1`, {
+        cache: "no-store",
+      });
+      await Promise.all([loadOrders(), loadDashboard(days)]);
+    } finally {
+      setSyncingOrderNo(null);
+    }
+  };
+
+  const handleSavePricing = async () => {
+    const entries = Object.entries(priceDrafts);
+    if (entries.length === 0) return;
+    setSavingPricing(true);
+    setPricingSavedHint(null);
+    try {
+      const patch: Record<string, number | null> = {};
+      for (const [key, raw] of entries) {
+        const trimmed = raw.trim();
+        if (trimmed === "") {
+          patch[key] = null;
+        } else {
+          const n = Number(trimmed);
+          if (Number.isFinite(n) && n >= 0) {
+            patch[key] = n;
+          }
+        }
+      }
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ priceOverrides: patch }),
+      });
+      if (res.ok) {
+        setPriceDrafts({});
+        await loadSettings();
+        setPricingSavedHint("定价已保存，前台实时生效");
+        setTimeout(() => setPricingSavedHint(null), 2500);
+      }
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
+  const handleResetPlanPrice = async (planType: string, regionCode: string) => {
+    const key = `${planType}:${regionCode.toUpperCase()}`;
+    const res = await fetch("/api/admin/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ priceOverrides: { [key]: null } }),
+    });
+    if (res.ok) {
+      setPriceDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+      await loadSettings();
+      setPricingSavedHint("已恢复默认定价");
+      setTimeout(() => setPricingSavedHint(null), 2000);
+    }
+  };
+
+  const handleSaveFxRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rate = Number(fxRateDraft);
+    if (!Number.isFinite(rate) || rate <= 0) return;
+    setSavingFxRate(true);
+    setFxSavedHint(null);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fxRate: rate }),
+      });
+      if (res.ok) {
+        await Promise.all([loadSettings(), loadDashboard(days)]);
+        setFxSavedHint("汇率已更新");
+        setTimeout(() => setFxSavedHint(null), 2000);
+      }
+    } finally {
+      setSavingFxRate(false);
+    }
+  };
+
+  const handleSaveEpay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingEpay(true);
+    setEpaySavedHint(null);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          epay: {
+            apiUrl: epayApiUrl.trim(),
+            pid: epayPid.trim(),
+            key: epayKey.trim() || undefined,
+            siteBaseUrl: epaySiteBaseUrl.trim(),
+          },
+        }),
+      });
+      if (res.ok) {
+        setEpayKey("");
+        await loadSettings();
+        setEpaySavedHint("易支付配置已保存并生效");
+        setTimeout(() => setEpaySavedHint(null), 2500);
+      }
+    } finally {
+      setSavingEpay(false);
+    }
+  };
+
+  const handleAddContactAndSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newContactLabel.trim() || !newContactValue.trim()) return;
+    const nextList: SiteContactItem[] = [
+      ...contactsDraft,
+      {
+        id: `c_${Date.now()}`,
+        label: newContactLabel.trim(),
+        value: newContactValue.trim(),
+        note: newContactNote.trim() || undefined,
+      },
+    ];
+    setSavingContacts(true);
+    setContactsSavedHint(null);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contacts: nextList }),
+      });
+      if (res.ok) {
+        setContactsDraft(nextList);
+        setNewContactLabel("");
+        setNewContactValue("");
+        setNewContactNote("");
+        await loadSettings();
+        setContactsSavedHint("已添加并同步至前台");
+        setTimeout(() => setContactsSavedHint(null), 2000);
+      }
+    } finally {
+      setSavingContacts(false);
+    }
+  };
+
+  const handleDeleteContact = async (id: string) => {
+    const nextList = contactsDraft.filter((c) => c.id !== id);
+    setSavingContacts(true);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contacts: nextList }),
+      });
+      if (res.ok) {
+        setContactsDraft(nextList);
+        await loadSettings();
+      }
+    } finally {
+      setSavingContacts(false);
+    }
+  };
+
+  const handleTogglePushPlus = async () => {
+    if (!settingsData?.pushPlus || savingPushPlus) return;
+    setSavingPushPlus(true);
+    setPushTestHint(null);
+    try {
+      const res = await fetch("/api/admin/pushplus", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !settingsData.pushPlus.enabled }),
+      });
+      if (res.ok) {
+        await loadSettings();
+      }
+    } finally {
+      setSavingPushPlus(false);
+    }
+  };
+
+  const handleTestPushPlus = async () => {
+    setTestingPushPlus(true);
+    setPushTestHint(null);
+    try {
+      const res = await fetch("/api/admin/pushplus", { method: "POST" });
+      const data = (await res.json()) as {
+        sent?: number;
+        failed?: number;
+        skipped?: string;
+      };
+      if (data.skipped) {
+        setPushTestHint(`未发送：${data.skipped}`);
+      } else {
+        setPushTestHint(
+          `已发送：成功 ${data.sent ?? 0} / 失败 ${data.failed ?? 0}`
+        );
+      }
+    } finally {
+      setTestingPushPlus(false);
+    }
+  };
+
+  const handleSendAdminReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSessionId || !replyInput.trim() || sendingReply) return;
+    setSendingReply(true);
+    try {
+      const activeSession = supportSessions.find(
+        (s) => s.sessionId === activeSessionId
+      );
+      const res = await fetch("/api/admin/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: activeSessionId,
+          content: replyInput.trim(),
+          orderNo: activeSession?.orderNo,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          message?: SupportMessageItem;
+          unreadTotal?: number;
+        };
+        if (data.message) {
+          setSupportMessages((prev) => [...prev, data.message!]);
+        }
+        if (typeof data.unreadTotal === "number") {
+          setUnreadSupport(data.unreadTotal);
+        }
+        setReplyInput("");
+        await loadSupportSessions();
+      }
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const copyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1600);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const maxDailyPv = useMemo(() => {
+    if (!dashboard) return 1;
+    return Math.max(1, ...dashboard.daily.map((d) => d.pv));
+  }, [dashboard]);
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f5f7f3]">
+        <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f5f7f3] px-4">
+        <div className="w-full max-w-sm rounded-3xl border border-[#e4e9e1] bg-white p-7 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold text-[#141915]">
+                OrbitPay 运营后台
+              </h1>
+              <p className="text-xs text-neutral-500">
+                订单、卡密、定价、客服与推送控制台
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin} className="mt-6 space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-neutral-700">
+                管理员密码
+              </label>
+              <input
+                type="password"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                placeholder="输入 ADMIN_PASSWORD"
+                autoFocus
+                className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3.5 py-2.5 text-sm text-[#141915] outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/15"
+              />
+              {isDefaultPassword && (
+                <p className="mt-1.5 text-[11px] text-neutral-500">
+                  未配置 ADMIN_PASSWORD 时默认开发密码：
+                  <code className="ml-1 rounded bg-[#f0f3ee] px-1.5 py-0.5 font-mono text-[#141915]">
+                    admin123
+                  </code>
+                </p>
+              )}
+            </div>
+
+            {authError && (
+              <div className="rounded-xl border border-neutral-200 bg-neutral-100 px-3 py-2 text-xs text-[#141915]">
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={signingIn || !passwordInput}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#141915] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-60"
+            >
+              {signingIn && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>进入管理后台</span>
+            </button>
+
+            <div className="pt-1 text-center">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-[#141915]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>返回前台充值页</span>
+              </Link>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const navGroups: Array<{
+    group: string;
+    items: Array<{
+      id: AdminSection;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge?: number;
+      badgeGreen?: boolean;
+    }>;
+  }> = [
+    {
+      group: "运营中心",
+      items: [
+        { id: "overview", label: "数据概览", icon: BarChart3 },
+        {
+          id: "orders",
+          label: "订单管理",
+          icon: ShoppingBag,
+          badge: dashboard?.allTime.ordersTotal || undefined,
+        },
+      ],
+    },
+    {
+      group: "商品与发卡",
+      items: [
+        {
+          id: "codes",
+          label: "卡密发卡",
+          icon: Ticket,
+          badge: dashboard?.redeemSummary.unused || undefined,
+        },
+        { id: "pricing", label: "商品定价", icon: Tags },
+      ],
+    },
+    {
+      group: "客服与系统",
+      items: [
+        {
+          id: "support",
+          label: "在线客服",
+          icon: MessageSquare,
+          badge: unreadSupport > 0 ? unreadSupport : undefined,
+          badgeGreen: unreadSupport > 0,
+        },
+        { id: "settings", label: "系统设置", icon: Settings },
+      ],
+    },
+  ];
+
+  const renderSidebarContent = () => (
+    <div className="flex h-full flex-col bg-[#141915] text-white">
+      {/* Brand */}
+      <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-600 text-white font-bold text-sm">
+            O
+          </div>
+          <div>
+            <div className="text-sm font-semibold tracking-tight text-white">
+              OrbitPay Admin
+            </div>
+            <div className="text-[10px] text-neutral-400">
+              AI 自动代充控制台
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          className="rounded-lg p-1 text-neutral-400 hover:bg-white/10 hover:text-white lg:hidden"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Navigation Groups */}
+      <div className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
+        {navGroups.map((group) => (
+          <div key={group.group}>
+            <div className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+              {group.group}
+            </div>
+            <div className="space-y-1">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSection(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                      active
+                        ? "bg-emerald-600 text-white shadow-xs"
+                        : "text-neutral-300 hover:bg-white/8 hover:text-white"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon
+                        className={`h-4 w-4 ${
+                          active ? "text-white" : "text-neutral-400"
+                        }`}
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold tabular-nums ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : item.badgeGreen
+                            ? "bg-emerald-600 text-white"
+                            : "bg-white/10 text-neutral-300"
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Sidebar Footer */}
+      <div className="border-t border-white/10 p-3 space-y-2">
+        <div className="rounded-xl bg-white/5 px-3 py-2.5 text-[11px]">
+          <div className="flex items-center gap-2 text-neutral-300">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                dashboard?.upstream.connected
+                  ? "bg-emerald-400"
+                  : "bg-neutral-500"
+              }`}
+            />
+            <span>
+              {dashboard?.upstream.configured
+                ? dashboard.upstream.connected
+                  ? "Orbitcard 真实通道在线"
+                  : "Orbitcard 连接异常"
+                : "当前为本地演示模式"}
+            </span>
+          </div>
+          <div className="mt-1 text-[10px] text-neutral-500">
+            SQLite · 汇率 1 USD = ¥{dashboard?.fxRate ?? 7.25}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <Link
+            href="/"
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-white/8 px-2.5 py-2 text-[11px] font-medium text-neutral-200 transition hover:bg-white/15"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>前台</span>
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-white/8 px-2.5 py-2 text-[11px] font-medium text-neutral-300 transition hover:bg-white/15 hover:text-white"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>退出</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const meta = SECTION_META[section];
+
+  return (
+    <div className="flex min-h-screen bg-[#f5f7f3] text-[#141915]">
+      {/* Desktop Fixed Sidebar */}
+      <aside className="hidden w-60 shrink-0 lg:fixed lg:inset-y-0 lg:left-0 lg:block">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="w-64 shrink-0 shadow-2xl">
+            {renderSidebarContent()}
+          </div>
+          <div
+            className="flex-1 bg-black/50 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Main Content Shell */}
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-60">
+        {/* Top Header Bar */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#e4e9e1] bg-white/90 px-4 backdrop-blur-md sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-xl border border-[#e4e9e1] p-2 text-neutral-700 hover:bg-neutral-50 lg:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <div>
+              <h1 className="text-base font-semibold text-[#141915]">
+                {meta.title}
+              </h1>
+              <p className="hidden text-[11px] text-neutral-500 sm:block">
+                {meta.subtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={loadingData}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4e9e1] bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loadingData ? "animate-spin" : ""}`}
+              />
+              <span>刷新</span>
+            </button>
+            <Link
+              href="/"
+              className="hidden items-center gap-1.5 rounded-xl bg-[#141915] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-neutral-800 sm:inline-flex"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>打开前台</span>
+            </Link>
+          </div>
+        </header>
+
+        {/* Main Workspace */}
+        <main className="mx-auto w-full max-w-[1240px] flex-1 space-y-6 p-4 sm:p-6">
+          {isDefaultPassword && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#dce4d9] bg-white px-4 py-2.5 text-xs text-neutral-700">
+              <span>
+                安全提示：当前使用默认开发密码{" "}
+                <code className="rounded bg-[#f0f3ee] px-1.5 py-0.5 font-mono text-[#141915]">
+                  admin123
+                </code>
+                ，部署上线前请在环境变量配置{" "}
+                <code className="rounded bg-[#f0f3ee] px-1.5 py-0.5 font-mono text-[#141915]">
+                  ADMIN_PASSWORD
+                </code>
+                。
+              </span>
+              {section !== "settings" && (
+                <button
+                  type="button"
+                  onClick={() => setSection("settings")}
+                  className="text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  查看系统设置 →
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* ==================== 1. OVERVIEW ==================== */}
+          {section === "overview" && dashboard && (
+            <div className="space-y-6">
+              {/* 4 KPI Cards */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                  <div className="flex items-center justify-between text-xs text-neutral-500">
+                    <span>今日访问 (UV / PV)</span>
+                    <Users className="h-4 w-4 text-emerald-600" />
+                  </div>
+                  <div className="mt-2.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-bold tabular-nums">
+                      {dashboard.today.uv}
+                    </span>
+                    <span className="text-xs text-neutral-500">
+                      人 · {dashboard.today.pv} 次浏览
+                    </span>
+                  </div>
+                  <div className="mt-2 text-[11px] text-neutral-400">
+                    累计 {dashboard.allTime.uv} UV / {dashboard.allTime.pv} PV
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                  <div className="flex items-center justify-between text-xs text-neutral-500">
+                    <span>今日跑单（成功 / 已付）</span>
+                    <ShoppingBag className="h-4 w-4 text-emerald-600" />
+                  </div>
+                  <div className="mt-2.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-bold tabular-nums text-emerald-700">
+                      {dashboard.today.ordersSucceeded}
+                    </span>
+                    <span className="text-xs text-neutral-500">
+                      / {dashboard.today.ordersPaid} 单（失败{" "}
+                      {dashboard.today.ordersFailed}）
+                    </span>
+                  </div>
+                  <div className="mt-2 text-[11px] text-neutral-400">
+                    直付 {dashboard.today.directCount} 单 · 卡密{" "}
+                    {dashboard.today.redeemCount} 单
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                  <div className="flex items-center justify-between text-xs text-neutral-500">
+                    <span>今日毛利 / 营收</span>
+                    <TrendingUp className="h-4 w-4 text-emerald-600" />
+                  </div>
+                  <div className="mt-2.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-bold tabular-nums text-emerald-700">
+                      ¥{dashboard.today.profitCny.toFixed(2)}
+                    </span>
+                    <span className="text-xs text-neutral-500">
+                      营收 ¥{dashboard.today.revenueCny.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="mt-2 text-[11px] text-neutral-400">
+                    成本 ¥{dashboard.today.costCny.toFixed(2)} · 累计毛利 ¥
+                    {dashboard.allTime.profitCny.toFixed(2)}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                  <div className="flex items-center justify-between text-xs text-neutral-500">
+                    <span>Orbitcard 通道与库存</span>
+                    <Wallet className="h-4 w-4 text-emerald-600" />
+                  </div>
+                  {dashboard.upstream.configured &&
+                  dashboard.upstream.connected ? (
+                    <>
+                      <div className="mt-2.5 flex items-baseline gap-1.5">
+                        <span className="text-2xl font-bold tabular-nums">
+                          ${dashboard.upstream.availableBalance ?? "0.00"}
+                        </span>
+                        <span className="text-xs text-neutral-500">可用</span>
+                      </div>
+                      <div className="mt-2 text-[11px] text-neutral-400">
+                        活跃卡 {dashboard.upstream.activeCardCount ?? 0} 张 ·
+                        未用卡密 {dashboard.redeemSummary.unused} 张
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mt-2.5 text-base font-semibold text-[#141915]">
+                        {dashboard.upstream.configured
+                          ? "上游连接异常"
+                          : "演示模式（未配密钥）"}
+                      </div>
+                      <div className="mt-2 text-[11px] text-neutral-400">
+                        卡密可用 {dashboard.redeemSummary.unused} / 已核销{" "}
+                        {dashboard.redeemSummary.used}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Trend Bar + Summary Strip */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#141915]">
+                      近 {dashboard.windowDays} 天流量与成交趋势
+                    </h2>
+                    <p className="mt-0.5 text-[11px] text-neutral-500">
+                      累计成交 {dashboard.allTime.ordersSucceeded} 单 · 营收 ¥
+                      {dashboard.allTime.revenueCny.toFixed(2)} · 成本 ¥
+                      {dashboard.allTime.costCny.toFixed(2)} · 毛利{" "}
+                      <strong className="text-emerald-700">
+                        ¥{dashboard.allTime.profitCny.toFixed(2)}
+                      </strong>
+                    </p>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1 rounded-full bg-[#f3f6f1] p-1">
+                    {[7, 14, 30].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          setDays(d);
+                          void loadDashboard(d);
+                        }}
+                        className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                          days === d
+                            ? "bg-[#141915] text-white"
+                            : "text-neutral-600 hover:text-[#141915]"
+                        }`}
+                      >
+                        近 {d} 天
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Lightweight Bar Visualizer */}
+                <div className="mt-5 flex h-28 items-end gap-1.5 border-b border-[#edf1eb] pb-2">
+                  {dashboard.daily.map((row) => {
+                    const barHeightPx =
+                      row.pv > 0
+                        ? Math.max(10, Math.round((row.pv / maxDailyPv) * 82))
+                        : 4;
+                    return (
+                      <div
+                        key={row.date}
+                        title={`${row.date}: ${row.uv} UV / ${row.pv} PV / ${row.ordersSucceeded} 成交 / ¥${row.profitCny.toFixed(2)} 毛利`}
+                        className="group flex flex-1 flex-col items-center justify-end gap-1.5"
+                      >
+                        <div
+                          style={{ height: `${barHeightPx}px` }}
+                          className={`w-full max-w-[32px] rounded-t-lg transition ${
+                            row.ordersSucceeded > 0
+                              ? "bg-emerald-600 group-hover:bg-emerald-700"
+                              : row.pv > 0
+                              ? "bg-[#141915] group-hover:bg-neutral-700"
+                              : "bg-[#e8ede6]"
+                          }`}
+                        />
+                        <span className="text-[9px] font-mono text-neutral-400">
+                          {row.date.slice(5)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex items-center gap-4 text-[10px] text-neutral-500">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-xs bg-emerald-600" />
+                    有成交日期
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-xs bg-[#141915]" />
+                    仅浏览日期
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-xs bg-[#e8ede6]" />
+                    无访问
+                  </span>
+                </div>
+              </section>
+
+              {/* Daily Table + Plan Interest */}
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+                <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-7">
+                  <h2 className="text-sm font-semibold text-[#141915]">
+                    每日跑单与财务明细
+                  </h2>
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[#edf1eb] text-[11px] text-neutral-500">
+                          <th className="pb-2.5 font-medium">日期</th>
+                          <th className="pb-2.5 font-medium">UV / PV</th>
+                          <th className="pb-2.5 font-medium">成功 / 失败</th>
+                          <th className="pb-2.5 font-medium">直付 / 卡密</th>
+                          <th className="pb-2.5 text-right font-medium">营收</th>
+                          <th className="pb-2.5 text-right font-medium">成本</th>
+                          <th className="pb-2.5 text-right font-medium">毛利</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#f2f5f0]">
+                        {[...dashboard.daily].reverse().map((row) => (
+                          <tr key={row.date} className="hover:bg-[#fafcf9]">
+                            <td className="py-2.5 font-mono text-[11px] text-neutral-700">
+                              {row.date}
+                            </td>
+                            <td className="py-2.5 tabular-nums text-neutral-700">
+                              {row.uv} / {row.pv}
+                            </td>
+                            <td className="py-2.5 tabular-nums">
+                              <span className="font-semibold text-emerald-700">
+                                {row.ordersSucceeded}
+                              </span>
+                              <span className="mx-1 text-neutral-300">/</span>
+                              <span className="text-neutral-500">
+                                {row.ordersFailed}
+                              </span>
+                            </td>
+                            <td className="py-2.5 tabular-nums text-neutral-600">
+                              {row.directCount} / {row.redeemCount}
+                            </td>
+                            <td className="py-2.5 text-right font-medium tabular-nums">
+                              ¥{row.revenueCny.toFixed(2)}
+                            </td>
+                            <td className="py-2.5 text-right tabular-nums text-neutral-500">
+                              ¥{row.costCny.toFixed(2)}
+                            </td>
+                            <td className="py-2.5 text-right font-semibold tabular-nums text-emerald-700">
+                              ¥{row.profitCny.toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-5">
+                  <h2 className="text-sm font-semibold text-[#141915]">
+                    用户看了什么 vs 买了什么
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-neutral-500">
+                    近 {dashboard.windowDays} 天套餐点击浏览与实际成交对比
+                  </p>
+
+                  {dashboard.planBreakdown.length === 0 ? (
+                    <div className="mt-8 rounded-2xl bg-[#f8faf7] py-10 text-center text-xs text-neutral-400">
+                      暂无浏览或成交记录
+                    </div>
+                  ) : (
+                    <div className="mt-4 overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#edf1eb] text-[11px] text-neutral-500">
+                            <th className="pb-2.5 font-medium">套餐</th>
+                            <th className="pb-2.5 text-right font-medium">
+                              浏览(人)
+                            </th>
+                            <th className="pb-2.5 text-right font-medium">
+                              成交单
+                            </th>
+                            <th className="pb-2.5 text-right font-medium">
+                              毛利
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#f2f5f0]">
+                          {dashboard.planBreakdown.map((p) => (
+                            <tr
+                              key={`${p.serviceCode}:${p.planType}`}
+                              className="hover:bg-[#fafcf9]"
+                            >
+                              <td className="py-2.5">
+                                <div className="font-medium text-[#141915]">
+                                  {p.planName}
+                                </div>
+                                <div className="text-[10px] text-neutral-400">
+                                  {p.serviceCode} · {p.planType}
+                                </div>
+                              </td>
+                              <td className="py-2.5 text-right tabular-nums text-neutral-600">
+                                {p.views} ({p.uniqueViewers})
+                              </td>
+                              <td className="py-2.5 text-right font-semibold tabular-nums text-emerald-700">
+                                {p.ordersSucceeded}
+                              </td>
+                              <td className="py-2.5 text-right font-semibold tabular-nums text-emerald-700">
+                                ¥{p.profitCny.toFixed(2)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== 2. ORDERS ==================== */}
+          {section === "orders" && (
+            <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="text-sm font-semibold text-[#141915]">
+                  全部订单流水（共 {orders.length} 条）
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+                    <input
+                      type="text"
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder="搜单号 / 邮箱 / 卡密"
+                      className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] py-1.5 pr-3 pl-8 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                    />
+                  </div>
+                  <select
+                    value={orderMethodFilter}
+                    onChange={(e) =>
+                      setOrderMethodFilter(
+                        e.target.value as PaymentMethod | "all"
+                      )
+                    }
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-1.5 text-xs outline-none"
+                  >
+                    <option value="all">全部方式</option>
+                    <option value="direct">平台直付</option>
+                    <option value="redeem_code">卡密兑换</option>
+                  </select>
+                  <select
+                    value={orderStatusFilter}
+                    onChange={(e) =>
+                      setOrderStatusFilter(
+                        e.target.value as OrderStatus | "all"
+                      )
+                    }
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-1.5 text-xs outline-none"
+                  >
+                    <option value="all">全部状态</option>
+                    <option value="succeeded">成功</option>
+                    <option value="processing">开通中</option>
+                    <option value="awaiting_captcha">待验证</option>
+                    <option value="pending_payment">待支付</option>
+                    <option value="failed">失败</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleExportOrdersCsv}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#dce4d9] bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>导出 CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#edf1eb] text-[11px] text-neutral-500">
+                      <th className="pb-2.5 font-medium">订单号 / 时间</th>
+                      <th className="pb-2.5 font-medium">商品 / 地区</th>
+                      <th className="pb-2.5 font-medium">支付方式</th>
+                      <th className="pb-2.5 font-medium">目标账号</th>
+                      <th className="pb-2.5 text-right font-medium">售价</th>
+                      <th className="pb-2.5 text-right font-medium">成本</th>
+                      <th className="pb-2.5 pr-5 text-right font-medium">毛利</th>
+                      <th className="pb-2.5 font-medium">状态</th>
+                      <th className="pb-2.5 text-right font-medium">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#f2f5f0]">
+                    {orders.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={9}
+                          className="py-12 text-center text-xs text-neutral-400"
+                        >
+                          暂无符合条件的订单
+                        </td>
+                      </tr>
+                    ) : (
+                      orders.map((order) => {
+                        const badge = ORDER_STATUS_BADGE[order.status];
+                        const canSync =
+                          order.status === "processing" ||
+                          order.status === "queued" ||
+                          order.status === "awaiting_captcha" ||
+                          order.status === "captcha_submitted";
+                        return (
+                          <tr key={order.orderNo} className="hover:bg-[#fafcf9]">
+                            <td className="py-3">
+                              <div className="font-mono text-[11px] font-medium text-[#141915]">
+                                {order.orderNo}
+                              </div>
+                              <div className="text-[10px] text-neutral-400">
+                                {order.createdAt}
+                              </div>
+                            </td>
+                            <td className="py-3">
+                              <div className="font-medium text-[#141915]">
+                                {order.planName}
+                                {order.seatQuantity
+                                  ? ` ×${order.seatQuantity}`
+                                  : ""}
+                              </div>
+                              <div className="text-[10px] text-neutral-500">
+                                {order.paymentRegion} 区
+                                {order.upstreamTaskNo
+                                  ? ` · 上游 ${order.upstreamTaskNo}`
+                                  : ""}
+                              </div>
+                            </td>
+                            <td className="py-3">
+                              {order.paymentMethod === "redeem_code" ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                                    <Ticket className="h-3 w-3" />
+                                    卡密
+                                  </span>
+                                  {order.redeemCode && (
+                                    <div className="mt-0.5 font-mono text-[10px] text-neutral-500">
+                                      {order.redeemCode}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-700">
+                                  <CreditCard className="h-3 w-3" />
+                                  直付
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 text-[11px] text-neutral-600">
+                              {order.targetEmail || "-"}
+                            </td>
+                            <td className="py-3 text-right font-medium tabular-nums">
+                              ¥{order.amountCny.toFixed(2)}
+                            </td>
+                            <td className="py-3 text-right tabular-nums text-neutral-500">
+                              ¥{order.costCny.toFixed(2)}
+                            </td>
+                            <td
+                              className={`py-3 pr-5 text-right font-semibold tabular-nums ${
+                                order.status === "succeeded"
+                                  ? "text-emerald-700"
+                                  : "text-neutral-400"
+                              }`}
+                            >
+                              {order.status === "succeeded"
+                                ? `¥${order.profitCny.toFixed(2)}`
+                                : "-"}
+                            </td>
+                            <td className="py-3">
+                              <span
+                                className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-medium ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                              {order.failureMessage && (
+                                <div
+                                  title={order.failureMessage}
+                                  className="mt-1 max-w-[180px] truncate text-[10px] text-neutral-500"
+                                >
+                                  {order.failureMessage}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 text-right">
+                              {canSync ? (
+                                <button
+                                  type="button"
+                                  disabled={syncingOrderNo === order.orderNo}
+                                  onClick={() =>
+                                    void handleSyncOrder(order.orderNo)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#dce4d9] bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-50"
+                                >
+                                  <RefreshCw
+                                    className={`h-3 w-3 ${
+                                      syncingOrderNo === order.orderNo
+                                        ? "animate-spin"
+                                        : ""
+                                    }`}
+                                  />
+                                  <span>同步</span>
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-neutral-300">
+                                  -
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== 3. REDEEM CODES ==================== */}
+          {section === "codes" && (
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-4">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-emerald-600" />
+                  <h2 className="text-sm font-semibold text-[#141915]">
+                    批量生成卡密
+                  </h2>
+                </div>
+                <p className="mt-1 text-[11px] text-neutral-500">
+                  不同账号类型与地区对应不同卡密，用户在前台粘贴即自动锁定规格。
+                </p>
+
+                <form
+                  onSubmit={handleGenerateCodes}
+                  className="mt-4 space-y-3.5"
+                >
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700">
+                      账号类型
+                    </label>
+                    <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                      {(["chatgpt", "grok", "google-one"] as ServiceCode[]).map(
+                        (svc) => (
+                          <button
+                            key={svc}
+                            type="button"
+                            onClick={() => handleSelectGenService(svc)}
+                            className={`rounded-xl border px-2 py-2 text-xs font-medium transition ${
+                              genService === svc
+                                ? "border-[#141915] bg-[#141915] text-white"
+                                : "border-[#e4e9e1] bg-white text-neutral-600 hover:bg-neutral-50"
+                            }`}
+                          >
+                            {SERVICE_META[svc].label}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700">
+                      订阅套餐
+                    </label>
+                    <select
+                      value={selectedGenPlan?.type || ""}
+                      onChange={(e) => handleSelectGenPlan(e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                    >
+                      {servicePlans.map((p) => (
+                        <option key={p.type} value={p.type}>
+                          {p.name} ({p.type})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-700">
+                        绑定地区
+                      </label>
+                      <select
+                        value={genRegion}
+                        onChange={(e) => handleSelectGenRegion(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                      >
+                        {(selectedGenPlan?.regions ?? []).map((r) => (
+                          <option key={r.code} value={r.code}>
+                            {r.code} (¥{r.priceCny})
+                          </option>
+                        ))}
+                        <option value="ANY">ANY (不限区)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-700">
+                        生成数量
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={genQty}
+                        onChange={(e) =>
+                          setGenQty(Number(e.target.value || 1))
+                        }
+                        className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  {selectedGenPlan?.requiresSeatQuantity && (
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-700">
+                        Team 席位数
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={genSeats}
+                        onChange={(e) => {
+                          const n = Math.max(1, Number(e.target.value || 1));
+                          setGenSeats(n);
+                          const reg = selectedGenPlan.regions.find(
+                            (r) => r.code === genRegion
+                          );
+                          const unit =
+                            reg?.priceCny ?? selectedGenPlan.basePriceCny;
+                          setGenPrice(String(unit * n));
+                        }}
+                        className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-700">
+                        记账售价 (¥)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        value={genPrice}
+                        onChange={(e) => setGenPrice(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-700">
+                        渠道备注
+                      </label>
+                      <input
+                        type="text"
+                        value={genNote}
+                        onChange={(e) => setGenNote(e.target.value)}
+                        placeholder="如：闲鱼 / 微信"
+                        className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={generating}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {generating ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {generating ? "生成中…" : `立即生成 ${genQty} 张卡密`}
+                    </span>
+                  </button>
+                </form>
+
+                {lastGeneratedCodes.length > 0 && (
+                  <div className="mt-4 rounded-2xl border border-emerald-200 bg-[#f3fbf5] p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-emerald-800">
+                        刚生成 {lastGeneratedCodes.length} 张卡密
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyText(
+                            lastGeneratedCodes.map((c) => c.code).join("\n"),
+                            "batch"
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                      >
+                        {copiedKey === "batch" ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>
+                          {copiedKey === "batch" ? "已复制全部" : "复制全部"}
+                        </span>
+                      </button>
+                    </div>
+                    <pre className="mt-2 max-h-36 overflow-y-auto rounded-xl bg-white p-2.5 font-mono text-[11px] text-neutral-800">
+                      {lastGeneratedCodes.map((c) => c.code).join("\n")}
+                    </pre>
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-8">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-sm font-semibold text-[#141915]">
+                    卡密库存列表（共 {codes.length} 张）
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+                      <input
+                        type="text"
+                        value={codeSearch}
+                        onChange={(e) => setCodeSearch(e.target.value)}
+                        placeholder="搜卡密 / 备注 / 单号"
+                        className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] py-1.5 pr-3 pl-8 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                    <select
+                      value={codeStatusFilter}
+                      onChange={(e) =>
+                        setCodeStatusFilter(
+                          e.target.value as RedeemCodeStatus | "all"
+                        )
+                      }
+                      className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-1.5 text-xs outline-none"
+                    >
+                      <option value="all">全部状态</option>
+                      <option value="unused">未使用</option>
+                      <option value="used">已核销</option>
+                      <option value="disabled">已作废</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleExportUnusedCodesTxt}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#dce4d9] bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>导出未用 TXT</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#edf1eb] text-[11px] text-neutral-500">
+                        <th className="pb-2.5 font-medium">卡密</th>
+                        <th className="pb-2.5 font-medium">绑定规格</th>
+                        <th className="pb-2.5 pr-5 text-right font-medium">面值</th>
+                        <th className="pb-2.5 font-medium">备注 / 单号</th>
+                        <th className="pb-2.5 font-medium">状态</th>
+                        <th className="pb-2.5 text-right font-medium">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f2f5f0]">
+                      {codes.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={6}
+                            className="py-12 text-center text-xs text-neutral-400"
+                          >
+                            暂无卡密，可在左侧一键批量生成
+                          </td>
+                        </tr>
+                      ) : (
+                        codes.map((item) => {
+                          const badge = CODE_STATUS_BADGE[item.status];
+                          return (
+                            <tr key={item.code} className="hover:bg-[#fafcf9]">
+                              <td className="py-2.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono text-[11px] font-medium text-[#141915]">
+                                    {item.code}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void copyText(item.code, item.code)
+                                    }
+                                    className="rounded p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+                                    title="复制卡密"
+                                  >
+                                    {copiedKey === item.code ? (
+                                      <Check className="h-3 w-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                </div>
+                                <div className="text-[10px] text-neutral-400">
+                                  {item.createdAt}
+                                </div>
+                              </td>
+                              <td className="py-2.5">
+                                <div className="font-medium text-[#141915]">
+                                  {item.planName}
+                                  {item.seatQuantity
+                                    ? ` ×${item.seatQuantity}`
+                                    : ""}
+                                </div>
+                                <div className="text-[10px] text-neutral-500">
+                                  {item.paymentRegion === "ANY"
+                                    ? "不限地区"
+                                    : `${item.paymentRegion} 区`}
+                                </div>
+                              </td>
+                              <td className="py-2.5 pr-5 text-right font-medium tabular-nums">
+                                ¥{item.priceCny.toFixed(2)}
+                              </td>
+                              <td className="py-2.5 text-[11px] text-neutral-600">
+                                <div>{item.note || "-"}</div>
+                                {item.orderNo && (
+                                  <div className="font-mono text-[10px] text-neutral-400">
+                                    {item.orderNo}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5">
+                                <span
+                                  className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-medium ${badge.cls}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              </td>
+                              <td className="py-2.5 text-right">
+                                {item.status === "unused" ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleUpdateCodeStatus(
+                                        item.code,
+                                        "disabled"
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#dce4d9] px-2 py-1 text-[11px] text-neutral-700 hover:bg-neutral-100"
+                                  >
+                                    <XCircle className="h-3 w-3" />
+                                    <span>作废</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleUpdateCodeStatus(
+                                        item.code,
+                                        "unused"
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-[11px] text-emerald-700 hover:bg-emerald-50"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    <span>重置可用</span>
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* ==================== 4. PRICING ==================== */}
+          {section === "pricing" && (
+            <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 rounded-full bg-[#f0f3ee] p-1">
+                  {(["chatgpt", "grok", "google-one"] as ServiceCode[]).map(
+                    (svc) => (
+                      <button
+                        key={svc}
+                        type="button"
+                        onClick={() => setPricingServiceFilter(svc)}
+                        className={`rounded-full px-4 py-1.5 text-xs font-medium transition ${
+                          pricingServiceFilter === svc
+                            ? "bg-[#141915] text-white"
+                            : "text-neutral-600 hover:text-[#141915]"
+                        }`}
+                      >
+                        {SERVICE_META[svc].label}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {pricingSavedHint && (
+                    <span className="text-xs font-medium text-emerald-700">
+                      {pricingSavedHint}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      savingPricing || Object.keys(priceDrafts).length === 0
+                    }
+                    onClick={() => void handleSavePricing()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {savingPricing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      保存改价
+                      {Object.keys(priceDrafts).length > 0
+                        ? ` (${Object.keys(priceDrafts).length})`
+                        : ""}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-5 space-y-4">
+                {pricingPlans.map((plan) => (
+                  <div
+                    key={plan.type}
+                    className="rounded-2xl border border-[#e6ebe3] bg-[#fafcf9] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-[#141915]">
+                          {plan.name}
+                        </span>
+                        <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] text-neutral-500 ring-1 ring-[#e4e9e1]">
+                          {plan.type}
+                        </span>
+                        {plan.requiresSeatQuantity && (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                            按席位计价
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-neutral-500">
+                        共 {plan.regions.length} 个地区配置
+                      </span>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      {plan.regions.map((region) => {
+                        const key = `${plan.type}:${region.code.toUpperCase()}`;
+                        const isOverridden =
+                          settingsData?.priceOverrides?.[key] !== undefined;
+                        const val =
+                          priceDrafts[key] !== undefined
+                            ? priceDrafts[key]
+                            : String(region.priceCny);
+                        const estCostCny = region.refUsd
+                          ? Number(
+                              (
+                                region.refUsd * (settingsData?.fxRate ?? 7.25)
+                              ).toFixed(2)
+                            )
+                          : null;
+                        const estProfit =
+                          estCostCny !== null && Number.isFinite(Number(val))
+                            ? Number((Number(val) - estCostCny).toFixed(2))
+                            : null;
+
+                        return (
+                          <div
+                            key={key}
+                            className={`rounded-xl border bg-white p-3 ${
+                              isOverridden
+                                ? "border-emerald-400"
+                                : "border-[#e4e9e1]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-[#141915]">
+                                {region.code} 区
+                              </span>
+                              {isOverridden && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleResetPlanPrice(
+                                      plan.type,
+                                      region.code
+                                    )
+                                  }
+                                  className="text-[10px] text-neutral-500 hover:text-[#141915] hover:underline"
+                                >
+                                  恢复默认
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="mt-2 flex items-center gap-1.5">
+                              <span className="text-xs font-medium text-neutral-500">
+                                ¥
+                              </span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min={0}
+                                value={val}
+                                onChange={(e) =>
+                                  setPriceDrafts((prev) => ({
+                                    ...prev,
+                                    [key]: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-[#dce4d9] bg-[#fafbf9] px-2.5 py-1.5 text-xs font-semibold tabular-nums text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                              />
+                            </div>
+
+                            <div className="mt-1.5 flex items-center justify-between text-[10px] text-neutral-400">
+                              <span>
+                                {region.refUsd
+                                  ? `参考 $${region.refUsd}`
+                                  : "按默认价"}
+                              </span>
+                              {estProfit !== null && (
+                                <span
+                                  className={
+                                    estProfit >= 0
+                                      ? "font-medium text-emerald-700"
+                                      : "text-neutral-500"
+                                  }
+                                >
+                                  预估毛利 ¥{estProfit}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* ==================== 5. SUPPORT CHAT ==================== */}
+          {section === "support" && (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-4 md:col-span-4">
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <h2 className="text-sm font-semibold text-[#141915]">
+                    客户会话（{supportSessions.length}）
+                  </h2>
+                  <span className="text-[11px] text-neutral-500">
+                    收发均推 PushPlus
+                  </span>
+                </div>
+
+                {supportSessions.length === 0 ? (
+                  <div className="rounded-2xl bg-[#f8faf7] py-12 text-center text-xs text-neutral-400">
+                    暂无客户留言，前台右下角「在线客服」发一条消息即可看到
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {supportSessions.map((s) => {
+                      const active = activeSessionId === s.sessionId;
+                      return (
+                        <button
+                          key={s.sessionId}
+                          type="button"
+                          onClick={() => {
+                            setActiveSessionId(s.sessionId);
+                            void loadSessionMessages(s.sessionId);
+                          }}
+                          className={`w-full rounded-2xl border p-3 text-left transition ${
+                            active
+                              ? "border-emerald-600 bg-emerald-50/70"
+                              : "border-[#edf1eb] bg-[#fafcf9] hover:border-[#cfd8cb]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-[#141915]">
+                              {s.sessionId.slice(0, 12)}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {s.unreadByAdmin > 0 && (
+                                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-bold text-white">
+                                  {s.unreadByAdmin}
+                                </span>
+                              )}
+                              <span className="text-[10px] text-neutral-400">
+                                {s.lastAt.slice(5, 16)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="mt-1 truncate text-xs text-neutral-600">
+                            {s.lastSender === "admin" ? "客服：" : "客户："}
+                            {s.lastMessage}
+                          </div>
+                          {s.orderNo && (
+                            <div className="mt-1 font-mono text-[10px] text-emerald-700">
+                              关联订单：{s.orderNo}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section className="flex h-[540px] flex-col rounded-3xl border border-[#e4e9e1] bg-white md:col-span-8">
+                {!activeSessionId ? (
+                  <div className="flex flex-1 flex-col items-center justify-center text-xs text-neutral-400">
+                    <MessageSquare className="mb-2 h-6 w-6 text-neutral-300" />
+                    <span>在左侧选择一个客户会话即可查看记录并回复</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between border-b border-[#edf1eb] px-5 py-3.5">
+                      <div>
+                        <div className="font-mono text-xs font-semibold text-[#141915]">
+                          会话 {activeSessionId}
+                        </div>
+                        <div className="text-[11px] text-neutral-500">
+                          回复后前台 5 秒内同步送达，并推送 PushPlus 留底
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 space-y-3 overflow-y-auto bg-[#f7faf6] p-5 text-xs">
+                      {supportMessages.map((msg) => {
+                        const isAdmin = msg.sender === "admin";
+                        return (
+                          <div
+                            key={msg.id}
+                            className={`flex flex-col ${
+                              isAdmin ? "items-end" : "items-start"
+                            }`}
+                          >
+                            <div
+                              className={`max-w-[78%] rounded-2xl px-4 py-2.5 leading-relaxed whitespace-pre-wrap ${
+                                isAdmin
+                                  ? "bg-[#141915] text-white"
+                                  : "border border-[#dce4d9] bg-white text-[#141915]"
+                              }`}
+                            >
+                              {msg.content}
+                            </div>
+                            <span className="mt-1 px-1 text-[10px] text-neutral-400">
+                              {isAdmin ? "我（客服）" : "客户"} ·{" "}
+                              {msg.createdAt}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <form
+                      onSubmit={handleSendAdminReply}
+                      className="flex items-center gap-2 border-t border-[#edf1eb] p-3.5"
+                    >
+                      <input
+                        type="text"
+                        value={replyInput}
+                        onChange={(e) => setReplyInput(e.target.value)}
+                        placeholder="输入客服回复，按回车发送并推送 PushPlus…"
+                        className="min-w-0 flex-1 rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3.5 py-2.5 text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={sendingReply || !replyInput.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {sendingReply ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5" />
+                        )}
+                        <span>发送回复</span>
+                      </button>
+                    </form>
+                  </>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* ==================== 6. SETTINGS ==================== */}
+          {section === "settings" && settingsData && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              {/* PushPlus Card */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                    <BellRing className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#141915]">
+                      PushPlus 微信推送
+                    </h2>
+                    <p className="text-[11px] text-neutral-500">
+                      接收人固定在服务端环境变量{" "}
+                      <code className="font-mono">PUSHPLUS_TOKENS</code>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 space-y-3 rounded-2xl bg-[#f8faf7] p-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-600">当前接收人数</span>
+                    <span className="font-semibold text-[#141915]">
+                      {settingsData.pushPlus.recipients > 0
+                        ? `${settingsData.pushPlus.recipients} 位接收人`
+                        : "未配置 PUSHPLUS_TOKENS"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-600">触发事件</span>
+                    <span className="text-neutral-700">
+                      新付款/核销 · 客户留言 · 客服回复
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={savingPushPlus}
+                    onClick={() => void handleTogglePushPlus()}
+                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                      settingsData.pushPlus.enabled
+                        ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                        : "bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
+                    }`}
+                  >
+                    {settingsData.pushPlus.enabled
+                      ? "推送已开启（点击关闭）"
+                      : "推送已关闭（点击开启）"}
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    {pushTestHint && (
+                      <span className="text-[11px] text-emerald-700">
+                        {pushTestHint}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={
+                        testingPushPlus || settingsData.pushPlus.recipients === 0
+                      }
+                      onClick={() => void handleTestPushPlus()}
+                      className="rounded-xl border border-[#dce4d9] bg-white px-3.5 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+                    >
+                      {testingPushPlus ? "发送中…" : "发送测试推送"}
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {/* Accounting FX Rate */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                    <TrendingUp className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#141915]">
+                      财务记账汇率
+                    </h2>
+                    <p className="text-[11px] text-neutral-500">
+                      用于将上游美元/USDT 成本折算为人民币，计算单笔毛利
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveFxRate} className="mt-4 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-neutral-600">1 USD = ¥</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={1}
+                      max={20}
+                      value={fxRateDraft}
+                      onChange={(e) => setFxRateDraft(e.target.value)}
+                      className="w-32 rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-sm font-semibold tabular-nums text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingFxRate}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#141915] px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-60"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>保存汇率</span>
+                    </button>
+                    {fxSavedHint && (
+                      <span className="text-xs font-medium text-emerald-700">
+                        {fxSavedHint}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-neutral-400">
+                    保存后立即对新订单与定价页预估毛利生效。
+                  </p>
+                </form>
+              </section>
+
+              {/* EPay / MaPay / DuluPay Gateway Configuration */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                      <CreditCard className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-semibold text-[#141915]">
+                        易支付 / 码支付 / 嘟噜支付 配置
+                      </h2>
+                      <p className="text-[11px] text-neutral-500">
+                        兼容所有标准易支付 MD5 协议，填完即开启支付宝/微信跳转支付与自动回调
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                      settingsData.epay.configured
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-neutral-100 text-neutral-600"
+                    }`}
+                  >
+                    {settingsData.epay.configured ? "已配置" : "未配置"}
+                  </span>
+                </div>
+
+                <form onSubmit={handleSaveEpay} className="mt-4 space-y-3 text-xs">
+                  <div>
+                    <label className="block font-medium text-neutral-700">
+                      接口地址（API URL）
+                    </label>
+                    <input
+                      type="text"
+                      value={epayApiUrl}
+                      onChange={(e) => setEpayApiUrl(e.target.value)}
+                      placeholder="码支付填 https://pay.mapay.cn/xpay/epay/ ，嘟噜填对应易支付地址"
+                      className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-neutral-700">
+                        商户 PID
+                      </label>
+                      <input
+                        type="text"
+                        value={epayPid}
+                        onChange={(e) => setEpayPid(e.target.value)}
+                        placeholder="如：13905"
+                        className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-neutral-700">
+                        商户密钥 SECRET
+                      </label>
+                      <input
+                        type="password"
+                        value={epayKey}
+                        onChange={(e) => setEpayKey(e.target.value)}
+                        placeholder={
+                          settingsData.epay.hasKey
+                            ? `已保存 (${settingsData.epay.maskedKey})，留空不修改`
+                            : "填入完整商户密钥"
+                        }
+                        className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-neutral-700">
+                      本站公网地址（用于接收异步回调 notify_url）
+                    </label>
+                    <input
+                      type="text"
+                      value={epaySiteBaseUrl}
+                      onChange={(e) => setEpaySiteBaseUrl(e.target.value)}
+                      placeholder="如：https://pay.yourdomain.com（留空则自动取当前访问域名）"
+                      className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-neutral-400">
+                      回调路径：<code className="font-mono">/api/payment/webhook</code>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {epaySavedHint && (
+                        <span className="text-xs font-medium text-emerald-700">
+                          {epaySavedHint}
+                        </span>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={savingEpay}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>保存支付配置</span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </section>
+
+              {/* Platform Contacts Display Manager */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                      <MessageSquare className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-semibold text-[#141915]">
+                        平台联系方式展示区
+                      </h2>
+                      <p className="text-[11px] text-neutral-500">
+                        随便挂微信 / QQ群 / Telegram / 邮箱 / 链接，前台底部与客服窗实时展示
+                      </p>
+                    </div>
+                  </div>
+                  {contactsSavedHint && (
+                    <span className="text-[11px] font-medium text-emerald-700">
+                      {contactsSavedHint}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-4 space-y-2">
+                  {contactsDraft.length === 0 ? (
+                    <div className="rounded-2xl bg-[#f8faf7] py-4 text-center text-xs text-neutral-400">
+                      暂未挂联系方式，在下方添加后会立即显示在前台页面
+                    </div>
+                  ) : (
+                    contactsDraft.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#e6ebe3] bg-[#fafcf9] px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[#141915]">
+                            {item.label}：
+                          </span>
+                          <span className="font-mono text-neutral-700 break-all">
+                            {item.value}
+                          </span>
+                          {item.note && (
+                            <span className="ml-2 text-[11px] text-neutral-400">
+                              ({item.note})
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingContacts}
+                          onClick={() => void handleDeleteContact(item.id)}
+                          className="shrink-0 rounded-lg border border-[#dce4d9] px-2 py-1 text-[11px] text-neutral-600 hover:bg-neutral-100"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleAddContactAndSave}
+                  className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-12"
+                >
+                  <input
+                    type="text"
+                    value={newContactLabel}
+                    onChange={(e) => setNewContactLabel(e.target.value)}
+                    placeholder="名称（如 微信客服）"
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white sm:col-span-3"
+                  />
+                  <input
+                    type="text"
+                    value={newContactValue}
+                    onChange={(e) => setNewContactValue(e.target.value)}
+                    placeholder="账号 / 群号 / https://链接"
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white sm:col-span-5"
+                  />
+                  <input
+                    type="text"
+                    value={newContactNote}
+                    onChange={(e) => setNewContactNote(e.target.value)}
+                    placeholder="备注（可选）"
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white sm:col-span-2"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      savingContacts ||
+                      !newContactLabel.trim() ||
+                      !newContactValue.trim()
+                    }
+                    className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#141915] px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 sm:col-span-2"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>添加</span>
+                  </button>
+                </form>
+              </section>
+
+              {/* Orbitcard Upstream Status */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                    <Wallet className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#141915]">
+                      Orbitcard 上游通道配置
+                    </h2>
+                    <p className="text-[11px] text-neutral-500">
+                      在服务端环境变量中配置 API Key 与自动补卡策略
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 space-y-2.5 rounded-2xl bg-[#f8faf7] p-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500">接口地址</span>
+                    <span className="font-mono text-neutral-700">
+                      {settingsData.orbitcard.baseUrl}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500">API 密钥状态</span>
+                    <span className="font-semibold text-[#141915]">
+                      {settingsData.orbitcard.configured
+                        ? "已配置"
+                        : "未配置（演示模式）"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500">无空闲卡自动开卡</span>
+                    <span className="text-neutral-700">
+                      {settingsData.orbitcard.autoCreateCard
+                        ? `开启（卡池上限 ${settingsData.orbitcard.maxAutoCards} 张）`
+                        : "关闭"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-neutral-500">补卡汇率缓冲</span>
+                    <span className="font-mono text-neutral-700">
+                      ×{settingsData.orbitcard.fxBuffer}
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

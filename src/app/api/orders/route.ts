@@ -1,0 +1,184 @@
+import { NextRequest, NextResponse } from "next/server";
+import { recordAnalyticsEvent } from "@/lib/analytics-store";
+import {
+  createStoredOrder,
+  listStoredOrders,
+  toPublicOrder,
+} from "@/lib/order-store";
+import { createDirectPaymentSession } from "@/lib/payment-hook";
+import { getEffectiveCatalogPlans } from "@/lib/pricing-store";
+import { ServiceCode } from "@/types/subscription";
+
+// 【功能】查询订单列表（支持按本机订单号列表或关键字过滤）
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const query = searchParams.get("q") ?? undefined;
+  const idsRaw = searchParams.get("orderNos") ?? "";
+  const orderNos = idsRaw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const list = listStoredOrders({
+    orderNos: orderNos.length > 0 ? orderNos : undefined,
+    query,
+  }).map((o) => toPublicOrder(o));
+
+  return NextResponse.json({ orders: list });
+}
+
+// 【功能】创建平台直付待支付订单（校验参数、服务端核价、生成支付 Hook 会话）
+export async function POST(request: NextRequest) {
+  try {
+    const body = (await request.json()) as {
+      serviceCode?: ServiceCode;
+      planType?: string;
+      planName?: string;
+      paymentRegion?: string;
+      amountCny?: number;
+      estimatedUsd?: number;
+      seatQuantity?: number;
+      seatConfiguration?: string;
+      sessionJson?: string | Record<string, unknown>;
+      authorized?: boolean;
+    };
+
+    if (!body.authorized) {
+      return NextResponse.json(
+        { error: "Authorization confirmation is required" },
+        { status: 400 }
+      );
+    }
+
+    const serviceCode: ServiceCode = body.serviceCode ?? "chatgpt";
+    const planType = body.planType?.trim();
+    const paymentRegion = (body.paymentRegion || "US").trim().toUpperCase();
+
+    if (!planType) {
+      return NextResponse.json(
+        { error: "planType is required" },
+        { status: 400 }
+      );
+    }
+
+    if (!body.sessionJson) {
+      return NextResponse.json(
+        { error: "Account credential is required" },
+        { status: 400 }
+      );
+    }
+
+    let parsedCredential: string | Record<string, unknown> = body.sessionJson;
+    let targetEmail: string | undefined;
+
+    if (serviceCode === "chatgpt" || serviceCode === "google-one") {
+      if (typeof body.sessionJson === "string") {
+        try {
+          parsedCredential = JSON.parse(body.sessionJson) as Record<
+            string,
+            unknown
+          >;
+        } catch {
+          return NextResponse.json(
+            { error: "Invalid JSON credential format" },
+            { status: 400 }
+          );
+        }
+      }
+      if (typeof parsedCredential === "object" && parsedCredential !== null) {
+        const userObj = parsedCredential.user as
+          | Record<string, unknown>
+          | undefined;
+        if (typeof userObj?.email === "string") {
+          targetEmail = userObj.email;
+        } else if (typeof parsedCredential.email === "string") {
+          targetEmail = parsedCredential.email;
+        }
+      }
+    }
+
+    const localPlan = getEffectiveCatalogPlans().find((p) => p.type === planType);
+    const localRegion = localPlan?.regions.find(
+      (r) => r.code.toUpperCase() === paymentRegion
+    );
+
+    const seats =
+      localPlan?.requiresSeatQuantity && body.seatQuantity
+        ? Math.max(1, Math.min(200, Math.floor(body.seatQuantity)))
+        : undefined;
+
+    const unitPriceCny =
+      localRegion?.priceCny ??
+      localPlan?.basePriceCny ??
+      Number(body.amountCny || 0);
+    const amountCny = seats
+      ? Number((unitPriceCny * seats).toFixed(2))
+      : Number(unitPriceCny.toFixed(2));
+
+    const unitUsd =
+      localRegion?.refUsd ??
+      body.estimatedUsd ??
+      Number((unitPriceCny / 7.25).toFixed(2));
+    const estimatedUsd = seats
+      ? Number((unitUsd * seats).toFixed(2))
+      : Number(unitUsd.toFixed(2));
+
+    const servicePrefix =
+      serviceCode === "chatgpt"
+        ? "ChatGPT"
+        : serviceCode === "grok"
+        ? "Grok"
+        : "Google One";
+
+    const resolvedPlanName = localPlan
+      ? `${servicePrefix} ${localPlan.name}`
+      : body.planName || `${servicePrefix} ${planType}`;
+
+    const order = createStoredOrder(
+      {
+        serviceCode,
+        planType,
+        planName: resolvedPlanName,
+        paymentRegion,
+        seatQuantity: seats,
+        seatConfiguration: seats ? body.seatConfiguration : undefined,
+        amountCny,
+        estimatedUsd,
+        paymentMethod: "direct",
+        targetEmail,
+      },
+      parsedCredential
+    );
+
+    const publicOrder = toPublicOrder(order);
+    const paymentSession = await createDirectPaymentSession(
+      publicOrder,
+      request.nextUrl.origin
+    );
+
+    const visitorId = request.cookies.get("orbit_vid")?.value || "anonymous";
+    recordAnalyticsEvent({
+      visitorId,
+      eventType: "create_order",
+      serviceCode,
+      planType,
+      planName: resolvedPlanName,
+      paymentRegion,
+      amountCny,
+      paymentMethod: "direct",
+      path: "/",
+    });
+
+    return NextResponse.json(
+      { order: publicOrder, paymentSession },
+      { status: 201 }
+    );
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error: err instanceof Error ? err.message : "Failed to create order",
+      },
+      { status: 500 }
+    );
+  }
+}

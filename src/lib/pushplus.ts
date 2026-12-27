@@ -1,0 +1,172 @@
+import { formatLocalTime, getDb } from "@/lib/db";
+import { PaymentMethod } from "@/types/subscription";
+
+const PUSHPLUS_ENDPOINT = "https://www.pushplus.plus/send";
+const SETTING_KEY_ENABLED = "pushplus_enabled";
+
+// 【功能】解析环境变量中配置的 PushPlus 接收人 Token 列表
+export function getPushPlusTokens(): string[] {
+  const raw = process.env.PUSHPLUS_TOKENS || "";
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+// 【功能】读取 PushPlus 推送开关状态与接收人数量
+export function getPushPlusConfig(): {
+  enabled: boolean;
+  recipients: number;
+} {
+  const tokens = getPushPlusTokens();
+  const db = getDb();
+  const row = db
+    .prepare("SELECT value FROM app_settings WHERE key = ?")
+    .get(SETTING_KEY_ENABLED) as { value: string } | undefined;
+
+  // If never toggled manually, default to enabled when tokens are configured
+  const enabled =
+    row !== undefined ? row.value === "true" : tokens.length > 0;
+
+  return {
+    enabled,
+    recipients: tokens.length,
+  };
+}
+
+// 【功能】管理员开启或关闭 PushPlus 推送投递
+export function setPushPlusEnabled(enabled: boolean): {
+  enabled: boolean;
+  recipients: number;
+} {
+  const db = getDb();
+  const now = formatLocalTime();
+  db.prepare(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(SETTING_KEY_ENABLED, enabled ? "true" : "false", now);
+
+  return getPushPlusConfig();
+}
+
+// 【功能】向所有配置的 PushPlus Token 发送 Markdown 通知（不阻塞主流程）
+export async function sendPushPlusMessage(
+  title: string,
+  markdownContent: string,
+  options?: { force?: boolean }
+): Promise<{ sent: number; failed: number; skipped?: string }> {
+  const tokens = getPushPlusTokens();
+  if (tokens.length === 0) {
+    return { sent: 0, failed: 0, skipped: "No PUSHPLUS_TOKENS configured" };
+  }
+
+  const cfg = getPushPlusConfig();
+  if (!options?.force && !cfg.enabled) {
+    return { sent: 0, failed: 0, skipped: "PushPlus delivery is disabled" };
+  }
+
+  let sent = 0;
+  let failed = 0;
+
+  await Promise.all(
+    tokens.map(async (token) => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8_000);
+        try {
+          const res = await fetch(PUSHPLUS_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              token,
+              title,
+              content: markdownContent,
+              template: "markdown",
+            }),
+            signal: controller.signal,
+            cache: "no-store",
+          });
+          const data = (await res.json().catch(() => null)) as {
+            code?: number;
+          } | null;
+          if (res.ok && (!data || data.code === 200)) {
+            sent += 1;
+          } else {
+            failed += 1;
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        failed += 1;
+      }
+    })
+  );
+
+  return { sent, failed };
+}
+
+// 【功能】触发“新付款 / 卡密核销”PushPlus 推送
+export function notifyPaymentReceived(params: {
+  orderNo: string;
+  planName: string;
+  paymentRegion: string;
+  amountCny: number;
+  paymentMethod: PaymentMethod;
+  redeemCode?: string;
+  targetEmail?: string;
+}): void {
+  const methodLabel =
+    params.paymentMethod === "redeem_code" ? "卡密兑换" : "平台直付";
+  const title = `[AI代充] 新付款 ¥${params.amountCny.toFixed(2)} · ${params.planName}`;
+  const lines = [
+    `### 收到新订单付款`,
+    `- **订单号**：\`${params.orderNo}\``,
+    `- **套餐规格**：${params.planName}（${params.paymentRegion} 区）`,
+    `- **支付方式**：${methodLabel}${
+      params.redeemCode ? `（\`${params.redeemCode}\`）` : ""
+    }`,
+    `- **成交金额**：¥${params.amountCny.toFixed(2)}`,
+    `- **目标账号**：${params.targetEmail || "未解析"}`,
+    `- **时间**：${formatLocalTime()}`,
+  ];
+  void sendPushPlusMessage(title, lines.join("\n"));
+}
+
+// 【功能】触发“客户在平台客服发消息”PushPlus 推送
+export function notifySupportVisitorMessage(params: {
+  sessionId: string;
+  content: string;
+  orderNo?: string;
+}): void {
+  const shortId = params.sessionId.slice(0, 12);
+  const title = `[AI代充客服] 客户新消息 (${shortId})`;
+  const lines = [
+    `### 收到客户客服消息`,
+    `- **访客会话**：\`${shortId}\``,
+    ...(params.orderNo ? [`- **关联订单**：\`${params.orderNo}\``] : []),
+    `- **消息内容**：\n\n> ${params.content.replace(/\n/g, "\n> ")}`,
+    `- **时间**：${formatLocalTime()}`,
+    `\n请前往 \`/admin\` →「客服消息」回复。`,
+  ];
+  void sendPushPlusMessage(title, lines.join("\n"));
+}
+
+// 【功能】触发“平台客服回复消息”PushPlus 推送
+export function notifySupportAdminReply(params: {
+  sessionId: string;
+  content: string;
+  orderNo?: string;
+}): void {
+  const shortId = params.sessionId.slice(0, 12);
+  const title = `[AI代充客服] 管理员已回复 (${shortId})`;
+  const lines = [
+    `### 客服已回复客户消息`,
+    `- **访客会话**：\`${shortId}\``,
+    ...(params.orderNo ? [`- **关联订单**：\`${params.orderNo}\``] : []),
+    `- **回复内容**：\n\n> ${params.content.replace(/\n/g, "\n> ")}`,
+    `- **时间**：${formatLocalTime()}`,
+  ];
+  void sendPushPlusMessage(title, lines.join("\n"));
+}

@@ -1,0 +1,472 @@
+import crypto from "crypto";
+import { formatLocalTime, getDb } from "@/lib/db";
+import { getEffectiveFxRate } from "@/lib/pricing-store";
+import {
+  AdminOrderRecord,
+  CaptchaTask,
+  OrderStatus,
+  PaymentMethod,
+  ServiceCode,
+  SubscriptionOrder,
+} from "@/types/subscription";
+
+export interface StoredOrder extends SubscriptionOrder {
+  estimatedUsd: number;
+  actualCostUsd?: number;
+  fxRate: number;
+  costCny: number;
+  profitCny: number;
+  cardId?: number;
+  upstreamTaskNo?: string;
+  createCardIdempotencyKey?: string;
+  createCardProductCode?: string;
+  createCardInitialAmount?: string;
+  rechargeIdempotencyKey: string;
+  subscriptionIdempotencyKey: string;
+  lastPolledAt?: number;
+  serviceFeeUsdt?: string;
+  feeStatus?: string;
+}
+
+interface OrderRow {
+  order_no: string;
+  service_code: ServiceCode;
+  plan_type: string;
+  plan_name: string;
+  payment_region: string;
+  seat_configuration: string | null;
+  seat_quantity: number | null;
+  amount_cny: number;
+  payment_method: PaymentMethod;
+  redeem_code: string | null;
+  status: OrderStatus;
+  subscription_succeeded: number | null;
+  subscription_cancelled: number | null;
+  target_email: string | null;
+  failure_message: string | null;
+  estimated_usd: number;
+  actual_cost_usd: number | null;
+  service_fee_usdt: string | null;
+  fee_status: string | null;
+  fx_rate: number;
+  cost_cny: number;
+  profit_cny: number;
+  card_id: number | null;
+  upstream_task_no: string | null;
+  create_card_idempotency_key: string | null;
+  create_card_product_code: string | null;
+  create_card_initial_amount: string | null;
+  recharge_idempotency_key: string;
+  subscription_idempotency_key: string;
+  last_polled_at: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface EphemeralCredential {
+  raw: string | Record<string, unknown>;
+  expiresAt: number;
+}
+
+const globalStore = globalThis as unknown as {
+  __orbitCredentials?: Map<string, EphemeralCredential>;
+  __orbitCaptchas?: Map<string, CaptchaTask>;
+  __orbitLockedCards?: Set<number>;
+  __orbitInFlightOrders?: Set<string>;
+};
+
+// 【功能】获取进程内临时凭证缓存（绝不落盘）
+function getCredentialsMap(): Map<string, EphemeralCredential> {
+  if (!globalStore.__orbitCredentials) {
+    globalStore.__orbitCredentials = new Map();
+  }
+  return globalStore.__orbitCredentials;
+}
+
+// 【功能】获取进程内临时人机验证链接缓存（绝不落盘）
+function getCaptchasMap(): Map<string, CaptchaTask> {
+  if (!globalStore.__orbitCaptchas) {
+    globalStore.__orbitCaptchas = new Map();
+  }
+  return globalStore.__orbitCaptchas;
+}
+
+// 【功能】获取支付卡并发锁集合
+export function getLockedCardsSet(): Set<number> {
+  if (!globalStore.__orbitLockedCards) {
+    globalStore.__orbitLockedCards = new Set();
+  }
+  return globalStore.__orbitLockedCards;
+}
+
+// 【功能】获取正在履约中的订单锁集合
+export function getInFlightOrdersSet(): Set<string> {
+  if (!globalStore.__orbitInFlightOrders) {
+    globalStore.__orbitInFlightOrders = new Set();
+  }
+  return globalStore.__orbitInFlightOrders;
+}
+
+// 【功能】根据售价、美元成本与汇率计算折合人民币成本与毛利
+export function computeOrderEconomics(params: {
+  amountCny: number;
+  estimatedUsd: number;
+  actualCostUsd?: number;
+  serviceFeeUsdt?: string;
+  fxRate: number;
+}): { costCny: number; profitCny: number } {
+  const baseUsd =
+    typeof params.actualCostUsd === "number" && params.actualCostUsd > 0
+      ? params.actualCostUsd
+      : params.estimatedUsd;
+  const serviceFee = Number(params.serviceFeeUsdt || 0);
+  const totalUsd = baseUsd + (Number.isFinite(serviceFee) && serviceFee > 0 ? serviceFee : 0);
+  const costCny = Number((totalUsd * params.fxRate).toFixed(2));
+  const profitCny = Number((params.amountCny - costCny).toFixed(2));
+  return { costCny, profitCny };
+}
+
+// 【功能】将数据库订单行转换为内存订单对象
+function mapOrderRow(row: OrderRow): StoredOrder {
+  const cachedCaptcha = getCaptchasMap().get(row.order_no);
+  return {
+    orderNo: row.order_no,
+    serviceCode: row.service_code,
+    planType: row.plan_type,
+    planName: row.plan_name,
+    paymentRegion: row.payment_region,
+    seatConfiguration: row.seat_configuration ?? undefined,
+    seatQuantity: row.seat_quantity ?? undefined,
+    amountCny: row.amount_cny,
+    paymentMethod: row.payment_method || "direct",
+    redeemCode: row.redeem_code ?? undefined,
+    status: row.status,
+    subscriptionSucceeded:
+      row.subscription_succeeded === null ? null : row.subscription_succeeded === 1,
+    subscriptionCancelled:
+      row.subscription_cancelled === null ? null : row.subscription_cancelled === 1,
+    targetEmail: row.target_email ?? undefined,
+    captcha: cachedCaptcha,
+    failureMessage: row.failure_message ?? undefined,
+    estimatedUsd: row.estimated_usd,
+    actualCostUsd: row.actual_cost_usd ?? undefined,
+    serviceFeeUsdt: row.service_fee_usdt ?? undefined,
+    feeStatus: row.fee_status ?? undefined,
+    fxRate: row.fx_rate,
+    costCny: row.cost_cny,
+    profitCny: row.profit_cny,
+    cardId: row.card_id ?? undefined,
+    upstreamTaskNo: row.upstream_task_no ?? undefined,
+    createCardIdempotencyKey: row.create_card_idempotency_key ?? undefined,
+    createCardProductCode: row.create_card_product_code ?? undefined,
+    createCardInitialAmount: row.create_card_initial_amount ?? undefined,
+    rechargeIdempotencyKey: row.recharge_idempotency_key,
+    subscriptionIdempotencyKey: row.subscription_idempotency_key,
+    lastPolledAt: row.last_polled_at ?? undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export { formatLocalTime };
+
+// 【功能】创建并持久化新订单到 SQLite，同时将临时凭据暂存于内存
+export function createStoredOrder(
+  input: {
+    serviceCode: ServiceCode;
+    planType: string;
+    planName: string;
+    paymentRegion: string;
+    seatConfiguration?: string;
+    seatQuantity?: number;
+    amountCny: number;
+    estimatedUsd: number;
+    paymentMethod?: PaymentMethod;
+    redeemCode?: string;
+    targetEmail?: string;
+  },
+  credential: string | Record<string, unknown>
+): StoredOrder {
+  const db = getDb();
+  const now = formatLocalTime();
+  const suffix = crypto.randomBytes(4).toString("hex").toUpperCase();
+  const orderNo = `OP-${Date.now().toString().slice(-6)}-${suffix}`;
+  const fxRate = getEffectiveFxRate();
+  const { costCny, profitCny } = computeOrderEconomics({
+    amountCny: input.amountCny,
+    estimatedUsd: input.estimatedUsd,
+    fxRate,
+  });
+
+  const createCardIdempotencyKey = `crd_${orderNo}_${crypto.randomBytes(6).toString("hex")}`;
+  const rechargeIdempotencyKey = `rcg_${orderNo}_${crypto.randomBytes(6).toString("hex")}`;
+  const subscriptionIdempotencyKey = `sub_${orderNo}_${crypto.randomBytes(6).toString("hex")}`;
+
+  db.prepare(
+    `INSERT INTO orders (
+      order_no, service_code, plan_type, plan_name, payment_region,
+      seat_configuration, seat_quantity, amount_cny, payment_method, redeem_code,
+      status, subscription_succeeded, subscription_cancelled, target_email,
+      failure_message, estimated_usd, actual_cost_usd, service_fee_usdt, fee_status,
+      fx_rate, cost_cny, profit_cny, card_id, upstream_task_no,
+      create_card_idempotency_key, create_card_product_code, create_card_initial_amount,
+      recharge_idempotency_key, subscription_idempotency_key, last_polled_at,
+      created_at, updated_at
+    ) VALUES (
+      @order_no, @service_code, @plan_type, @plan_name, @payment_region,
+      @seat_configuration, @seat_quantity, @amount_cny, @payment_method, @redeem_code,
+      'pending_payment', NULL, NULL, @target_email,
+      NULL, @estimated_usd, NULL, NULL, NULL,
+      @fx_rate, @cost_cny, @profit_cny, NULL, NULL,
+      @create_card_idempotency_key, NULL, NULL,
+      @recharge_idempotency_key, @subscription_idempotency_key, NULL,
+      @created_at, @updated_at
+    )`
+  ).run({
+    order_no: orderNo,
+    service_code: input.serviceCode,
+    plan_type: input.planType,
+    plan_name: input.planName,
+    payment_region: input.paymentRegion,
+    seat_configuration: input.seatConfiguration ?? null,
+    seat_quantity: input.seatQuantity ?? null,
+    amount_cny: input.amountCny,
+    payment_method: input.paymentMethod ?? "direct",
+    redeem_code: input.redeemCode ?? null,
+    target_email: input.targetEmail ?? null,
+    estimated_usd: input.estimatedUsd,
+    fx_rate: fxRate,
+    cost_cny: costCny,
+    profit_cny: profitCny,
+    create_card_idempotency_key: createCardIdempotencyKey,
+    recharge_idempotency_key: rechargeIdempotencyKey,
+    subscription_idempotency_key: subscriptionIdempotencyKey,
+    created_at: now,
+    updated_at: now,
+  });
+
+  const creds = getCredentialsMap();
+  creds.set(orderNo, {
+    raw: credential,
+    expiresAt: Date.now() + 30 * 60 * 1000,
+  });
+
+  return getStoredOrder(orderNo)!;
+}
+
+// 【功能】按订单号读取订单
+export function getStoredOrder(orderNo: string): StoredOrder | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM orders WHERE order_no = ?")
+    .get(orderNo) as OrderRow | undefined;
+  return row ? mapOrderRow(row) : null;
+}
+
+// 【功能】更新订单并持久化到 SQLite（自动重算成本与毛利）
+export function updateStoredOrder(
+  orderNo: string,
+  patch: Partial<StoredOrder>
+): StoredOrder | null {
+  const existing = getStoredOrder(orderNo);
+  if (!existing) return null;
+
+  if ("captcha" in patch) {
+    if (patch.captcha) {
+      getCaptchasMap().set(orderNo, patch.captcha);
+    } else {
+      getCaptchasMap().delete(orderNo);
+    }
+  }
+
+  const merged: StoredOrder = {
+    ...existing,
+    ...patch,
+    updatedAt: formatLocalTime(),
+  };
+
+  const { costCny, profitCny } = computeOrderEconomics({
+    amountCny: merged.amountCny,
+    estimatedUsd: merged.estimatedUsd,
+    actualCostUsd: merged.actualCostUsd,
+    serviceFeeUsdt: merged.serviceFeeUsdt,
+    fxRate: merged.fxRate,
+  });
+  merged.costCny = costCny;
+  merged.profitCny = profitCny;
+
+  const db = getDb();
+  db.prepare(
+    `UPDATE orders SET
+      status = @status,
+      subscription_succeeded = @subscription_succeeded,
+      subscription_cancelled = @subscription_cancelled,
+      target_email = @target_email,
+      failure_message = @failure_message,
+      actual_cost_usd = @actual_cost_usd,
+      service_fee_usdt = @service_fee_usdt,
+      fee_status = @fee_status,
+      cost_cny = @cost_cny,
+      profit_cny = @profit_cny,
+      card_id = @card_id,
+      upstream_task_no = @upstream_task_no,
+      create_card_idempotency_key = @create_card_idempotency_key,
+      create_card_product_code = @create_card_product_code,
+      create_card_initial_amount = @create_card_initial_amount,
+      last_polled_at = @last_polled_at,
+      updated_at = @updated_at
+     WHERE order_no = @order_no`
+  ).run({
+    order_no: orderNo,
+    status: merged.status,
+    subscription_succeeded:
+      merged.subscriptionSucceeded === null
+        ? null
+        : merged.subscriptionSucceeded
+        ? 1
+        : 0,
+    subscription_cancelled:
+      merged.subscriptionCancelled === null
+        ? null
+        : merged.subscriptionCancelled
+        ? 1
+        : 0,
+    target_email: merged.targetEmail ?? null,
+    failure_message: merged.failureMessage ?? null,
+    actual_cost_usd: merged.actualCostUsd ?? null,
+    service_fee_usdt: merged.serviceFeeUsdt ?? null,
+    fee_status: merged.feeStatus ?? null,
+    cost_cny: merged.costCny,
+    profit_cny: merged.profitCny,
+    card_id: merged.cardId ?? null,
+    upstream_task_no: merged.upstreamTaskNo ?? null,
+    create_card_idempotency_key: merged.createCardIdempotencyKey ?? null,
+    create_card_product_code: merged.createCardProductCode ?? null,
+    create_card_initial_amount: merged.createCardInitialAmount ?? null,
+    last_polled_at: merged.lastPolledAt ?? null,
+    updated_at: merged.updatedAt,
+  });
+
+  return merged;
+}
+
+// 【功能】读取并清理过期的临时凭证
+export function peekOrderCredential(
+  orderNo: string
+): string | Record<string, unknown> | null {
+  const creds = getCredentialsMap();
+  const entry = creds.get(orderNo);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    creds.delete(orderNo);
+    return null;
+  }
+  return entry.raw;
+}
+
+// 【功能】销毁内存中的订单凭证
+export function consumeOrderCredential(orderNo: string): void {
+  getCredentialsMap().delete(orderNo);
+}
+
+// 【功能】统计当前处理中的上游并发订单数量
+export function countActiveUpstreamOrders(): number {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM orders
+       WHERE status IN ('processing', 'awaiting_captcha', 'captcha_submitted')`
+    )
+    .get() as { cnt: number };
+  return Number(row?.cnt || 0);
+}
+
+// 【功能】查询订单列表（支持按单号列表、状态、支付方式或关键字过滤）
+export function listStoredOrders(options?: {
+  orderNos?: string[];
+  query?: string;
+  status?: OrderStatus | "all";
+  paymentMethod?: PaymentMethod | "all";
+  limit?: number;
+}): StoredOrder[] {
+  const db = getDb();
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  if (options?.orderNos && options.orderNos.length > 0) {
+    const placeholders = options.orderNos.map(() => "?").join(",");
+    where.push(`order_no IN (${placeholders})`);
+    params.push(...options.orderNos);
+  }
+  if (options?.status && options.status !== "all") {
+    where.push("status = ?");
+    params.push(options.status);
+  }
+  if (options?.paymentMethod && options.paymentMethod !== "all") {
+    where.push("payment_method = ?");
+    params.push(options.paymentMethod);
+  }
+  const q = options?.query?.trim();
+  if (q) {
+    where.push(
+      "(order_no LIKE ? OR target_email LIKE ? OR plan_name LIKE ? OR redeem_code LIKE ? OR upstream_task_no LIKE ?)"
+    );
+    const like = `%${q}%`;
+    params.push(like, like, like, like, like);
+  }
+
+  const limit = Math.max(1, Math.min(500, options?.limit ?? 200));
+  const sql = `
+    SELECT * FROM orders
+    ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+    ORDER BY created_at DESC
+    LIMIT ?
+  `;
+  params.push(limit);
+
+  const rows = db.prepare(sql).all(...params) as OrderRow[];
+  return rows.map(mapOrderRow);
+}
+
+// 【功能】将内部订单转为安全的前端响应结构
+export function toPublicOrder(
+  order: StoredOrder,
+  ephemeralCaptcha?: CaptchaTask
+): SubscriptionOrder {
+  return {
+    orderNo: order.orderNo,
+    serviceCode: order.serviceCode,
+    planType: order.planType,
+    planName: order.planName,
+    paymentRegion: order.paymentRegion,
+    seatConfiguration: order.seatConfiguration,
+    seatQuantity: order.seatQuantity,
+    amountCny: order.amountCny,
+    paymentMethod: order.paymentMethod,
+    redeemCode: order.redeemCode,
+    status: order.status,
+    subscriptionSucceeded: order.subscriptionSucceeded,
+    subscriptionCancelled: order.subscriptionCancelled,
+    targetEmail: order.targetEmail,
+    captcha: ephemeralCaptcha ?? order.captcha,
+    failureMessage: order.failureMessage,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+  };
+}
+
+// 【功能】将内部订单转为管理后台完整财务与追踪结构
+export function toAdminOrder(order: StoredOrder): AdminOrderRecord {
+  return {
+    ...toPublicOrder(order),
+    estimatedUsd: order.estimatedUsd,
+    actualCostUsd: order.actualCostUsd,
+    serviceFeeUsdt: order.serviceFeeUsdt,
+    feeStatus: order.feeStatus,
+    fxRate: order.fxRate,
+    costCny: order.costCny,
+    profitCny: order.profitCny,
+    cardId: order.cardId,
+    upstreamTaskNo: order.upstreamTaskNo,
+  };
+}

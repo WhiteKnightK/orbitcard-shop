@@ -1,0 +1,1478 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardPaste,
+  Code2,
+  Copy,
+  CreditCard,
+  Download,
+  ExternalLink,
+  Info,
+  KeyRound,
+  Loader2,
+  Lock,
+  QrCode,
+  ShieldCheck,
+  Sparkles,
+  Ticket,
+  X,
+  XCircle,
+} from "lucide-react";
+import { GOOGLE_EXTENSION_DOWNLOAD_URL, SERVICE_META } from "@/lib/catalog";
+import {
+  PlanCategory,
+  PlanItem,
+  RegionOption,
+  ServiceCode,
+  SubscriptionOrder,
+} from "@/types/subscription";
+
+interface VerifiedRedeemInfo {
+  code: string;
+  serviceCode: ServiceCode;
+  planType: string;
+  planName: string;
+  paymentRegion: string;
+  seatQuantity?: number;
+  priceCny: number;
+  status: string;
+}
+
+interface PaymentSessionInfo {
+  provider: string;
+  mode: "hook_placeholder" | "epay_redirect";
+  orderNo: string;
+  amountCny: number;
+  alipayUrl?: string;
+  wxpayUrl?: string;
+  allowMockPayment: boolean;
+  webhookEndpoint: string;
+  note: string;
+}
+
+interface SubscribeWorkbenchProps {
+  plans: PlanItem[];
+  apiMode: "live" | "demo" | "fallback";
+  onGoOrders: () => void;
+  onCreateOrder: (payload: {
+    plan: PlanItem;
+    region: RegionOption;
+    totalPriceCny: number;
+    seatQuantity?: number;
+    seatConfiguration?: string;
+    credentialRaw: string;
+  }) => Promise<SubscriptionOrder | null>;
+  onRedeemCode: (payload: {
+    code: string;
+    credentialRaw: string;
+    paymentRegion?: string;
+  }) => Promise<SubscriptionOrder | null>;
+  onTrackPlanView?: (plan: PlanItem, regionCode?: string) => void;
+  activeOrder: SubscriptionOrder | null;
+  paymentSession?: PaymentSessionInfo | null;
+  submittingOrder: boolean;
+  payingOrder: boolean;
+  onDismissActiveOrder: () => void;
+  onConfirmPayment: (orderNo: string) => Promise<void>;
+  onCompleteCaptcha: (orderNo: string, url: string) => Promise<void>;
+}
+
+const SERVICES: { code: ServiceCode; label: string }[] = [
+  { code: "chatgpt", label: "ChatGPT" },
+  { code: "grok", label: "Grok" },
+  { code: "google-one", label: "Google One" },
+];
+
+// 【功能】对接真实后端 API 的按单直付自动订阅工作台
+export function SubscribeWorkbench({
+  plans,
+  apiMode,
+  onGoOrders,
+  onCreateOrder,
+  onRedeemCode,
+  onTrackPlanView,
+  activeOrder,
+  paymentSession,
+  submittingOrder,
+  payingOrder,
+  onDismissActiveOrder,
+  onConfirmPayment,
+  onCompleteCaptcha,
+}: SubscribeWorkbenchProps) {
+  const [purchaseMode, setPurchaseMode] = useState<"direct" | "redeem">("direct");
+  const [redeemInput, setRedeemInput] = useState<string>("");
+  const [checkingCode, setCheckingCode] = useState<boolean>(false);
+  const [verifiedCode, setVerifiedCode] = useState<VerifiedRedeemInfo | null>(null);
+  const [redeemFeedback, setRedeemFeedback] = useState<{
+    type: "error" | "ok";
+    text: string;
+  } | null>(null);
+  const [serviceCode, setServiceCode] = useState<ServiceCode>("chatgpt");
+  const [category, setCategory] = useState<PlanCategory>("subscription");
+  const [selectedPlanType, setSelectedPlanType] = useState<string>("gpt-plus");
+  const [dynamicRegions, setDynamicRegions] = useState<RegionOption[] | null>(
+    null
+  );
+  const [loadingRegions, setLoadingRegions] = useState<boolean>(false);
+  const [selectedRegionCode, setSelectedRegionCode] = useState<string>("PH");
+  const [standardSeats, setStandardSeats] = useState<number>(2);
+  const [premiumSeats, setPremiumSeats] = useState<number>(0);
+  const [credentialInput, setCredentialInput] = useState<string>("");
+  const [authorized, setAuthorized] = useState<boolean>(true);
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
+  const [copiedQuickLink, setCopiedQuickLink] = useState<boolean>(false);
+  const [copiedOrderNo, setCopiedOrderNo] = useState<boolean>(false);
+  const [epayChannel, setEpayChannel] = useState<"alipay" | "wxpay">("alipay");
+  const [epayQrCache, setEpayQrCache] = useState<
+    Record<
+      string,
+      {
+        type: "alipay" | "wxpay";
+        money: string;
+        qrcodeDataUrl?: string;
+        urlscheme?: string;
+        payUrl?: string;
+      }
+    >
+  >({});
+  const [loadingEpayQr, setLoadingEpayQr] = useState<boolean>(false);
+  const [epayQrError, setEpayQrError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: "error" | "info";
+    text: string;
+  } | null>(null);
+
+  const visiblePlans = useMemo(() => {
+    return plans.filter((plan) => {
+      if (plan.serviceCode !== serviceCode) return false;
+      if (serviceCode === "chatgpt") return plan.category === category;
+      return true;
+    });
+  }, [plans, serviceCode, category]);
+
+  const currentPlan = useMemo(() => {
+    return (
+      visiblePlans.find((p) => p.type === selectedPlanType) ?? visiblePlans[0]
+    );
+  }, [visiblePlans, selectedPlanType]);
+
+  // Fetch real-time payment regions from backend API whenever selected plan changes
+  useEffect(() => {
+    if (!currentPlan) return;
+    let cancelled = false;
+    const planType = currentPlan.type;
+    const fallbackRegions = currentPlan.regions;
+
+    const loadRegions = async () => {
+      try {
+        const res = await fetch("/api/catalog/regions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan_type: planType }),
+        });
+        const data = (await res.json()) as { regions?: RegionOption[] };
+        if (cancelled) return;
+        const list =
+          Array.isArray(data.regions) && data.regions.length > 0
+            ? data.regions
+            : fallbackRegions;
+        setDynamicRegions(list);
+        const def = list.find((r) => r.default) ?? list[0];
+        if (def) setSelectedRegionCode(def.code);
+      } catch {
+        if (!cancelled) setDynamicRegions(fallbackRegions);
+      } finally {
+        if (!cancelled) setLoadingRegions(false);
+      }
+    };
+
+    void loadRegions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPlan]);
+
+  const regionsList = useMemo(
+    () => dynamicRegions ?? currentPlan?.regions ?? [],
+    [dynamicRegions, currentPlan]
+  );
+
+  const currentRegion = useMemo(() => {
+    return (
+      regionsList.find((r) => r.code === selectedRegionCode) ??
+      regionsList.find((r) => r.default) ??
+      regionsList[0] ??
+      null
+    );
+  }, [regionsList, selectedRegionCode]);
+
+  const currentEpayQrKey = activeOrder
+    ? `${activeOrder.orderNo}:${epayChannel}`
+    : "";
+  const epayQr = currentEpayQrKey ? epayQrCache[currentEpayQrKey] ?? null : null;
+
+  // Automatically fetch inline EPay QR code when checkout modal opens (cached per orderNo + channel)
+  useEffect(() => {
+    if (
+      !activeOrder ||
+      activeOrder.status !== "pending_payment" ||
+      paymentSession?.mode !== "epay_redirect"
+    ) {
+      setEpayQrError(null);
+      return;
+    }
+
+    const cacheKey = `${activeOrder.orderNo}:${epayChannel}`;
+    if (epayQrCache[cacheKey]) {
+      setEpayQrError(null);
+      setLoadingEpayQr(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingEpayQr(true);
+    setEpayQrError(null);
+
+    fetch(`/api/orders/${encodeURIComponent(activeOrder.orderNo)}/epay`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: epayChannel }),
+    })
+      .then(async (r) => {
+        const data = (await r.json()) as {
+          type?: "alipay" | "wxpay";
+          money?: string;
+          qrcodeDataUrl?: string;
+          urlscheme?: string;
+          payUrl?: string;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (!r.ok || data.error) {
+          setEpayQrError(data.error || "当前支付通道暂不可用，请切换其他支付方式");
+          return;
+        }
+        const entry = {
+          type: data.type || epayChannel,
+          money: data.money || activeOrder.amountCny.toFixed(2),
+          qrcodeDataUrl: data.qrcodeDataUrl,
+          urlscheme: data.urlscheme,
+          payUrl: data.payUrl,
+        };
+        setEpayQrCache((prev) => ({ ...prev, [cacheKey]: entry }));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEpayQrError("网络异常，未能获取收款二维码");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingEpayQr(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeOrder?.orderNo,
+    activeOrder?.status,
+    paymentSession?.mode,
+    epayChannel,
+    epayQrCache,
+  ]);
+
+  const totalSeats = currentPlan?.requiresSeatQuantity
+    ? Math.max(1, Math.min(200, standardSeats + premiumSeats))
+    : 1;
+
+  const totalPriceCny = useMemo(() => {
+    if (!currentRegion) return 0;
+    if (currentPlan?.requiresSeatQuantity) {
+      return Number((currentRegion.priceCny * totalSeats).toFixed(2));
+    }
+    return currentRegion.priceCny;
+  }, [currentPlan, currentRegion, totalSeats]);
+
+  const meta = SERVICE_META[serviceCode];
+
+  const syncLeftSelectionWithCode = (info: VerifiedRedeemInfo) => {
+    setServiceCode(info.serviceCode);
+    const matchedPlan = plans.find((p) => p.type === info.planType);
+    if (matchedPlan) {
+      if (info.serviceCode === "chatgpt") {
+        setCategory(matchedPlan.category);
+      }
+      setSelectedPlanType(matchedPlan.type);
+    }
+    if (info.paymentRegion && info.paymentRegion !== "ANY") {
+      setSelectedRegionCode(info.paymentRegion.toUpperCase());
+    }
+    if (info.seatQuantity && info.seatQuantity > 0) {
+      setStandardSeats(info.seatQuantity);
+      setPremiumSeats(0);
+    }
+  };
+
+  const handleVerifyRedeemCode = async (
+    rawCode?: string
+  ): Promise<VerifiedRedeemInfo | null> => {
+    const code = (rawCode ?? redeemInput).trim();
+    if (!code) {
+      setVerifiedCode(null);
+      setRedeemFeedback({ type: "error", text: "请先粘贴兑换卡密" });
+      return null;
+    }
+    setCheckingCode(true);
+    setRedeemFeedback(null);
+    try {
+      const res = await fetch("/api/redeem/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = (await res.json()) as {
+        codeInfo?: VerifiedRedeemInfo;
+        error?: string;
+      };
+      if (!res.ok || !data.codeInfo) {
+        setVerifiedCode(null);
+        setRedeemFeedback({
+          type: "error",
+          text: data.error || "卡密无效或已被使用",
+        });
+        return null;
+      }
+      setVerifiedCode(data.codeInfo);
+      setRedeemInput(data.codeInfo.code);
+      syncLeftSelectionWithCode(data.codeInfo);
+      setRedeemFeedback({
+        type: "ok",
+        text: `已匹配 ${data.codeInfo.planName}（${
+          data.codeInfo.paymentRegion === "ANY"
+            ? "不限地区"
+            : `${data.codeInfo.paymentRegion} 区`
+        }）`,
+      });
+      return data.codeInfo;
+    } catch {
+      setVerifiedCode(null);
+      setRedeemFeedback({ type: "error", text: "网络异常，校验失败" });
+      return null;
+    } finally {
+      setCheckingCode(false);
+    }
+  };
+
+  const handlePasteRedeemCode = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        const cleaned = text.trim();
+        setRedeemInput(cleaned);
+        void handleVerifyRedeemCode(cleaned);
+      }
+    } catch {
+      setRedeemFeedback({
+        type: "error",
+        text: "请直接在输入框 Ctrl+V 粘贴卡密",
+      });
+    }
+  };
+
+  const handleSelectService = (nextService: ServiceCode) => {
+    setServiceCode(nextService);
+    setCategory("subscription");
+    setCredentialInput("");
+    setFeedback(null);
+    const firstPlan = plans.find(
+      (p) => p.serviceCode === nextService && p.category === "subscription"
+    );
+    if (firstPlan) {
+      setSelectedPlanType(firstPlan.type);
+      onTrackPlanView?.(firstPlan, firstPlan.regions[0]?.code);
+    }
+  };
+
+  const handleSelectCategory = (nextCategory: PlanCategory) => {
+    setCategory(nextCategory);
+    setFeedback(null);
+    const firstPlan = plans.find(
+      (p) => p.serviceCode === serviceCode && p.category === nextCategory
+    );
+    if (firstPlan) {
+      setSelectedPlanType(firstPlan.type);
+      onTrackPlanView?.(firstPlan, firstPlan.regions[0]?.code);
+    }
+  };
+
+  const handlePaste = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        setCredentialInput(text);
+        setFeedback(null);
+      }
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "浏览器未授予剪贴板权限，请直接在输入框内 Ctrl+V 粘贴。",
+      });
+    }
+  };
+
+  const handleFormatJson = () => {
+    if (!credentialInput.trim()) return;
+    try {
+      const parsed = JSON.parse(credentialInput);
+      setCredentialInput(JSON.stringify(parsed, null, 2));
+      setFeedback({ type: "info", text: "JSON 格式校验通过，已自动格式化。" });
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "当前内容不是合法的 JSON 格式，请检查是否完整复制。",
+      });
+    }
+  };
+
+  const handleCheckout = async () => {
+    if (purchaseMode === "redeem") {
+      const trimmedCode = redeemInput.trim();
+      if (!trimmedCode) {
+        setRedeemFeedback({ type: "error", text: "请先粘贴兑换卡密" });
+        return;
+      }
+      let codeToUse = verifiedCode;
+      if (!codeToUse || codeToUse.code !== trimmedCode.toUpperCase()) {
+        codeToUse = await handleVerifyRedeemCode(trimmedCode);
+        if (!codeToUse) return;
+      }
+      if (!credentialInput.trim()) {
+        setFeedback({
+          type: "error",
+          text: `请先粘贴${SERVICE_META[codeToUse.serviceCode].credentialTitle}后再支付开通。`,
+        });
+        return;
+      }
+      if (!authorized) {
+        setFeedback({
+          type: "error",
+          text: "请先勾选确认授权本次自动订阅。",
+        });
+        return;
+      }
+      if (
+        codeToUse.serviceCode === "chatgpt" ||
+        codeToUse.serviceCode === "google-one"
+      ) {
+        try {
+          JSON.parse(credentialInput);
+        } catch {
+          setFeedback({
+            type: "error",
+            text: "请粘贴合法的完整 JSON 凭证，避免因格式错误导致开通失败。",
+          });
+          return;
+        }
+      }
+
+      setFeedback(null);
+      const redeemed = await onRedeemCode({
+        code: codeToUse.code,
+        credentialRaw: credentialInput.trim(),
+        paymentRegion:
+          codeToUse.paymentRegion === "ANY" ? currentRegion?.code : undefined,
+      });
+      if (redeemed) {
+        setCredentialInput("");
+        setRedeemInput("");
+        setVerifiedCode(null);
+        setRedeemFeedback(null);
+      }
+      return;
+    }
+
+    if (!currentPlan || !currentRegion) return;
+    if (!credentialInput.trim()) {
+      setFeedback({
+        type: "error",
+        text: `请先粘贴${meta.credentialTitle}后再发起支付。`,
+      });
+      return;
+    }
+    if (!authorized) {
+      setFeedback({
+        type: "error",
+        text: "请先勾选确认授权本次自动订阅。",
+      });
+      return;
+    }
+
+    if (serviceCode === "chatgpt" || serviceCode === "google-one") {
+      try {
+        JSON.parse(credentialInput);
+      } catch {
+        setFeedback({
+          type: "error",
+          text: "请粘贴合法的完整 JSON 凭证，避免因格式错误导致开通失败。",
+        });
+        return;
+      }
+    }
+
+    setFeedback(null);
+    const created = await onCreateOrder({
+      plan: currentPlan,
+      region: currentRegion,
+      totalPriceCny,
+      seatQuantity: currentPlan.requiresSeatQuantity ? totalSeats : undefined,
+      seatConfiguration: currentPlan.requiresSeatQuantity
+        ? `${standardSeats}-${premiumSeats}`
+        : undefined,
+      credentialRaw: credentialInput.trim(),
+    });
+    if (created) {
+      setCredentialInput("");
+    }
+  };
+
+  const handleCopyQuickLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedQuickLink(true);
+      setTimeout(() => setCopiedQuickLink(false), 1800);
+    } catch {
+      setFeedback({
+        type: "info",
+        text: `获取链接：${url}`,
+      });
+    }
+  };
+
+  const handleCopyOrderNo = async (orderNo: string) => {
+    try {
+      await navigator.clipboard.writeText(orderNo);
+      setCopiedOrderNo(true);
+      setTimeout(() => setCopiedOrderNo(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Left main configuration card */}
+      <section className="soft-card rounded-3xl p-5 sm:p-6 lg:col-span-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#141915]">
+                配置自动订阅任务
+              </h2>
+              <p className="text-xs text-neutral-500">
+                选好套餐与地区、粘贴目标账号凭证，支付本单金额后立即自动开通
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onGoOrders}
+            className="inline-flex items-center gap-1 rounded-full border border-[#e4e9e1] bg-[#f8faf7] px-3.5 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-[#eef2ec]"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span>查询历史订单</span>
+          </button>
+        </div>
+
+        <div className="mb-5 flex items-start gap-2.5 rounded-2xl border border-[#e8ece5] bg-[#f6f8f5] px-4 py-3 text-xs text-neutral-600">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-neutral-500" />
+          <span>
+            账号凭证仅用于创建这笔订单，提交后立即从当前页面清除，服务端仅内存透传不落盘保存。
+          </span>
+        </div>
+
+        {/* Service selector & ChatGPT sub-category toggle */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center rounded-full bg-[#f0f3ee] p-1">
+            {SERVICES.map((svc) => {
+              const active = serviceCode === svc.code;
+              return (
+                <button
+                  key={svc.code}
+                  type="button"
+                  onClick={() => handleSelectService(svc.code)}
+                  className={`rounded-full px-4 py-1.5 text-xs font-medium transition sm:text-[13px] ${
+                    active
+                      ? "bg-[#141915] text-white shadow-xs"
+                      : "text-neutral-600 hover:text-[#141915]"
+                  }`}
+                >
+                  {svc.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {serviceCode === "chatgpt" && (
+            <div className="inline-flex items-center rounded-full bg-[#f0f3ee] p-1">
+              <button
+                type="button"
+                onClick={() => handleSelectCategory("subscription")}
+                className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                  category === "subscription"
+                    ? "bg-[#141915] text-white"
+                    : "text-neutral-600 hover:text-[#141915]"
+                }`}
+              >
+                订阅套餐
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectCategory("credits")}
+                className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                  category === "credits"
+                    ? "bg-[#141915] text-white"
+                    : "text-neutral-600 hover:text-[#141915]"
+                }`}
+              >
+                额度购买
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Plan cards grid */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {visiblePlans.map((plan) => {
+            const active = currentPlan?.type === plan.type;
+            const defaultRegion =
+              plan.regions.find((r) => r.default) ?? plan.regions[0];
+            return (
+              <button
+                key={plan.type}
+                type="button"
+                onClick={() => {
+                  setSelectedPlanType(plan.type);
+                  setFeedback(null);
+                  onTrackPlanView?.(plan, defaultRegion?.code);
+                }}
+                className={`group relative flex min-h-[104px] flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                  active
+                    ? "border-[#54b878] bg-[#edf8f0] ring-2 ring-[#54b878]/20"
+                    : "border-[#e6ebe3] bg-white hover:border-[#c9d6c6] hover:bg-[#fafcf9]"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[14px] font-semibold text-[#141915]">
+                      {plan.name}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                      {plan.billingCycle && (
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                          {plan.billingCycle}
+                        </span>
+                      )}
+                      {plan.badge && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                          {plan.badge}
+                        </span>
+                      )}
+                      {plan.subBadge && (
+                        <span className="rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-[10px] text-neutral-600">
+                          {plan.subBadge}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <span
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${
+                      active
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-neutral-300 bg-white"
+                    }`}
+                  >
+                    {active && <Check className="h-3 w-3 stroke-[3]" />}
+                  </span>
+                </div>
+
+                <div className="mt-3 flex items-baseline justify-between border-t border-black/5 pt-2">
+                  <span className="text-[11px] text-neutral-500">
+                    {plan.requiresSeatQuantity ? "单席位" : "单次价"}
+                  </span>
+                  <span className="text-sm font-semibold tabular-nums text-[#141915]">
+                    ¥{defaultRegion?.priceCny ?? plan.basePriceCny}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Team seat configuration */}
+        {currentPlan?.requiresSeatQuantity && (
+          <div className="mt-4 rounded-2xl border border-emerald-200/80 bg-[#f6fbf7] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#141915]">
+                Team 席位配置（总计 1–200 席）
+              </span>
+              <span className="text-xs text-emerald-700">
+                当前配置：{standardSeats}-{premiumSeats}（共 {totalSeats} 席）
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="flex items-center justify-between rounded-xl border border-[#e4e9e1] bg-white px-3.5 py-2 text-xs">
+                <span className="text-neutral-600">标准席位数</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={standardSeats}
+                  onChange={(e) =>
+                    setStandardSeats(
+                      Math.max(1, Math.min(200, Number(e.target.value) || 1))
+                    )
+                  }
+                  className="w-20 rounded-lg border border-[#dce3d8] px-2 py-1 text-right font-semibold tabular-nums text-[#141915] focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-xl border border-[#e4e9e1] bg-white px-3.5 py-2 text-xs">
+                <span className="text-neutral-600">高级席位数</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={199}
+                  value={premiumSeats}
+                  onChange={(e) =>
+                    setPremiumSeats(
+                      Math.max(0, Math.min(199, Number(e.target.value) || 0))
+                    )
+                  }
+                  className="w-20 rounded-lg border border-[#dce3d8] px-2 py-1 text-right font-semibold tabular-nums text-[#141915] focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* ChatGPT upgrade tip */}
+        {serviceCode === "chatgpt" && category === "subscription" && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[#e8ece5] bg-[#f7f9f6] px-4 py-2.5 text-xs text-neutral-600">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" />
+            <span>
+              结算币种与当前订阅一致时，选择更高档套餐（如 Plus → Pro 100）并提交，系统可自动按官方差价完成升级。
+            </span>
+          </div>
+        )}
+
+        {/* Payment region selector */}
+        {currentPlan && (
+          <div className="mt-5">
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="flex items-center gap-2 text-xs font-medium text-neutral-600">
+                <span>付款地区</span>
+                {loadingRegions && (
+                  <Loader2 className="h-3 w-3 animate-spin text-emerald-600" />
+                )}
+              </span>
+              <span className="text-[11px] text-neutral-400">
+                {apiMode === "live"
+                  ? "已实时同步上游可用地区"
+                  : "不同地区官方定价不同，推荐使用绿色默认区"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {regionsList.map((region) => {
+                const active = currentRegion?.code === region.code;
+                return (
+                  <button
+                    key={region.code}
+                    type="button"
+                    onClick={() => setSelectedRegionCode(region.code)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-800 shadow-2xs"
+                        : "border-[#e2e8df] bg-white text-neutral-700 hover:border-neutral-400"
+                    }`}
+                  >
+                    <span className="font-semibold">{region.label}</span>
+                    <span className="text-neutral-300">·</span>
+                    <span className="tabular-nums">¥{region.priceCny}</span>
+                    {region.default && (
+                      <span className="rounded-full bg-emerald-600/10 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                        推荐
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Credential input block */}
+        <div className="mt-5 overflow-hidden rounded-2xl border border-[#dfe5dc] bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#161b17] px-4 py-2.5 text-white">
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <Lock className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{meta.credentialBarLabel}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {meta.quickLinkUrl && (
+                <>
+                  <a
+                    href={meta.quickLinkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-emerald-500"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>{meta.quickLinkLabel || "一键跳转"}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyQuickLink(meta.quickLinkUrl!)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-neutral-100 transition hover:bg-white/20"
+                  >
+                    {copiedQuickLink ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedQuickLink ? "已复制链接" : "复制链接"}</span>
+                  </button>
+                </>
+              )}
+              {meta.showExtensionDownload && (
+                <a
+                  href={GOOGLE_EXTENSION_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-emerald-500"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>下载扩展程序</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handlePaste}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-neutral-100 transition hover:bg-white/20"
+              >
+                <ClipboardPaste className="h-3 w-3" />
+                <span>粘贴</span>
+              </button>
+              {meta.supportsJsonFormat && (
+                <button
+                  type="button"
+                  onClick={handleFormatJson}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-neutral-100 transition hover:bg-white/20"
+                >
+                  <Code2 className="h-3 w-3" />
+                  <span>格式化 JSON</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="p-4">
+            <label className="mb-2 block text-xs font-semibold text-[#141915]">
+              {meta.credentialTitle}
+            </label>
+            <textarea
+              rows={5}
+              value={credentialInput}
+              onChange={(e) => {
+                setCredentialInput(e.target.value);
+                if (feedback) setFeedback(null);
+              }}
+              placeholder={meta.credentialPlaceholder}
+              className="w-full resize-y rounded-xl border border-[#e3e8e0] bg-[#fafcf9] p-3 font-mono text-xs leading-relaxed text-[#141915] placeholder:font-sans placeholder:text-neutral-400 focus:border-emerald-500 focus:bg-white focus:outline-none"
+            />
+
+            {feedback && (
+              <div
+                className={`mt-2.5 flex items-center gap-2 rounded-xl px-3 py-2 text-xs ${
+                  feedback.type === "error"
+                    ? "bg-red-50 text-red-700"
+                    : "bg-emerald-50 text-emerald-700"
+                }`}
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{feedback.text}</span>
+              </div>
+            )}
+
+            {/* Collapsible guide + direct quick actions */}
+            <div className="mt-3 rounded-xl border border-[#e8ece5] bg-[#fafbf9]">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen((v) => !v)}
+                  className="flex items-center gap-1.5 text-left text-xs font-medium text-neutral-700 hover:text-[#141915]"
+                >
+                  {guideOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 text-neutral-500" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 text-neutral-500" />
+                  )}
+                  <span>{meta.guideTitle}</span>
+                  <span className="text-[11px] font-normal text-neutral-400">
+                    ({guideOpen ? "收起" : "步骤说明"})
+                  </span>
+                </button>
+
+                {meta.quickLinkUrl && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyQuickLink(meta.quickLinkUrl!)
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#dce4d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#141915] transition hover:border-emerald-500 hover:bg-emerald-50"
+                    >
+                      {copiedQuickLink ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-neutral-500" />
+                      )}
+                      <span>{copiedQuickLink ? "已复制" : "复制链接"}</span>
+                    </button>
+                    <a
+                      href={meta.quickLinkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#141915] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-neutral-800"
+                    >
+                      <ExternalLink className="h-3 w-3 text-emerald-400" />
+                      <span>一键跳转</span>
+                    </a>
+                  </div>
+                )}
+              </div>
+              {guideOpen && (
+                <ol className="space-y-1.5 border-t border-[#e8ece5] px-4 py-3 text-xs text-neutral-600">
+                  {meta.guideSteps.map((step, idx) => (
+                    <li key={idx} className="flex gap-2">
+                      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-semibold text-emerald-800">
+                        {idx + 1}
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Right summary & direct checkout card */}
+      <aside className="lg:col-span-4">
+        <div className="mint-summary-card sticky top-6 rounded-3xl border border-[#d6e8da] p-5 shadow-xs sm:p-6">
+          <div className="flex items-center gap-3 pb-5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white text-emerald-600 shadow-2xs ring-1 ring-emerald-200/70">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-[#141915]">
+                费用与支付
+              </h3>
+              <p className="text-xs text-neutral-600">
+                一单一口价，支付后自动完成订阅开通
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t border-emerald-900/10 pt-4 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-neutral-500">目标平台</span>
+              <span className="font-semibold text-[#141915]">{meta.label}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-neutral-500">订阅套餐</span>
+              <span className="font-semibold text-[#141915]">
+                {currentPlan?.name ?? ""}
+                {currentPlan?.requiresSeatQuantity ? ` × ${totalSeats} 席` : ""}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-neutral-500">付款地区</span>
+              <span className="rounded-full bg-white px-2.5 py-0.5 font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                {currentRegion?.code ?? "-"}
+              </span>
+            </div>
+          </div>
+
+          {/* Payment Method Selector inside right checkout card */}
+          <div className="mt-4">
+            <div className="mb-2 text-[11px] font-medium text-neutral-500">
+              选择支付方式
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#cfe2d3] bg-white/80 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPurchaseMode("direct");
+                  setRedeemFeedback(null);
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                  purchaseMode === "direct"
+                    ? "bg-[#141915] text-white shadow-2xs"
+                    : "text-neutral-600 hover:bg-white hover:text-[#141915]"
+                }`}
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+                <span>直接支付</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPurchaseMode("redeem");
+                  setFeedback(null);
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                  purchaseMode === "redeem"
+                    ? "bg-emerald-600 text-white shadow-2xs"
+                    : "text-neutral-600 hover:bg-white hover:text-[#141915]"
+                }`}
+              >
+                <Ticket className="h-3.5 w-3.5" />
+                <span>卡密兑换</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3.5 space-y-2.5">
+            {purchaseMode === "direct" ? (
+              <div className="rounded-2xl border border-white/80 bg-white/90 p-4">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs text-neutral-500">本单应付金额</span>
+                  <span className="text-3xl font-bold tabular-nums text-[#141915]">
+                    ¥{totalPriceCny.toFixed(2)}
+                  </span>
+                </div>
+                <p className="mt-2 text-[11px] leading-relaxed text-neutral-500">
+                  已含官方通道费用与自动代付服务费，无需预存余额，付完即充。
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-emerald-200/90 bg-white/95 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#141915]">
+                    <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>粘贴兑换卡密</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handlePasteRedeemCode}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#f3f7f2] px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-emerald-50 hover:text-emerald-700"
+                  >
+                    <ClipboardPaste className="h-3 w-3" />
+                    <span>粘贴</span>
+                  </button>
+                </div>
+
+                <div className="mt-2 flex gap-1.5">
+                  <input
+                    type="text"
+                    value={redeemInput}
+                    onChange={(e) => {
+                      setRedeemInput(e.target.value);
+                      if (verifiedCode) setVerifiedCode(null);
+                      if (redeemFeedback) setRedeemFeedback(null);
+                    }}
+                    onBlur={() => {
+                      if (redeemInput.trim() && !verifiedCode) {
+                        void handleVerifyRedeemCode();
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleVerifyRedeemCode();
+                      }
+                    }}
+                    placeholder="OC-GPT-PH-XXXX-XXXX"
+                    className="min-w-0 flex-1 rounded-xl border border-[#d6e4d8] bg-[#fafcf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={checkingCode || !redeemInput.trim()}
+                    onClick={() => void handleVerifyRedeemCode()}
+                    className="shrink-0 rounded-xl border border-[#cfe2d3] bg-white px-2.5 py-2 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                  >
+                    {checkingCode ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      "校验"
+                    )}
+                  </button>
+                </div>
+
+                {redeemFeedback ? (
+                  <div
+                    className={`mt-2 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${
+                      redeemFeedback.type === "ok"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-red-50 text-red-700"
+                    }`}
+                  >
+                    {redeemFeedback.type === "ok" ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{redeemFeedback.text}</span>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] leading-relaxed text-neutral-500">
+                    粘贴对应套餐与地区的卡密即可直接抵扣支付，校验后将自动同步左侧规格。
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-emerald-200/80 bg-[#e6f5ea]/75 px-3.5 py-2.5 text-[11px] text-emerald-900">
+              支付成功后会自动生成订单号，若遇网络刷新可随时在「订单查询」中查看进度。
+            </div>
+          </div>
+
+          <label className="mt-4 flex cursor-pointer items-start gap-2 text-[11px] text-neutral-600">
+            <input
+              type="checkbox"
+              checked={authorized}
+              onChange={(e) => setAuthorized(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 rounded border-neutral-300 accent-emerald-600"
+            />
+            <span>
+              我已核对套餐与地区，确认已获得目标账号合法授权并同意本次自动订阅。
+            </span>
+          </label>
+
+          <div className="mt-4 space-y-2.5">
+            <button
+              type="button"
+              disabled={submittingOrder || (purchaseMode === "redeem" && !redeemInput.trim())}
+              onClick={handleCheckout}
+              className={`flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-semibold text-white shadow-xs transition disabled:opacity-60 ${
+                purchaseMode === "redeem"
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-[#141915] hover:bg-neutral-800"
+              }`}
+            >
+              {submittingOrder ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : purchaseMode === "redeem" ? (
+                <Ticket className="h-4 w-4" />
+              ) : (
+                <CreditCard className="h-4 w-4" />
+              )}
+              <span>
+                {submittingOrder
+                  ? purchaseMode === "redeem"
+                    ? "正在核销卡密并开通…"
+                    : "正在创建订单…"
+                  : purchaseMode === "redeem"
+                  ? "使用卡密支付并自动开通"
+                  : `去支付 ¥${totalPriceCny.toFixed(2)} 并自动开通`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onGoOrders}
+              className="flex w-full items-center justify-center gap-1 rounded-2xl border border-[#cfe2d3] bg-white/75 px-4 py-2.5 text-xs font-medium text-neutral-700 transition hover:bg-white"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>查询历史订单</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Checkout & Live Order Progress Modal */}
+      {activeOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-3xl border border-[#e4e9e1] bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                  {activeOrder.status === "pending_payment"
+                    ? "收银台 · 支付本单"
+                    : "订单实时进度"}
+                </span>
+                <h3 className="mt-0.5 text-lg font-semibold text-[#141915]">
+                  {activeOrder.planName} ({activeOrder.paymentRegion})
+                </h3>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <span className="font-mono text-xs text-neutral-500">
+                    {activeOrder.orderNo}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyOrderNo(activeOrder.orderNo)}
+                    className="inline-flex items-center gap-0.5 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-600 hover:bg-neutral-200"
+                  >
+                    <Copy className="h-2.5 w-2.5" />
+                    <span>{copiedOrderNo ? "已复制" : "复制"}</span>
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onDismissActiveOrder}
+                className="rounded-full p-1.5 text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Step 1: EPay Redirect or Local Demo Checkout */}
+            {activeOrder.status === "pending_payment" && (
+              <div className="mt-5 space-y-4">
+                <div className="rounded-2xl border border-[#e6ebe3] bg-[#f8faf7] p-5 text-center">
+                  <div className="text-xs text-neutral-500">本单应付金额</div>
+                  <div className="mt-1 text-3xl font-bold tabular-nums text-[#141915]">
+                    ¥{activeOrder.amountCny.toFixed(2)}
+                  </div>
+
+                  {paymentSession?.mode === "epay_redirect" ? (
+                    <div className="mt-4 space-y-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEpayChannel("alipay")}
+                          className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                            epayChannel === "alipay"
+                              ? "bg-[#141915] text-white"
+                              : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
+                          }`}
+                        >
+                          支付宝扫码
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEpayChannel("wxpay")}
+                          className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                            epayChannel === "wxpay"
+                              ? "bg-emerald-600 text-white"
+                              : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
+                          }`}
+                        >
+                          微信扫码
+                        </button>
+                      </div>
+
+                      <div className="mx-auto flex min-h-[210px] w-52 flex-col items-center justify-center rounded-2xl border border-[#dce4d9] bg-white p-3">
+                        {loadingEpayQr ? (
+                          <div className="flex flex-col items-center gap-2 text-xs text-neutral-500">
+                            <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+                            <span>正在生成收款码…</span>
+                          </div>
+                        ) : epayQr?.qrcodeDataUrl ? (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={epayQr.qrcodeDataUrl}
+                              alt="扫码支付二维码"
+                              className="h-44 w-44 rounded-lg"
+                            />
+                            <div className="mt-1.5 text-[11px] font-semibold text-emerald-700">
+                              请严格支付 ¥{epayQr.money}
+                            </div>
+                          </>
+                        ) : epayQrError ? (
+                          <div className="px-2 text-center text-[11px] text-neutral-600">
+                            {epayQrError}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-neutral-500">
+                            请点击下方按钮前往收银台
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-[11px] text-neutral-500">
+                        扫码付款后页面将自动感知到账并立即为您开通订阅，无需手动刷新。
+                      </p>
+
+                      {(epayQr?.urlscheme || epayQr?.payUrl) && (
+                        <a
+                          href={epayQr.urlscheme || epayQr.payUrl}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#dce4d9] bg-white px-3.5 py-2 text-[11px] font-medium text-[#141915] hover:bg-neutral-50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>手机端一键拉起 App 支付</span>
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mx-auto mt-4 flex h-40 w-44 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#cdd9cb] bg-white text-neutral-500">
+                      <QrCode className="h-16 w-16 stroke-[1.4] text-neutral-700" />
+                      <span className="mt-2 px-3 text-[11px] leading-snug text-neutral-500">
+                        未配置易支付三要素
+                        <br />
+                        （后台系统设置可一键填入）
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {(paymentSession?.allowMockPayment ?? true) && (
+                  <button
+                    type="button"
+                    disabled={payingOrder}
+                    onClick={() => onConfirmPayment(activeOrder.orderNo)}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {payingOrder ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    <span>
+                      {payingOrder
+                        ? "正在自动补卡并提交上游…"
+                        : apiMode === "live"
+                        ? "确认已支付（立即调用 Orbitcard 真实开通）"
+                        : "模拟支付成功（继续演示自动开通）"}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Step 2+: Processing / Captcha / Succeeded / Failed */}
+            {activeOrder.status !== "pending_payment" && (
+              <>
+                <div className="mt-5 rounded-2xl border border-[#e8ece5] bg-[#f8faf7] p-4">
+                  {(activeOrder.status === "processing" ||
+                    activeOrder.status === "queued") && (
+                    <div className="flex items-center gap-3">
+                      <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+                      <div>
+                        <div className="text-sm font-semibold text-[#141915]">
+                          支付已确认，正在自动为您开通订阅…
+                        </div>
+                        <p className="mt-0.5 text-xs text-neutral-500">
+                          后端每 5 秒自动同步 Orbitcard 上游进度，请勿重复下单。
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {activeOrder.status === "awaiting_captcha" &&
+                    activeOrder.captcha && (
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-2.5">
+                          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                          <div>
+                            <div className="text-sm font-semibold text-[#141915]">
+                              需要完成人机验证
+                            </div>
+                            <p className="mt-0.5 text-xs text-neutral-600">
+                              上游支付触发人机校验，请点击下方按钮在新窗口完成验证，完成后系统将自动继续开通。
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onCompleteCaptcha(
+                              activeOrder.orderNo,
+                              activeOrder.captcha!.url
+                            )
+                          }
+                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-amber-600"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>完成人机验证（新窗口打开）</span>
+                        </button>
+                      </div>
+                    )}
+
+                  {activeOrder.status === "captcha_submitted" && (
+                    <div className="flex items-center gap-3">
+                      <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+                      <div>
+                        <div className="text-sm font-semibold text-[#141915]">
+                          验证已提交，正在确认最终支付结果…
+                        </div>
+                        <p className="mt-0.5 text-xs text-neutral-500">
+                          预计 5–15 秒内返回最终结果。
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {activeOrder.status === "succeeded" && (
+                    <div className="flex items-start gap-3">
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                      <div>
+                        <div className="text-sm font-semibold text-emerald-800">
+                          订阅开通成功！
+                        </div>
+                        <p className="mt-0.5 text-xs text-neutral-600">
+                          本单金额 ¥{activeOrder.amountCny.toFixed(2)}，已自动处理完毕。请刷新目标账号查看会员状态。
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {activeOrder.status === "failed" && (
+                    <div className="flex items-start gap-3">
+                      <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+                      <div>
+                        <div className="text-sm font-semibold text-red-800">
+                          订阅开通失败
+                        </div>
+                        <p className="mt-0.5 text-xs text-red-700">
+                          {activeOrder.failureMessage ||
+                            "上游未能完成开通，请核对凭证后重试或联系客服处理。"}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDismissActiveOrder();
+                      onGoOrders();
+                    }}
+                    className="rounded-xl border border-[#e4e9e1] px-4 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+                  >
+                    前往订单查询
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissActiveOrder}
+                    className="rounded-xl bg-[#141915] px-4 py-2 text-xs font-medium text-white hover:bg-neutral-800"
+                  >
+                    知道了
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

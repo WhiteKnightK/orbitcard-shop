@@ -1,0 +1,112 @@
+import { NextRequest, NextResponse } from "next/server";
+import { isAdminRequest, unauthorizedAdminResponse } from "@/lib/admin-auth";
+import { isOrbitcardConfigured } from "@/lib/orbitcard";
+import {
+  getEffectiveCatalogPlans,
+  getEffectiveFxRate,
+  getPriceOverrides,
+  saveEffectiveFxRate,
+  savePriceOverrides,
+} from "@/lib/pricing-store";
+import { getPushPlusConfig } from "@/lib/pushplus";
+import {
+  EpayGatewayConfig,
+  getMaskedEpayConfig,
+  getSiteContacts,
+  saveEpayGatewayConfig,
+  saveSiteContacts,
+  SiteContactItem,
+} from "@/lib/site-config-store";
+
+// 【功能】获取管理后台系统设置、易支付配置、联系方式与商品定价列表
+export async function GET(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return unauthorizedAdminResponse();
+  }
+
+  return NextResponse.json(
+    {
+      fxRate: getEffectiveFxRate(),
+      priceOverrides: getPriceOverrides(),
+      plans: getEffectiveCatalogPlans(),
+      pushPlus: getPushPlusConfig(),
+      epay: getMaskedEpayConfig(),
+      contacts: getSiteContacts(),
+      payment: {
+        provider: getMaskedEpayConfig().configured
+          ? "epay"
+          : process.env.PAYMENT_PROVIDER?.trim() || "hook",
+        allowMockPayment: process.env.ALLOW_MOCK_PAYMENT !== "false",
+        webhookSecretConfigured: Boolean(
+          process.env.PAYMENT_WEBHOOK_SECRET?.trim()
+        ),
+        webhookEndpoint: "/api/payment/webhook",
+      },
+      orbitcard: {
+        configured: isOrbitcardConfigured(),
+        baseUrl: process.env.ORBITCARD_BASE_URL || "https://orbitcard.cc",
+        autoCreateCard: process.env.ORBITCARD_AUTO_CREATE_CARD !== "false",
+        maxAutoCards: Number(
+          process.env.ORBITCARD_AUTO_CREATE_MAX_CARDS || "5"
+        ),
+        fxBuffer: Number(process.env.ORBITCARD_FX_BUFFER || "1.05"),
+      },
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+// 【功能】保存后台修改的记账汇率、定价覆写、易支付配置或平台联系方式
+export async function PATCH(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return unauthorizedAdminResponse();
+  }
+
+  try {
+    const body = (await request.json()) as {
+      fxRate?: number;
+      priceOverrides?: Record<string, number | null>;
+      epay?: Partial<EpayGatewayConfig>;
+      contacts?: SiteContactItem[];
+    };
+
+    let fxRate = getEffectiveFxRate();
+    if (
+      typeof body.fxRate === "number" &&
+      Number.isFinite(body.fxRate) &&
+      body.fxRate > 0
+    ) {
+      fxRate = saveEffectiveFxRate(body.fxRate);
+    }
+
+    let priceOverrides = getPriceOverrides();
+    if (body.priceOverrides && typeof body.priceOverrides === "object") {
+      priceOverrides = savePriceOverrides(body.priceOverrides);
+    }
+
+    if (body.epay && typeof body.epay === "object") {
+      saveEpayGatewayConfig(body.epay);
+    }
+
+    let contacts = getSiteContacts();
+    if (Array.isArray(body.contacts)) {
+      contacts = saveSiteContacts(body.contacts);
+    }
+
+    return NextResponse.json({
+      fxRate,
+      priceOverrides,
+      plans: getEffectiveCatalogPlans(),
+      epay: getMaskedEpayConfig(),
+      contacts,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to save admin settings",
+      },
+      { status: 500 }
+    );
+  }
+}
