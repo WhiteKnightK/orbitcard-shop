@@ -3,6 +3,8 @@
 基于 Next.js 16 + SQLite 的极简 AI 自动代充包装层，直接对接 Orbitcard Open API（ChatGPT / Grok / Google One），无多余发卡网冗余功能。
 
 > **小白 10 分钟全自动开店教程（AI + EGO 浏览器）**：查看 [TUTORIAL.md](./TUTORIAL.md)
+>
+> **快捷入口**：[Orbitcard 上游注册](https://orbitcard.cc/register/4BMZHFM8FS) · [码支付收款注册](https://mzf.net.cn/r/Z62S0) · [EGO 浏览器下载](https://lite.ego.app/)
 
 ## 核心能力
 
