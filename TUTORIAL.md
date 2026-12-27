@@ -17,7 +17,7 @@
 2. **把下面那段提示词发给 AI**（Antigravity / Claude Code / Codex / Cursor 等）。
 3. **AI 自动操控 EGO 浏览器全程跑腿**：
    - 自动去 **[薄荷云](https://www.boheidc.cn/aff/AVLAPHHO)** 帮你选好 **¥8.8/月** 的免备案美国轻量服务器（选好配置停在付款页，你扫码付 ¥8.8）；
-   - 自动去 **Dynadot（`dynadot.com/zh`）** 帮你挑一个 **¥10–¥15/年** 的免实名 `.xyz`/`.shop` 域名（全中文界面 + 支持支付宝，走到结算页你扫码付款，买完 AI 自动配 `A 记录` 解析到刚买的薄荷云 IP 并自动上免费 HTTPS）；
+   - 自动去 **Dynadot（`dynadot.com/zh`）** 帮你挑一个 **¥10–¥18/年** 的免实名 `.xyz`/`.shop` 域名（全中文界面 + 支持支付宝，走到结算页你扫码付款，买完 AI 自动配 `A 记录` 解析到刚买的薄荷云 IP 并自动上免费 HTTPS）；
    - 自动打开 **[Orbitcard 上游](https://orbitcard.cc/register/4BMZHFM8FS)** 帮你注册/充值/建 API 密钥（你过一下验证、扫一下充 U 码）；
    - 自动打开 **[码支付](https://mzf.net.cn/r/Z62S0)** 帮你开 ¥1 套餐、配免挂云端收款通道、抓接口密钥（你传一下收款码图片、手机扫一下绑定）；
    - 自动把开源项目 **`orbitcard-shop`** 部署到薄荷云服务器上、配好后台密码与微信提醒、端到端测通。
@@ -109,7 +109,7 @@
   3. 通道在线后，你自动切到「API」页（经典协议 MD5）提取对接地址、PID 与完整 SECRET，写入服务器配置（配置 `SITE_BASE_URL` 为第 2 步的 `https://我的域名`，并把 `ALLOW_MOCK_PAYMENT` 设为 `false`）。
 
 第 7 步：服务器部署、配置免费 HTTPS 与端到端自测
-- 在薄荷云服务器安装 Node.js 与依赖（若安装 `better-sqlite3` 提示缺少 `make`，自动执行 `apt-get install -y build-essential` 后重试），执行 `npm run build`，用 systemd 或 PM2 设为开机自启。
+- 在薄荷云服务器安装 Node.js 20+ 与依赖：若服务器内存 ≤ 2GB，先自动创建 2GB Swap 防止构建 OOM；若安装 `better-sqlite3` 提示缺少 `make`，自动执行 `apt-get install -y build-essential` 后重试；再执行 `npm run build`，用 systemd 或 PM2 设为开机自启。
 - 安装 Nginx + Certbot，配置反向代理并自动为第 2 步的域名申请免费 HTTPS 证书。
 - 检查 `https://我的域名/api/health` 确认返回 `mode: "live"` 且 `upstreamConnected: true`，用 EGO 打开前台与 `/admin` 核对商品目录、Orbitcard 余额、扫码二维码与卡密流程全部正常。
 
@@ -157,3 +157,5 @@
    福利套餐每笔成交会从码支付余额里扣 1% 手续费，留点余额避免大额订单因手续费冻结不足建单失败。
 3. **不想挂个人收款码，有更稳的吗？**  
    代码完全兼容 **嘟噜支付（`dulupay.com`）** 等任何标准易支付 V1 平台，后台「系统设置」改 3 个参数即可秒切，不用改一行代码。
+4. **上线后日常需要盯什么？**  
+   平时基本不用管，只要偶尔看两件事：① Orbitcard 余额够不够（后台首页直接看得到）；② 码支付通道是否在线（有新订单或客户发消息，PushPlus 会直接推送到你微信）。
