@@ -17,9 +17,10 @@
 2. **把下面那段提示词发给 AI**（Antigravity / Claude Code / Codex / Cursor 等）。
 3. **AI 自动操控 EGO 浏览器全程跑腿**：
    - 自动去 **[薄荷云](https://www.boheidc.cn/aff/AVLAPHHO)** 帮你选好 **¥8.8/月** 的免备案美国轻量服务器（选好配置停在付款页，你扫码付 ¥8.8）；
+   - 自动去 **Spaceship（`spaceship.com`）** 帮你挑一个 **¥7–¥15/年** 的免实名 `.xyz`/`.shop` 域名（走到支付宝结算页你扫码付款，买完 AI 自动配 `A 记录` 解析到刚买的薄荷云 IP 并自动上免费 HTTPS）；
    - 自动打开 **[Orbitcard 上游](https://orbitcard.cc/register/4BMZHFM8FS)** 帮你注册/充值/建 API 密钥（你过一下验证、扫一下充 U 码）；
    - 自动打开 **[码支付](https://mzf.net.cn/r/Z62S0)** 帮你开 ¥1 套餐、配免挂云端收款通道、抓接口密钥（你传一下收款码图片、手机扫一下绑定）；
-   - 自动把开源项目 **`orbitcard-shop`** 部署到刚买的薄荷云服务器上、配好后台密码与微信提醒、端到端测通。
+   - 自动把开源项目 **`orbitcard-shop`** 部署到薄荷云服务器上、配好后台密码与微信提醒、端到端测通。
 4. **你直接收成品**：AI 把前台网址、后台网址（`/admin`）和后台密码发给你，开张卖货！
 
 > **最低启动成本**：薄荷云免备案服务器 **¥8.8/月** + 上游 **60U 测试本金（约 ¥450）** +（可选）便宜域名 **¥10/年**，**总共 500–1000 元就能完整跑起来**。
@@ -76,37 +77,43 @@
 2. 只有在必须我本人「掏钱扫码付款 / 过人机验证 / 填手机或邮箱验证码 / 上传个人收款码图片 / 手机扫码绑定」的节点时，才暂停并把对应页面停在 EGO 浏览器前台，用一句大白话告诉我“现在只需要点一下/扫一下什么”；我回复“好了”后你立刻接管继续。
 3. 严禁在聊天回复中明文打印任何 API Secret、服务器密码或支付密钥；提取后直接写入服务端环境文件并立即删除临时文件。
 
-【请按以下 7 步全自动执行】
+【请按以下 8 步全自动执行】
 
 第 1 步：用 EGO 浏览器帮我买一台便宜免备案服务器（薄荷云）
 - 先问我是否已经有现成服务器；如果没有，用 ego-browser 打开薄荷云链接 https://www.boheidc.cn/aff/AVLAPHHO，带我进入「轻量云服务器 → 美国轻量云」。
 - 帮我选中 **「美国轻量-2H1G（¥8.80/月，CN2 BGP，无需备案，Ubuntu 系统）」**（或按我需求选 2H2G ¥20/月），自动走到结算付款页；需要我登录/实名或微信/支付宝扫码付款时暂停喊我。
-- 付款开机后，由你直接在薄荷云控制台读取服务器公网 IP 和 root 密码（顺便问我是否要配域名，有域名则帮我解析并配 HTTPS，暂无域名则先用 IP 或后续再绑）。
+- 付款开机后，由你直接在薄荷云控制台读取服务器公网 IP 和 root 密码。
 
-第 2 步：拉取并初始化网站代码
-- 克隆 https://github.com/WhiteKnightK/orbitcard-shop.git 到本地或服务器 `/opt/orbitcard-shop`，从 `.env.example` 生成环境文件。
+第 2 步：用 EGO 浏览器帮我买便宜免实名域名并自动解析（Spaceship）
+- 先问我是否已经有现成域名；如果没有，用 ego-browser 打开 https://www.spaceship.com/ （支持支付宝且免实名，买完秒解析；如果我更想用阿里云/腾讯云域名也可以按我的要求操作）。
+- 帮我挑一个便宜的 `.xyz` / `.shop` / `.top` 域名（首年约 $1–$2，约 ¥7–¥15），自动加入购物车并走到支付宝付款页；需要我注册账号或扫码付款时暂停喊我。
+- 付款完成后，由你直接在域名后台的 DNS 设置里添加一条 `A 记录`（如 `@` 或 `shop`），指向第 1 步薄荷云服务器的公网 IP。
 
-第 3 步：用 EGO 浏览器全自动接通上游 Orbitcard
+第 3 步：拉取并初始化网站代码
+- 登录薄荷云服务器，克隆 https://github.com/WhiteKnightK/orbitcard-shop.git 到 `/opt/orbitcard-shop`，从 `.env.example` 生成环境文件。
+
+第 4 步：用 EGO 浏览器全自动接通上游 Orbitcard
 - 用 ego-browser 打开 https://orbitcard.cc/register/4BMZHFM8FS（已含邀请注册链接，已有账号直接点登录）。如遇 Cloudflare 验证或登录验证码，暂停喊我操作；完成后接管继续。
 - 检查钱包余额：如不足 50 USDT，自动帮我打开 USDT（BSC 网络）充值页面展示二维码，喊我用币安扫码充 60U；到账后继续。
 - 自动进入左侧「开发者 API」→「新建密钥」→ 名称填 `orbitcard-shop-prod` → 勾选必需权限（`account:read`、`products:read`、`cards:create`、`cards:read`、`cards:fund`、`subscriptions:read`、`subscriptions:create`、`assistants:read`、`assistants:manage`）→ 创建后立即提取完整 `API Key` 和 `API Secret` 写入配置，保持 `ORBITCARD_AUTO_CREATE_CARD=true`、`ORBITCARD_FX_BUFFER=1.05`。
 
-第 4 步：配置后台强密码与微信提醒（PushPlus）
+第 5 步：配置后台强密码与微信提醒（PushPlus）
 - 自动生成一个高强度随机密码写入 `ADMIN_PASSWORD`（最后告诉我密码）。
 - 问我是否要开启“有人付款/客户发客服消息就推送到微信”：需要则用 EGO 打开 https://www.pushplus.plus 让我微信扫码登录，你自动取 Token 写入 `PUSHPLUS_TOKENS`。
 
-第 5 步：用 EGO 浏览器全自动接通收款（码支付）
+第 6 步：用 EGO 浏览器全自动接通收款（码支付）
 - 问我是先只用「卡密兑换（闲鱼/微信私下收钱发卡密，零门槛）」还是同时接「码支付在线扫码收钱」。
 - 如果接码支付：用 ego-browser 打开 https://mzf.net.cn/r/Z62S0（未注册通过此链接注册，已登录直接进商户中心；需登录时喊我）。
   1. 若账号状态为「已过期」，自动进「套餐购买」找最便宜的「福利套餐（¥1 / 60天）」，余额够经我确认后自动开通，余额不够停在充值页喊我充 10–20 元（预留手续费余额）。
   2. 自动进「通道管理 → 账号管理 → 添加通道账号」，选中【免挂】独家云端-推荐，喊我点「解析二维码」上传桌面收款码图片并点保存；保存后你帮我点「登录」弹出云端二维码，喊我用手机支付宝/微信扫一下让通道变「在线」。
-  3. 通道在线后，你自动切到「API」页（经典协议 MD5）提取对接地址、PID 与完整 SECRET，写入服务器配置（配置 `SITE_BASE_URL` 并把 `ALLOW_MOCK_PAYMENT` 设为 `false`）。
+  3. 通道在线后，你自动切到「API」页（经典协议 MD5）提取对接地址、PID 与完整 SECRET，写入服务器配置（配置 `SITE_BASE_URL` 为第 2 步的 `https://我的域名`，并把 `ALLOW_MOCK_PAYMENT` 设为 `false`）。
 
-第 6 步：服务器部署启动与端到端自测
-- 在薄荷云服务器安装 Node.js 与依赖（若安装 `better-sqlite3` 提示缺少 `make`，自动执行 `apt-get install -y build-essential` 后重试），执行 `npm run build`，用 systemd 或 PM2 设为开机自启并配好 Nginx。
-- 检查 `/api/health` 确认返回 `mode: "live"` 且 `upstreamConnected: true`，用 EGO 打开前台与 `/admin` 核对商品目录、Orbitcard 余额、扫码二维码与卡密流程全部正常。
+第 7 步：服务器部署、配置免费 HTTPS 与端到端自测
+- 在薄荷云服务器安装 Node.js 与依赖（若安装 `better-sqlite3` 提示缺少 `make`，自动执行 `apt-get install -y build-essential` 后重试），执行 `npm run build`，用 systemd 或 PM2 设为开机自启。
+- 安装 Nginx + Certbot，配置反向代理并自动为第 2 步的域名申请免费 HTTPS 证书。
+- 检查 `https://我的域名/api/health` 确认返回 `mode: "live"` 且 `upstreamConnected: true`，用 EGO 打开前台与 `/admin` 核对商品目录、Orbitcard 余额、扫码二维码与卡密流程全部正常。
 
-第 7 步：交付上线清单
+第 8 步：交付上线清单
 - 完成后把前台网址、后台网址（`/admin`）、后台登录密码发给我，并确认 `.env*` 和 `data/` 不会被提交泄露。
 ````
 
@@ -117,9 +124,10 @@
 把上面指令发给 AI 后，你只管看着 EGO 浏览器自动点，等 AI 喊你的时候配合一下：
 
 1. **薄荷云付款**：AI 选好 ¥8.8/月 美国轻量机并走到支付页，你扫码付 ¥8.8。
-2. **Orbitcard 过验证 + 充 60U**：在 EGO 勾一下 Cloudflare 验证、登账号，用币安扫屏幕上的 BSC 二维码充 60U。
-3. **（可选）PushPlus 微信扫码**：想要手机微信实时收到收款和客服提醒，扫一下码就行。
-4. **（可选）码支付传收款码 + 扫码上线**：在 AI 弹出的窗口点「解析二维码」选桌面收款码截图保存，再用手机扫一下云端登录二维码。
+2. **域名付款**：AI 在 Spaceship 挑好 ¥7–¥15/年 的免实名域名并走到支付宝付款页，你扫码付款（买完 AI 自动配解析和 HTTPS）。
+3. **Orbitcard 过验证 + 充 60U**：在 EGO 勾一下 Cloudflare 验证、登账号，用币安扫屏幕上的 BSC 二维码充 60U。
+4. **（可选）PushPlus 微信扫码**：想要手机微信实时收到收款和客服提醒，扫一下码就行。
+5. **（可选）码支付传收款码 + 扫码上线**：在 AI 弹出的窗口点「解析二维码」选桌面收款码截图保存，再用手机扫一下云端登录二维码。
 
 搞完这几下，**你的 AI 自动代充网站就直接上线收钱了！**
 
