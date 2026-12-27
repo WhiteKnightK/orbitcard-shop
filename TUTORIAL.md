@@ -32,7 +32,7 @@
 
 ### 准备 3：在币安买 60 USDT（给上游充值用）
 
-上游代充平台 **[Orbitcard](https://orbitcard.cc/)** 用美元结算，需要通过 USDT 充值。
+上游代充平台 **[Orbitcard](https://orbitcard.cc/register/4BMZHFM8FS)** 用美元结算，需要通过 USDT 充值。
 
 #### ① 下载币安（Binance）App
 - **安卓手机**：打开 Google Play，搜索 `Binance` 下载。
@@ -82,7 +82,7 @@
 - 克隆仓库到本地（若当前目录已有则直接进入），执行 `npm install`，并从 `.env.example` 创建 `.env.local`。
 
 第 2 步：用 EGO 浏览器全自动接通上游 Orbitcard
-- 用 ego-browser 打开 https://orbitcard.cc。如遇到 Cloudflare 安全验证或未登录，暂停喊我操作；我弄好后你接管继续。
+- 用 ego-browser 打开 https://orbitcard.cc/register/4BMZHFM8FS（已含邀请注册链接，若已有账号直接点登录即可）。如遇到 Cloudflare 安全验证或未登录，暂停喊我操作；我弄好后你接管继续。
 - 检查我的钱包余额：如果不足 50 USDT，自动帮我打开 USDT（BSC 网络）充值页面并停在二维码画面，喊我用币安扫码充 60U；到账后继续。
 - 自动进入左侧「开发者 API」→ 点「新建密钥」→ 名称填 `orbitcard-shop-prod` → 勾选必需权限（`account:read`、`products:read`、`cards:create`、`cards:read`、`cards:fund`、`subscriptions:read`、`subscriptions:create`、`assistants:read`、`assistants:manage`）→ 创建密钥。
 - 立刻提取完整 `API Key` 和 `API Secret` 写入配置，保持 `ORBITCARD_AUTO_CREATE_CARD=true` 和 `ORBITCARD_FX_BUFFER=1.05`。
