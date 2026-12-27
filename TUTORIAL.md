@@ -34,7 +34,8 @@
 
 上游代充平台 **[Orbitcard](https://orbitcard.cc/register/4BMZHFM8FS)** 用美元结算，需要通过 USDT 充值。
 
-#### ① 下载币安（Binance）App
+#### ① 下载并注册币安（Binance）App
+- **注册入口**：[点此注册币安](https://www.binance.com/join?ref=GRO_28502_7WL0S)（如在 App 内手动注册，推荐码/邀请 ID 可填 **`GRO_28502_7WL0S`**）。
 - **安卓手机**：打开 Google Play，搜索 `Binance` 下载。
 - **苹果手机**：**千万不要用美区 Apple ID！** 美区只有 Binance US，不能人民币买币。请切换到**台湾 / 香港等非美区 Apple ID** 在 App Store 下载 `Binance`。（如果只有美区 ID，也可以改用 OKX 欧易，买法类似。）
 
