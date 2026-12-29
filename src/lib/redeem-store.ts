@@ -41,12 +41,78 @@ function mapRow(row: RedeemCodeRow): RedeemCodeRecord {
   };
 }
 
+const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+const globalRedeemState = globalThis as unknown as {
+  __orbitKnownRedeemCodes?: Set<string>;
+  __orbitEphemeralRedeemKey?: string;
+};
+
+// 【功能】获取卡密 HMAC 校验码签名密钥（未配置固定密钥时使用进程级随机熵）
+function getRedeemHmacSecret(): string {
+  const configured =
+    process.env.ADMIN_PASSWORD?.trim() ||
+    process.env.ORBITCARD_API_SECRET?.trim();
+  if (configured) {
+    return configured;
+  }
+  if (!globalRedeemState.__orbitEphemeralRedeemKey) {
+    globalRedeemState.__orbitEphemeralRedeemKey = crypto
+      .randomBytes(32)
+      .toString("hex");
+  }
+  return globalRedeemState.__orbitEphemeralRedeemKey;
+}
+
+// 【功能】为卡密主体计算 4 位 Base32 HMAC-SHA256 防伪校验尾码
+function computeCodeHmacTag(payload: string): string {
+  const digest = crypto
+    .createHmac("sha256", `orbitcard-redeem-tag:${getRedeemHmacSecret()}`)
+    .update(payload, "utf8")
+    .digest();
+  let tag = "";
+  for (let i = 0; i < 4; i++) {
+    tag += CODE_ALPHABET[digest[i] & 31];
+  }
+  return tag;
+}
+
+// 【功能】在内存常量时间内校验带防伪尾码卡密的 HMAC 合法性（拦截伪造卡密免查库）
+function verifyTaggedRedeemCodeHmac(code: string): boolean {
+  const parts = code.split("-");
+  if (parts.length === 7 && parts[0] === "OC") {
+    const tag = parts[6];
+    if (tag.length !== 4) return false;
+    const payload = parts.slice(0, 6).join("-");
+    const expected = computeCodeHmacTag(payload);
+    return crypto.timingSafeEqual(
+      Buffer.from(tag, "utf8"),
+      Buffer.from(expected, "utf8")
+    );
+  }
+  return parts.length === 5 || parts.length === 6;
+}
+
+// 【功能】获取进程内卡密 O(1) 存在性哈希索引（伪造卡密零 SQLite 查询直接拦截）
+function getKnownCodesIndex(): Set<string> {
+  if (!globalRedeemState.__orbitKnownRedeemCodes) {
+    const db = getDb();
+    const rows = db
+      .prepare("SELECT code FROM redeem_codes")
+      .all() as Array<{ code: string }>;
+    globalRedeemState.__orbitKnownRedeemCodes = new Set(
+      rows.map((r) => r.code)
+    );
+  }
+  return globalRedeemState.__orbitKnownRedeemCodes;
+}
+
 // 【功能】规范化卡密文本（去空白并转大写）
 export function normalizeRedeemCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, "");
 }
 
-// 【功能】生成带服务与地区前缀的高可读性随机卡密
+// 【功能】生成带服务与地区前缀、60-bit 随机熵及 4 位 HMAC 防伪校验码的卡密
 function generateCodeString(serviceCode: ServiceCode, region: string): string {
   const svcTag =
     serviceCode === "chatgpt"
@@ -55,16 +121,16 @@ function generateCodeString(serviceCode: ServiceCode, region: string): string {
       ? "GRK"
       : "G1";
   const regTag = region.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "US";
-  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
   const randomPart = (len: number) => {
     const bytes = crypto.randomBytes(len);
     let out = "";
     for (let i = 0; i < len; i++) {
-      out += alphabet[bytes[i] % alphabet.length];
+      out += CODE_ALPHABET[bytes[i] & 31];
     }
     return out;
   };
-  return `OC-${svcTag}-${regTag}-${randomPart(4)}-${randomPart(4)}-${randomPart(4)}`;
+  const payload = `OC-${svcTag}-${regTag}-${randomPart(4)}-${randomPart(4)}-${randomPart(4)}`;
+  return `${payload}-${computeCodeHmacTag(payload)}`;
 }
 
 // 【功能】批量生成绑定指定账号类型、套餐与地区的卡密
@@ -95,15 +161,13 @@ export function createRedeemCodesBatch(input: {
     )
   `);
 
+  const knownIndex = getKnownCodesIndex();
   const created: RedeemCodeRecord[] = [];
   const tx = db.transaction(() => {
     for (let i = 0; i < count; i++) {
       let code = generateCodeString(input.serviceCode, region);
       for (let retry = 0; retry < 5; retry++) {
-        const exists = db
-          .prepare("SELECT 1 FROM redeem_codes WHERE code = ?")
-          .get(code);
-        if (!exists) break;
+        if (!knownIndex.has(code)) break;
         code = generateCodeString(input.serviceCode, region);
       }
 
@@ -137,13 +201,24 @@ export function createRedeemCodesBatch(input: {
   });
 
   tx();
+  for (const item of created) {
+    knownIndex.add(item.code);
+  }
   return created;
 }
 
-// 【功能】按卡密查询详情
+// 【功能】按卡密查询详情（前置 HMAC 防伪校验与内存 O(1) 哈希索引拦截，伪造卡密零数据库访问）
 export function getRedeemCode(rawCode: string): RedeemCodeRecord | null {
   const code = normalizeRedeemCode(rawCode);
-  if (!code) return null;
+  if (!code || code.length < 12 || code.length > 64 || !/^[A-Z0-9-]+$/.test(code)) {
+    return null;
+  }
+  if (!verifyTaggedRedeemCodeHmac(code)) {
+    return null;
+  }
+  if (!getKnownCodesIndex().has(code)) {
+    return null;
+  }
   const db = getDb();
   const row = db
     .prepare("SELECT * FROM redeem_codes WHERE code = ?")
@@ -151,12 +226,19 @@ export function getRedeemCode(rawCode: string): RedeemCodeRecord | null {
   return row ? mapRow(row) : null;
 }
 
-// 【功能】原子核销卡密并绑定订单号（防止并发重复兑换）
+// 【功能】原子核销卡密并绑定订单号（前置 O(1) 校验防穿透，防止并发重复兑换）
 export function claimRedeemCode(
   rawCode: string,
   orderNo: string
 ): RedeemCodeRecord | null {
   const code = normalizeRedeemCode(rawCode);
+  if (
+    !code ||
+    !verifyTaggedRedeemCodeHmac(code) ||
+    !getKnownCodesIndex().has(code)
+  ) {
+    return null;
+  }
   const db = getDb();
   const now = formatLocalTime();
 
