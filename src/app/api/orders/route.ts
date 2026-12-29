@@ -9,7 +9,10 @@ import {
   toPublicOrder,
 } from "@/lib/order-store";
 import { createDirectPaymentSession } from "@/lib/payment-hook";
-import { getEffectiveCatalogPlans } from "@/lib/pricing-store";
+import {
+  getEffectiveCatalogPlans,
+  verifyPriceCoversUpstreamCost,
+} from "@/lib/pricing-store";
 import {
   checkRateLimit,
   getClientIp,
@@ -205,12 +208,29 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const costCheck = await verifyPriceCoversUpstreamCost({
+      serviceCode,
+      planType,
+      paymentRegion,
+      unitPriceCny,
+      fallbackRefUsd: localRegion.refUsd,
+    });
+    if (!costCheck.ok) {
+      return NextResponse.json(
+        { error: costCheck.reason || "Plan price below upstream cost floor" },
+        { status: 409 }
+      );
+    }
+
     const amountCny = seats
       ? Number((unitPriceCny * seats).toFixed(2))
       : Number(unitPriceCny.toFixed(2));
 
     const unitUsd =
-      localRegion.refUsd ?? Number((unitPriceCny / 6.63).toFixed(2));
+      costCheck.liveRefUsd > 0
+        ? costCheck.liveRefUsd
+        : localRegion.refUsd ?? Number((unitPriceCny / 6.63).toFixed(2));
     const estimatedUsd = seats
       ? Number((unitUsd * seats).toFixed(2))
       : Number(unitUsd.toFixed(2));

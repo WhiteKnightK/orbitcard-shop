@@ -210,6 +210,8 @@ export async function getCardList(params?: {
       status?: string;
       balance?: string | number;
       available_balance?: string | number;
+      available_amount?: string | number;
+      min_retained_balance?: string | number;
       card_number?: string;
       masked_card_number?: string;
       product_code?: string;
@@ -232,6 +234,8 @@ export async function getCardDetail(cardId: number) {
     status?: string;
     balance?: string | number;
     available_balance?: string | number;
+    available_amount?: string | number;
+    min_retained_balance?: string | number;
   }>("/api/open/v1/cardDetail", {
     card_id: cardId,
     reveal_sensitive: false,

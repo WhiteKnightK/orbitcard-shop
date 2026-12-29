@@ -12,19 +12,24 @@ import {
 import { RegionOption } from "@/types/subscription";
 
 const REGIONS_CACHE_TTL_MS = 60_000;
+interface CachedUpstreamRegion {
+  code: string;
+  default?: boolean;
+  liveRefUsd?: number;
+}
 const regionsCache = new Map<
   string,
-  { items: Array<{ code: string; default?: boolean }>; expiresAt: number }
+  { items: CachedUpstreamRegion[]; expiresAt: number }
 >();
 const regionsInFlight = new Map<
   string,
-  Promise<Array<{ code: string; default?: boolean }> | null>
+  Promise<CachedUpstreamRegion[] | null>
 >();
 
-// 【功能】按套餐带 60 秒缓存拉取上游可用地区（防随机参数穿透刷爆上游 API）
+// 【功能】按套餐带 60 秒缓存拉取上游可用地区及实时参考美元成本
 async function fetchCachedUpstreamRegions(
   planType: string
-): Promise<Array<{ code: string; default?: boolean }> | null> {
+): Promise<CachedUpstreamRegion[] | null> {
   const now = Date.now();
   const cached = regionsCache.get(planType);
   if (cached && now < cached.expiresAt) {
@@ -40,10 +45,20 @@ async function fetchCachedUpstreamRegions(
       if (res.httpStatus !== 200 || res.envelope.code !== 0) {
         return null;
       }
-      const items = (res.envelope.data?.payment_regions ?? []).map((r) => ({
-        code: r.code,
-        default: r.default,
-      }));
+      const items: CachedUpstreamRegion[] = (
+        res.envelope.data?.payment_regions ?? []
+      ).map((r) => {
+        const amt = Number(r.reference_price?.amount ?? "");
+        const cur = String(r.reference_price?.currency || "USD").toUpperCase();
+        return {
+          code: r.code,
+          default: r.default,
+          liveRefUsd:
+            cur === "USD" && Number.isFinite(amt) && amt > 0
+              ? Number(amt.toFixed(2))
+              : undefined,
+        };
+      });
       regionsCache.set(planType, {
         items,
         expiresAt: Date.now() + REGIONS_CACHE_TTL_MS,
@@ -114,17 +129,24 @@ export async function POST(request: NextRequest) {
       localPlan.regions.map((r) => [r.code.toUpperCase(), r])
     );
 
-    const regions: RegionOption[] = upstreamRegions.map((r) => {
+    const regions: RegionOption[] = [];
+    for (const r of upstreamRegions) {
       const code = r.code.toUpperCase();
       const matched = localRegionMap.get(code);
-      return {
+      if (!matched) {
+        continue;
+      }
+      regions.push({
         code,
-        label: code,
+        label: matched.label || code,
         default: Boolean(r.default),
-        priceCny: matched?.priceCny ?? localPlan.basePriceCny ?? 158,
-        refUsd: matched?.refUsd,
-      };
-    });
+        priceCny: matched.priceCny,
+        refUsd: r.liveRefUsd ?? matched.refUsd,
+      });
+    }
+    if (regions.length > 0 && !regions.some((r) => r.default)) {
+      regions[0].default = true;
+    }
 
     return NextResponse.json({
       mode: "live",

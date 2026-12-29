@@ -107,7 +107,6 @@ export const CATALOG_PLANS: PlanItem[] = [
     basePriceCny: 58,
     regions: [
       { code: "PH", label: "PH", default: true, priceCny: 58, refUsd: 7.68 },
-      { code: "US", label: "US", priceCny: 75, refUsd: 10.0 },
     ],
   },
   {
@@ -150,6 +149,7 @@ export const CATALOG_PLANS: PlanItem[] = [
       { code: "PH", label: "PH", default: true, priceCny: 3340, refUsd: 453.59 },
       { code: "CL", label: "CL", priceCny: 3124, refUsd: 424.24 },
       { code: "SE", label: "SE", priceCny: 3144, refUsd: 426.98 },
+      { code: "MX", label: "MX", priceCny: 3146, refUsd: 427.27 },
       { code: "EG", label: "EG", priceCny: 3268, refUsd: 443.91 },
       { code: "US", label: "US", priceCny: 3681, refUsd: 500.0 },
     ],

@@ -97,7 +97,7 @@ function hasAvailableInventory(
 async function autoCreateAvailableCard(
   order: StoredOrder,
   activeCardCount: number
-): Promise<{ cardId: number; balanceUsd: number }> {
+): Promise<{ cardId: number; balanceUsd: number; minRetainedUsd: number }> {
   const autoCreateEnabled = process.env.ORBITCARD_AUTO_CREATE_CARD !== "false";
   if (!autoCreateEnabled) {
     throw new Error("No available ACTIVE payment card in card pool");
@@ -200,11 +200,16 @@ async function autoCreateAvailableCard(
           return {
             cardId,
             balanceUsd: parseBalance(
-              fresh.envelope.data.available_balance ?? fresh.envelope.data.balance
+              fresh.envelope.data.available_amount ??
+                fresh.envelope.data.available_balance ??
+                fresh.envelope.data.balance
+            ),
+            minRetainedUsd: parseBalance(
+              fresh.envelope.data.min_retained_balance
             ),
           };
         }
-        return { cardId, balanceUsd: parseBalance(amountStr) };
+        return { cardId, balanceUsd: parseBalance(amountStr), minRetainedUsd: 0 };
       }
 
       if (st === "failed" || st === "refunded") {
@@ -244,6 +249,7 @@ async function acquireAvailableCard(
 ): Promise<{
   cardId: number;
   balanceUsd: number;
+  minRetainedUsd: number;
 }> {
   const locked = getLockedCardsSet();
   const preferredRaw = process.env.ORBITCARD_PREFERRED_CARD_ID?.trim();
@@ -265,7 +271,12 @@ async function acquireAvailableCard(
         return {
           cardId: preferredId,
           balanceUsd: parseBalance(
-            detail.envelope.data.available_balance ?? detail.envelope.data.balance
+            detail.envelope.data.available_amount ??
+              detail.envelope.data.available_balance ??
+              detail.envelope.data.balance
+          ),
+          minRetainedUsd: parseBalance(
+            detail.envelope.data.min_retained_balance
           ),
         };
       }
@@ -283,7 +294,10 @@ async function acquireAvailableCard(
     .map((c) => ({
       cardId: Number(c.card_id ?? c.id ?? 0),
       status: String(c.status || "").toUpperCase(),
-      balanceUsd: parseBalance(c.available_balance ?? c.balance),
+      balanceUsd: parseBalance(
+        c.available_amount ?? c.available_balance ?? c.balance
+      ),
+      minRetainedUsd: parseBalance(c.min_retained_balance),
     }))
     .filter((c) => c.cardId > 0 && c.status === "ACTIVE");
 
@@ -303,28 +317,38 @@ async function acquireAvailableCard(
   const chosen = cards[0];
   locked.add(chosen.cardId);
 
-  // Refresh latest balance via cardDetail before computing top-up delta
   const fresh = await getCardDetail(chosen.cardId);
   if (fresh.httpStatus === 200 && fresh.envelope.code === 0 && fresh.envelope.data) {
     return {
       cardId: chosen.cardId,
       balanceUsd: parseBalance(
-        fresh.envelope.data.available_balance ?? fresh.envelope.data.balance
+        fresh.envelope.data.available_amount ??
+          fresh.envelope.data.available_balance ??
+          fresh.envelope.data.balance
+      ),
+      minRetainedUsd: parseBalance(
+        fresh.envelope.data.min_retained_balance ?? chosen.minRetainedUsd
       ),
     };
   }
-  return { cardId: chosen.cardId, balanceUsd: chosen.balanceUsd };
+  return {
+    cardId: chosen.cardId,
+    balanceUsd: chosen.balanceUsd,
+    minRetainedUsd: chosen.minRetainedUsd,
+  };
 }
 
-// 【功能】按需给目标支付卡补齐差额（返回实际补款金额，便于换卡时退回主钱包）
+// 【功能】按需给目标支付卡补齐差额（含卡片最低保留余额，返回实际补款金额便于换卡退回）
 async function ensureCardBalance(
   cardId: number,
   currentBalanceUsd: number,
   requiredUsd: number,
-  rechargeIdempotencyKey: string
+  rechargeIdempotencyKey: string,
+  minRetainedUsd = 0
 ): Promise<number> {
   const fxBuffer = Math.max(1, Number(process.env.ORBITCARD_FX_BUFFER || "1.05"));
-  const targetUsd = Math.ceil(requiredUsd * fxBuffer * 100) / 100;
+  const safeRetained = Number.isFinite(minRetainedUsd) && minRetainedUsd > 0 ? minRetainedUsd : 0;
+  const targetUsd = Math.ceil((requiredUsd * fxBuffer + safeRetained) * 100) / 100;
   const delta = Math.ceil((targetUsd - currentBalanceUsd) * 100) / 100;
   if (delta <= 0) return 0;
 
@@ -471,7 +495,7 @@ export async function fulfillPaidOrder(
       let toppedUpUsd = 0;
 
       try {
-        const { cardId, balanceUsd } = await acquireAvailableCard(
+        const { cardId, balanceUsd, minRetainedUsd } = await acquireAvailableCard(
           existing,
           triedCardIds
         );
@@ -488,7 +512,8 @@ export async function fulfillPaidOrder(
             cardId,
             balanceUsd,
             existing.estimatedUsd,
-            rechargeKey
+            rechargeKey,
+            minRetainedUsd
           );
         }
 

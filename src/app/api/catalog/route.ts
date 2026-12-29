@@ -90,35 +90,23 @@ export async function GET() {
   }
 
   const localByType = new Map(getEffectiveCatalogPlans().map((p) => [p.type, p]));
-  const merged: PlanItem[] = upstreamPlans.map((up) => {
+  const merged: PlanItem[] = [];
+  for (const up of upstreamPlans) {
     const local = localByType.get(up.type);
-    const serviceCode: ServiceCode =
-      up.service_code ?? local?.serviceCode ?? "chatgpt";
-    if (local) {
-      return {
-        ...local,
-        serviceCode,
-        category: up.category ?? local.category,
-        name: up.name || local.name,
-        requiresSeatQuantity:
-          up.requires_seat_quantity ?? local.requiresSeatQuantity,
-      };
+    if (!local) {
+      continue;
     }
-
-    return {
-      type: up.type,
+    const serviceCode: ServiceCode =
+      up.service_code ?? local.serviceCode ?? "chatgpt";
+    merged.push({
+      ...local,
       serviceCode,
-      category: up.category ?? "subscription",
-      name: up.name || up.type,
-      requiresSeatQuantity: Boolean(up.requires_seat_quantity),
-      minSeats: up.requires_seat_quantity ? 1 : undefined,
-      maxSeats: up.requires_seat_quantity ? 200 : undefined,
-      basePriceCny: 158,
-      regions: [
-        { code: "US", label: "US", default: true, priceCny: 158, refUsd: 20 },
-      ],
-    };
-  });
+      category: up.category ?? local.category,
+      name: up.name || local.name,
+      requiresSeatQuantity:
+        up.requires_seat_quantity ?? local.requiresSeatQuantity,
+    });
+  }
 
   return NextResponse.json({
     mode: "live",

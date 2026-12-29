@@ -2,6 +2,7 @@ import { CATALOG_PLANS } from "@/lib/catalog";
 import { formatLocalTime, getDb } from "@/lib/db";
 import {
   getSubscriptionPaymentRegions,
+  getSubscriptionPlans,
   isOrbitcardConfigured,
 } from "@/lib/orbitcard";
 import { PlanItem } from "@/types/subscription";
@@ -163,4 +164,105 @@ export async function enrichPlansWithUpstreamRefPrices(
       return liveUsd !== undefined ? { ...region, refUsd: liveUsd } : region;
     }),
   }));
+}
+
+let serviceFeeCache: {
+  fetchedAt: number;
+  byPlan: Record<string, number>;
+} | null = null;
+
+const singlePlanRegCache = new Map<
+  string,
+  { fetchedAt: number; supported: Set<string>; refUsdByRegion: Record<string, number> }
+>();
+
+// 【功能】校验单价是否覆盖上游实时美元成本 + 服务费 + 支付通道费（防倒挂亏本硬熔断）
+export async function verifyPriceCoversUpstreamCost(params: {
+  serviceCode: string;
+  planType: string;
+  paymentRegion: string;
+  unitPriceCny: number;
+  fallbackRefUsd?: number;
+}): Promise<{
+  ok: boolean;
+  liveRefUsd: number;
+  minSafePriceCny: number;
+  reason?: string;
+}> {
+  const fxRate = getEffectiveFxRate();
+  const regionUpper = params.paymentRegion.toUpperCase();
+  let liveRefUsd = params.fallbackRefUsd ?? 0;
+  let serviceFeeUsdt = params.serviceCode === "chatgpt" ? 0.15 : 0;
+
+  if (isOrbitcardConfigured()) {
+    const now = Date.now();
+    if (!serviceFeeCache || now - serviceFeeCache.fetchedAt >= UPSTREAM_REF_CACHE_TTL_MS) {
+      try {
+        const planRes = await getSubscriptionPlans("all");
+        if (planRes.httpStatus === 200 && planRes.envelope.code === 0) {
+          const map: Record<string, number> = {};
+          for (const p of planRes.envelope.data?.plans ?? []) {
+            const fee = Number(p.service_fee ?? "0");
+            if (Number.isFinite(fee) && fee >= 0) {
+              map[p.type] = fee;
+            }
+          }
+          serviceFeeCache = { fetchedAt: now, byPlan: map };
+        }
+      } catch {}
+    }
+    if (serviceFeeCache?.byPlan[params.planType] !== undefined) {
+      serviceFeeUsdt = serviceFeeCache.byPlan[params.planType];
+    }
+
+    let regEntry = singlePlanRegCache.get(params.planType);
+    if (!regEntry || now - regEntry.fetchedAt >= UPSTREAM_REF_CACHE_TTL_MS) {
+      try {
+        const regRes = await getSubscriptionPaymentRegions(params.planType);
+        if (regRes.httpStatus === 200 && regRes.envelope.code === 0) {
+          const supported = new Set<string>();
+          const refUsdByRegion: Record<string, number> = {};
+          for (const r of regRes.envelope.data?.payment_regions ?? []) {
+            const code = r.code.toUpperCase();
+            supported.add(code);
+            const cur = String(r.reference_price?.currency || "USD").toUpperCase();
+            const amt = Number(r.reference_price?.amount ?? "");
+            if (cur === "USD" && Number.isFinite(amt) && amt > 0) {
+              refUsdByRegion[code] = Number(amt.toFixed(2));
+            }
+          }
+          regEntry = { fetchedAt: now, supported, refUsdByRegion };
+          singlePlanRegCache.set(params.planType, regEntry);
+        }
+      } catch {}
+    }
+
+    if (regEntry) {
+      if (regEntry.supported.size > 0 && !regEntry.supported.has(regionUpper)) {
+        return {
+          ok: false,
+          liveRefUsd,
+          minSafePriceCny: 0,
+          reason: "该套餐当前地区暂未开放上游通道，请切换其他地区",
+        };
+      }
+      if (regEntry.refUsdByRegion[regionUpper] !== undefined) {
+        liveRefUsd = regEntry.refUsdByRegion[regionUpper];
+      }
+    }
+  }
+
+  const totalCostUsd = liveRefUsd + serviceFeeUsdt;
+  const minSafePriceCny = Number((totalCostUsd * fxRate * 1.015).toFixed(2));
+
+  if (totalCostUsd > 0 && params.unitPriceCny + 0.01 < minSafePriceCny) {
+    return {
+      ok: false,
+      liveRefUsd,
+      minSafePriceCny,
+      reason: "该地区上游渠道成本临时波动，已触发防亏本保护，请切换其他地区或联系客服",
+    };
+  }
+
+  return { ok: true, liveRefUsd, minSafePriceCny };
 }
