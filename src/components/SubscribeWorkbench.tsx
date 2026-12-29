@@ -139,6 +139,7 @@ export function SubscribeWorkbench({
         qrcodeDataUrl?: string;
         urlscheme?: string;
         payUrl?: string;
+        fixedAmountMatched?: boolean;
       }
     >
   >({});
@@ -1292,7 +1293,9 @@ export function SubscribeWorkbench({
                               className="h-44 w-44 rounded-lg"
                             />
                             <div className="mt-1.5 text-[11px] font-semibold text-emerald-700">
-                              请严格支付 ¥{epayQr.money}
+                              {epayQr.fixedAmountMatched
+                                ? `固额码已锁定 ¥${epayQr.money}，直接扫码付款`
+                                : `请严格输入金额 ¥${epayQr.money}`}
                             </div>
                           </>
                         ) : epayQrError ? (

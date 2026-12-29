@@ -2,6 +2,15 @@ import { formatLocalTime, getDb } from "@/lib/db";
 
 const KEY_EPAY_CONFIG = "epay_gateway_config";
 const KEY_SITE_CONTACTS = "site_contacts";
+const KEY_FIXED_QR_CODES = "epay_fixed_qr_codes";
+
+export interface FixedQrCodeItem {
+  id: string;
+  channel: "alipay" | "wxpay";
+  amount: string; // Normalized to 2 decimals, e.g. "104.00"
+  qrValue: string; // Either QR text URL (https://qr.alipay.com/...) or data:image/...
+  note?: string;
+}
 
 export interface EpayGatewayConfig {
   apiUrl: string;
@@ -153,4 +162,90 @@ export function saveSiteContacts(items: SiteContactItem[]): SiteContactItem[] {
   ).run(KEY_SITE_CONTACTS, JSON.stringify(clean), now);
 
   return clean;
+}
+
+// 【功能】将金额字符串规范化为两位小数（如 "104" -> "104.00"）
+export function normalizeAmountKey(raw: string | number): string | null {
+  const n = Number(String(raw).trim());
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n.toFixed(2);
+}
+
+// 【功能】读取后台配置的按金额匹配的固额收款码列表
+export function getFixedQrCodes(): FixedQrCodeItem[] {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT value FROM app_settings WHERE key = ?")
+    .get(KEY_FIXED_QR_CODES) as { value: string } | undefined;
+
+  if (!row?.value) return [];
+  try {
+    const parsed = JSON.parse(row.value) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is FixedQrCodeItem =>
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as FixedQrCodeItem).amount === "string" &&
+          typeof (item as FixedQrCodeItem).qrValue === "string"
+      )
+      .map((item, idx) => {
+        const norm = normalizeAmountKey(item.amount);
+        return {
+          id: item.id || `fqr_${idx}`,
+          channel: item.channel === "wxpay" ? ("wxpay" as const) : ("alipay" as const),
+          amount: norm || "",
+          qrValue: item.qrValue.trim(),
+          note: item.note?.trim().slice(0, 60) || undefined,
+        };
+      })
+      .filter((item) => item.amount && item.qrValue);
+  } catch {
+    return [];
+  }
+}
+
+// 【功能】保存固额收款码映射列表到 SQLite（同渠道同金额自动去重保留最新项）
+export function saveFixedQrCodes(items: FixedQrCodeItem[]): FixedQrCodeItem[] {
+  const dedup = new Map<string, FixedQrCodeItem>();
+  items.forEach((item, idx) => {
+    const norm = normalizeAmountKey(item.amount);
+    const qrValue = (item.qrValue || "").trim();
+    if (!norm || !qrValue || qrValue.length > 600_000) return;
+    const channel: "alipay" | "wxpay" =
+      item.channel === "wxpay" ? "wxpay" : "alipay";
+    dedup.set(`${channel}:${norm}`, {
+      id: item.id?.trim() || `fqr_${Date.now()}_${idx}`,
+      channel,
+      amount: norm,
+      qrValue,
+      note: item.note?.trim().slice(0, 60) || undefined,
+    });
+  });
+
+  const clean = Array.from(dedup.values())
+    .sort((a, b) => Number(a.amount) - Number(b.amount))
+    .slice(0, 60);
+
+  const db = getDb();
+  const now = formatLocalTime();
+  db.prepare(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(KEY_FIXED_QR_CODES, JSON.stringify(clean), now);
+
+  return clean;
+}
+
+// 【功能】按支付渠道与精确应付金额查找匹配的固额收款码
+export function findFixedQrCode(
+  channel: "alipay" | "wxpay",
+  money: string | number
+): FixedQrCodeItem | null {
+  const norm = normalizeAmountKey(money);
+  if (!norm) return null;
+  const list = getFixedQrCodes();
+  return list.find((item) => item.channel === channel && item.amount === norm) ?? null;
 }

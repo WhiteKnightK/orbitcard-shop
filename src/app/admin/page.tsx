@@ -155,6 +155,13 @@ interface AdminSettingsPayload {
     maskedKey: string;
     siteBaseUrl: string;
   };
+  fixedQrCodes?: Array<{
+    id: string;
+    channel: "alipay" | "wxpay";
+    amount: string;
+    qrValue: string;
+    note?: string;
+  }>;
   contacts: SiteContactItem[];
   payment: {
     provider: string;
@@ -283,6 +290,24 @@ export default function AdminPage() {
   const [epaySiteBaseUrl, setEpaySiteBaseUrl] = useState("");
   const [savingEpay, setSavingEpay] = useState(false);
   const [epaySavedHint, setEpaySavedHint] = useState<string | null>(null);
+
+  const [fixedQrDraft, setFixedQrDraft] = useState<
+    Array<{
+      id: string;
+      channel: "alipay" | "wxpay";
+      amount: string;
+      qrValue: string;
+      note?: string;
+    }>
+  >([]);
+  const [newFixedChannel, setNewFixedChannel] = useState<"alipay" | "wxpay">(
+    "alipay"
+  );
+  const [newFixedAmount, setNewFixedAmount] = useState("");
+  const [newFixedQrValue, setNewFixedQrValue] = useState("");
+  const [newFixedNote, setNewFixedNote] = useState("");
+  const [savingFixedQr, setSavingFixedQr] = useState(false);
+  const [fixedQrHint, setFixedQrHint] = useState<string | null>(null);
 
   const [contactsDraft, setContactsDraft] = useState<SiteContactItem[]>([]);
   const [newContactLabel, setNewContactLabel] = useState("");
@@ -441,6 +466,7 @@ export default function AdminPage() {
         setEpayApiUrl(data.epay?.apiUrl || "");
         setEpayPid(data.epay?.pid || "");
         setEpaySiteBaseUrl(data.epay?.siteBaseUrl || "");
+        setFixedQrDraft(data.fixedQrCodes || []);
         setContactsDraft(data.contacts || []);
       }
     } catch {
@@ -794,6 +820,81 @@ export default function AdminPage() {
     } finally {
       setSavingEpay(false);
     }
+  };
+
+  const handleAddFixedQrAndSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(newFixedAmount.trim());
+    if (!Number.isFinite(num) || num <= 0 || !newFixedQrValue.trim()) return;
+    const norm = num.toFixed(2);
+    const nextList = [
+      ...fixedQrDraft.filter(
+        (x) => !(x.channel === newFixedChannel && x.amount === norm)
+      ),
+      {
+        id: `fqr_${Date.now()}`,
+        channel: newFixedChannel,
+        amount: norm,
+        qrValue: newFixedQrValue.trim(),
+        note: newFixedNote.trim() || undefined,
+      },
+    ];
+    setSavingFixedQr(true);
+    setFixedQrHint(null);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fixedQrCodes: nextList }),
+      });
+      if (res.ok) {
+        setNewFixedAmount("");
+        setNewFixedQrValue("");
+        setNewFixedNote("");
+        await loadSettings();
+        setFixedQrHint(`已保存 ¥${norm} 固额码，前台立即生效`);
+        setTimeout(() => setFixedQrHint(null), 2500);
+      }
+    } finally {
+      setSavingFixedQr(false);
+    }
+  };
+
+  const handleDeleteFixedQr = async (id: string) => {
+    const nextList = fixedQrDraft.filter((x) => x.id !== id);
+    setSavingFixedQr(true);
+    setFixedQrHint(null);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fixedQrCodes: nextList }),
+      });
+      if (res.ok) {
+        await loadSettings();
+        setFixedQrHint("已移除该固额码");
+        setTimeout(() => setFixedQrHint(null), 2000);
+      }
+    } finally {
+      setSavingFixedQr(false);
+    }
+  };
+
+  const handleFixedQrImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 400 * 1024) {
+      setFixedQrHint("图片请控制在 400KB 以内（建议裁剪只留二维码区域）");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setNewFixedQrValue(reader.result);
+        setFixedQrHint("已读取收款码图片，点击「添加并保存」即可生效");
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleAddContactAndSave = async (e: React.FormEvent) => {
@@ -2695,6 +2796,137 @@ export default function AdminPage() {
                       </button>
                     </div>
                   </div>
+                </form>
+              </section>
+
+              {/* Fixed-Amount QR Code Mapping (Prevent Buyer Wrong-Amount Input) */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                      <CreditCard className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-semibold text-[#141915]">
+                        固额收款码映射（防买家输错金额）
+                      </h2>
+                      <p className="text-[11px] text-neutral-500">
+                        码支付建单金额命中这里配置的金额（如 ¥104.00）时，前台自动弹出对应固额码锁死金额；并发浮动成 ¥104.01 时自动回退通用码
+                      </p>
+                    </div>
+                  </div>
+                  {fixedQrHint && (
+                    <span className="text-[11px] font-medium text-emerald-700">
+                      {fixedQrHint}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-4 space-y-2">
+                  {fixedQrDraft.length === 0 ? (
+                    <div className="rounded-2xl bg-[#f8faf7] py-4 text-center text-xs text-neutral-400">
+                      暂未配置固额码（在支付宝「收钱 → 设置金额」保存对应金额收款码，在此上传即可）
+                    </div>
+                  ) : (
+                    fixedQrDraft.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-[#e4e9e1] bg-[#fafbf9] px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {item.qrValue.startsWith("data:image/") && (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={item.qrValue}
+                              alt={`¥${item.amount}`}
+                              className="h-10 w-10 rounded-lg border border-[#dce4d9] bg-white object-contain"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                {item.channel === "wxpay" ? "微信" : "支付宝"}
+                              </span>
+                              <span className="font-mono text-sm font-bold text-[#141915]">
+                                ¥{item.amount}
+                              </span>
+                              {item.note && (
+                                <span className="text-[11px] text-neutral-500">
+                                  {item.note}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-[10px] text-neutral-400">
+                              {item.qrValue.startsWith("data:image/")
+                                ? "已上传固额收款码图片"
+                                : item.qrValue}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFixedQr(item.id)}
+                          disabled={savingFixedQr}
+                          className="rounded-lg border border-[#e4e9e1] bg-white px-2.5 py-1 text-[11px] text-neutral-500 hover:border-red-200 hover:text-red-600"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleAddFixedQrAndSave}
+                  className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-12"
+                >
+                  <select
+                    value={newFixedChannel}
+                    onChange={(e) =>
+                      setNewFixedChannel(e.target.value as "alipay" | "wxpay")
+                    }
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none focus:border-emerald-500 sm:col-span-2"
+                  >
+                    <option value="alipay">支付宝</option>
+                    <option value="wxpay">微信</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={newFixedAmount}
+                    onChange={(e) => setNewFixedAmount(e.target.value)}
+                    placeholder="金额（如 104）"
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 sm:col-span-2"
+                  />
+                  <input
+                    type="text"
+                    value={
+                      newFixedQrValue.startsWith("data:image/")
+                        ? "已选择本地图片（可直接保存）"
+                        : newFixedQrValue
+                    }
+                    onChange={(e) => setNewFixedQrValue(e.target.value)}
+                    placeholder="粘贴固额码链接，或点右侧传图"
+                    className="rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 sm:col-span-4"
+                  />
+                  <label className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#dce4d9] bg-white px-3 py-2 text-xs font-medium text-[#141915] hover:bg-neutral-50 sm:col-span-2">
+                    <span>上传二维码图</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFixedQrImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={savingFixedQr}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 sm:col-span-2"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>添加并保存</span>
+                  </button>
                 </form>
               </section>
 

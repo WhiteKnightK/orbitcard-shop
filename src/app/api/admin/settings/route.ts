@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest, unauthorizedAdminResponse } from "@/lib/admin-auth";
 import { isOrbitcardConfigured } from "@/lib/orbitcard";
 import {
+  enrichPlansWithUpstreamRefPrices,
   getEffectiveCatalogPlans,
   getEffectiveFxRate,
   getPriceOverrides,
@@ -11,9 +12,12 @@ import {
 import { getPushPlusConfig } from "@/lib/pushplus";
 import {
   EpayGatewayConfig,
+  FixedQrCodeItem,
+  getFixedQrCodes,
   getMaskedEpayConfig,
   getSiteContacts,
   saveEpayGatewayConfig,
+  saveFixedQrCodes,
   saveSiteContacts,
   SiteContactItem,
 } from "@/lib/site-config-store";
@@ -24,13 +28,18 @@ export async function GET(request: NextRequest) {
     return unauthorizedAdminResponse();
   }
 
+  const plans = await enrichPlansWithUpstreamRefPrices(
+    getEffectiveCatalogPlans()
+  );
+
   return NextResponse.json(
     {
       fxRate: getEffectiveFxRate(),
       priceOverrides: getPriceOverrides(),
-      plans: getEffectiveCatalogPlans(),
+      plans,
       pushPlus: getPushPlusConfig(),
       epay: getMaskedEpayConfig(),
+      fixedQrCodes: getFixedQrCodes(),
       contacts: getSiteContacts(),
       payment: {
         provider: getMaskedEpayConfig().configured
@@ -67,6 +76,7 @@ export async function PATCH(request: NextRequest) {
       fxRate?: number;
       priceOverrides?: Record<string, number | null>;
       epay?: Partial<EpayGatewayConfig>;
+      fixedQrCodes?: FixedQrCodeItem[];
       contacts?: SiteContactItem[];
     };
 
@@ -88,6 +98,11 @@ export async function PATCH(request: NextRequest) {
       saveEpayGatewayConfig(body.epay);
     }
 
+    let fixedQrCodes = getFixedQrCodes();
+    if (Array.isArray(body.fixedQrCodes)) {
+      fixedQrCodes = saveFixedQrCodes(body.fixedQrCodes);
+    }
+
     let contacts = getSiteContacts();
     if (Array.isArray(body.contacts)) {
       contacts = saveSiteContacts(body.contacts);
@@ -98,6 +113,7 @@ export async function PATCH(request: NextRequest) {
       priceOverrides,
       plans: getEffectiveCatalogPlans(),
       epay: getMaskedEpayConfig(),
+      fixedQrCodes,
       contacts,
     });
   } catch (err) {

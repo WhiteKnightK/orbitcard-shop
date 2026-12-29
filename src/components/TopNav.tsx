@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { History, LayoutGrid, Shield, Sparkles } from "lucide-react";
+import { History, LayoutGrid, Sparkles } from "lucide-react";
 import { NavTab } from "@/types/subscription";
 
 interface TopNavProps {
@@ -62,13 +61,6 @@ export function TopNav({
             >
               凭订单号查进度 →
             </button>
-            <Link
-              href="/admin"
-              className="inline-flex items-center gap-1 rounded-full border border-[#e4e9e1] bg-[#f8faf7] px-2.5 py-1 text-[11px] font-medium text-neutral-600 transition hover:border-[#cfd8cb] hover:text-[#141915]"
-            >
-              <Shield className="h-3 w-3" />
-              <span>管理后台</span>
-            </Link>
           </div>
         </div>
       </div>

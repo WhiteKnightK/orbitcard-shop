@@ -1,6 +1,9 @@
 import crypto from "crypto";
 import QRCode from "qrcode";
-import { getEpayGatewayConfig } from "@/lib/site-config-store";
+import {
+  findFixedQrCode,
+  getEpayGatewayConfig,
+} from "@/lib/site-config-store";
 import { SubscriptionOrder } from "@/types/subscription";
 
 export type EpayChannelType = "alipay" | "wxpay";
@@ -13,6 +16,7 @@ export interface EpayQrOrderResult {
   qrcodeDataUrl?: string;
   urlscheme?: string;
   payUrl?: string;
+  fixedAmountMatched?: boolean;
 }
 
 export interface DirectPaymentSession {
@@ -158,8 +162,29 @@ export async function createEpayQrOrder(
   const tradeNo =
     typeof data.trade_no === "string" ? data.trade_no : undefined;
 
+  const fixedQr = findFixedQrCode(type, money);
   let qrcodeDataUrl: string | undefined;
-  if (qrcodeText) {
+  let fixedAmountMatched = false;
+  let finalQrcode = qrcodeText;
+  let finalUrlscheme = urlscheme;
+  let finalPayUrl = payUrl;
+
+  if (fixedQr) {
+    fixedAmountMatched = true;
+    finalUrlscheme = undefined;
+    finalPayUrl = undefined;
+    if (fixedQr.qrValue.startsWith("data:image/")) {
+      qrcodeDataUrl = fixedQr.qrValue;
+      finalQrcode = undefined;
+    } else {
+      finalQrcode = fixedQr.qrValue;
+      qrcodeDataUrl = await QRCode.toDataURL(fixedQr.qrValue, {
+        width: 240,
+        margin: 2,
+        color: { dark: "#141915", light: "#ffffff" },
+      });
+    }
+  } else if (qrcodeText) {
     qrcodeDataUrl = await QRCode.toDataURL(qrcodeText, {
       width: 240,
       margin: 2,
@@ -171,10 +196,11 @@ export async function createEpayQrOrder(
     type,
     tradeNo,
     money,
-    qrcode: qrcodeText,
+    qrcode: finalQrcode,
     qrcodeDataUrl,
-    urlscheme,
-    payUrl,
+    urlscheme: finalUrlscheme,
+    payUrl: finalPayUrl,
+    fixedAmountMatched,
   };
 }
 

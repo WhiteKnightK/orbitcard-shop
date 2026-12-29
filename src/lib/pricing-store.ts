@@ -1,9 +1,19 @@
 import { CATALOG_PLANS } from "@/lib/catalog";
 import { formatLocalTime, getDb } from "@/lib/db";
+import {
+  getSubscriptionPaymentRegions,
+  isOrbitcardConfigured,
+} from "@/lib/orbitcard";
 import { PlanItem } from "@/types/subscription";
 
 const KEY_PRICE_OVERRIDES = "catalog_price_overrides";
 const KEY_FX_RATE = "accounting_fx_rate";
+const UPSTREAM_REF_CACHE_TTL_MS = 5 * 60_000;
+
+let upstreamRefCache: {
+  fetchedAt: number;
+  byKey: Record<string, number>;
+} | null = null;
 
 export type PriceOverridesMap = Record<string, number>;
 
@@ -108,4 +118,49 @@ export function saveEffectiveFxRate(rate: number): number {
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
   ).run(KEY_FX_RATE, String(safe), now);
   return safe;
+}
+
+// 【功能】拉取并缓存 Orbitcard 上游各套餐地区实时参考美元价（5 分钟内存缓存）
+export async function enrichPlansWithUpstreamRefPrices(
+  plans: PlanItem[]
+): Promise<PlanItem[]> {
+  if (!isOrbitcardConfigured()) return plans;
+
+  const now = Date.now();
+  let refByKey =
+    upstreamRefCache && now - upstreamRefCache.fetchedAt < UPSTREAM_REF_CACHE_TTL_MS
+      ? upstreamRefCache.byKey
+      : null;
+
+  if (!refByKey) {
+    const nextMap: Record<string, number> = {};
+    const targetPlans = plans.filter((p) => p.serviceCode === "chatgpt" && p.category === "subscription");
+    await Promise.all(
+      targetPlans.map(async (p) => {
+        try {
+          const res = await getSubscriptionPaymentRegions(p.type);
+          if (res.httpStatus === 200 && res.envelope.code === 0) {
+            for (const region of res.envelope.data?.payment_regions ?? []) {
+              const usd = Number(region.reference_price?.amount ?? "");
+              if (Number.isFinite(usd) && usd > 0) {
+                nextMap[makePriceKey(p.type, region.code)] = Number(usd.toFixed(2));
+              }
+            }
+          }
+        } catch {
+          // Ignore transient upstream errors and keep local refUsd fallback
+        }
+      })
+    );
+    upstreamRefCache = { fetchedAt: now, byKey: nextMap };
+    refByKey = nextMap;
+  }
+
+  return plans.map((plan) => ({
+    ...plan,
+    regions: plan.regions.map((region) => {
+      const liveUsd = refByKey?.[makePriceKey(plan.type, region.code)];
+      return liveUsd !== undefined ? { ...region, refUsd: liveUsd } : region;
+    }),
+  }));
 }

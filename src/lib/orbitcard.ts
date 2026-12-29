@@ -297,11 +297,19 @@ export async function getSubscriptionPlans(
   }>("/api/open/v1/getSubscriptionPlans", { service_code: serviceCode });
 }
 
-// 【功能】查询指定套餐的可用支付地区
+// 【功能】查询指定套餐的可用支付地区与上游参考美元价
 export async function getSubscriptionPaymentRegions(planType: string) {
   return callOrbitcard<{
     plan_type: string;
-    payment_regions: Array<{ code: string; default?: boolean }>;
+    payment_regions: Array<{
+      code: string;
+      default?: boolean;
+      reference_price?: {
+        amount?: string;
+        currency?: string;
+        observed_at?: string;
+      };
+    }>;
   }>("/api/open/v1/getSubscriptionPaymentRegions", { plan_type: planType });
 }
 
