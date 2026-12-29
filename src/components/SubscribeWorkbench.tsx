@@ -1351,7 +1351,7 @@ export function SubscribeWorkbench({
                       {payingOrder
                         ? "正在自动补卡并提交上游…"
                         : apiMode === "live"
-                        ? "确认已支付（立即调用 Orbitcard 真实开通）"
+                        ? "确认已支付（立即自动开通）"
                         : "模拟支付成功（继续演示自动开通）"}
                     </span>
                   </button>
@@ -1372,7 +1372,7 @@ export function SubscribeWorkbench({
                           支付已确认，正在自动为您开通订阅…
                         </div>
                         <p className="mt-0.5 text-xs text-neutral-500">
-                          后端每 5 秒自动同步 Orbitcard 上游进度，请勿重复下单。
+                          系统每 5 秒自动同步开通进度，请勿重复下单。
                         </p>
                       </div>
                     </div>

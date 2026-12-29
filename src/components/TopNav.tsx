@@ -45,7 +45,7 @@ export function TopNav({
               }`}
             >
               {apiMode === "live"
-                ? "Orbitcard 真实通道已连接"
+                ? "官方自动充值通道已连接"
                 : "API 已接入（未配置密钥，当前演示模式）"}
             </span>
             <span className="hidden text-xs text-neutral-400 sm:inline">
