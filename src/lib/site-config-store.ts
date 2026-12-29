@@ -12,11 +12,14 @@ export interface FixedQrCodeItem {
   note?: string;
 }
 
+export type EnabledEpayChannel = "alipay" | "wxpay";
+
 export interface EpayGatewayConfig {
   apiUrl: string;
   pid: string;
   key: string;
   siteBaseUrl: string;
+  enabledChannels: EnabledEpayChannel[];
 }
 
 export interface SiteContactItem {
@@ -24,6 +27,23 @@ export interface SiteContactItem {
   label: string;
   value: string;
   note?: string;
+}
+
+// 【功能】解析并规范化已启用的易支付收款渠道列表（默认仅开启支付宝，避免未配微信时误导买家）
+function normalizeEnabledChannels(raw: unknown): EnabledEpayChannel[] {
+  const tokens: string[] = Array.isArray(raw)
+    ? raw.map((x) => String(x).trim().toLowerCase())
+    : typeof raw === "string" && raw.trim()
+    ? raw.split(",").map((x) => x.trim().toLowerCase())
+    : [];
+  const valid = Array.from(
+    new Set(
+      tokens.filter(
+        (x): x is EnabledEpayChannel => x === "alipay" || x === "wxpay"
+      )
+    )
+  );
+  return valid.length > 0 ? valid : ["alipay"];
 }
 
 // 【功能】读取易支付/码支付/嘟噜支付配置（优先 SQLite 后台配置，回退环境变量）
@@ -53,6 +73,9 @@ export function getEpayGatewayConfig(): EpayGatewayConfig {
     )
       .trim()
       .replace(/\/+$/, ""),
+    enabledChannels: normalizeEnabledChannels(
+      stored.enabledChannels ?? process.env.EPAY_CHANNELS
+    ),
   };
 }
 
@@ -79,6 +102,10 @@ export function saveEpayGatewayConfig(
       patch.siteBaseUrl !== undefined
         ? patch.siteBaseUrl.trim().replace(/\/+$/, "")
         : current.siteBaseUrl,
+    enabledChannels:
+      patch.enabledChannels !== undefined
+        ? normalizeEnabledChannels(patch.enabledChannels)
+        : current.enabledChannels,
   };
 
   const db = getDb();
@@ -107,6 +134,7 @@ export function getMaskedEpayConfig() {
     hasKey: Boolean(cfg.key),
     maskedKey,
     siteBaseUrl: cfg.siteBaseUrl,
+    enabledChannels: cfg.enabledChannels,
   };
 }
 

@@ -15,6 +15,7 @@ export interface EpayQrOrderResult {
   qrcode?: string;
   qrcodeDataUrl?: string;
   urlscheme?: string;
+  mobileWakeupUrl?: string;
   payUrl?: string;
   fixedAmountMatched?: boolean;
 }
@@ -24,11 +25,32 @@ export interface DirectPaymentSession {
   mode: "hook_placeholder" | "epay_redirect";
   orderNo: string;
   amountCny: number;
+  enabledChannels?: EpayChannelType[];
   alipayUrl?: string;
   wxpayUrl?: string;
   allowMockPayment: boolean;
   webhookEndpoint: string;
   note: string;
+}
+
+// 【功能】生成手机浏览器通用的支付宝官方 HTTPS 唤起链接（兼容内置 WebView 与各品牌自带浏览器）
+function buildAlipayUniversalWakeupUrl(
+  urlscheme?: string,
+  qrcodeText?: string
+): string | undefined {
+  let scheme = urlscheme?.trim();
+  if (!scheme && qrcodeText && /^https?:\/\/qr\.alipay\.com\//i.test(qrcodeText)) {
+    scheme = `alipays://platformapi/startapp?saId=10000007&qrcode=${encodeURIComponent(
+      qrcodeText
+    )}`;
+  }
+  if (!scheme) return undefined;
+  if (/^alipays:\/\//i.test(scheme)) {
+    return `https://ds.alipay.com/?from=mobilecodec&scheme=${encodeURIComponent(
+      scheme
+    )}`;
+  }
+  return scheme;
 }
 
 // 【功能】计算标准彩虹易支付 / 码支付 / 嘟噜支付 V1 MD5 签名
@@ -64,7 +86,10 @@ function buildEpaySubmitUrl(params: {
   const fields: Record<string, string> = {
     pid: params.pid,
     type: params.type,
-    out_trade_no: params.order.orderNo,
+    out_trade_no:
+      params.type === "wxpay"
+        ? `${params.order.orderNo}_WX`
+        : params.order.orderNo,
     notify_url: params.notifyUrl,
     return_url: params.returnUrl,
     name: `${params.order.planName} (${params.order.paymentRegion})`,
@@ -91,6 +116,9 @@ export async function createEpayQrOrder(
   if (!epay.apiUrl || !epay.pid || !epay.key) {
     throw new Error("EPay gateway is not configured");
   }
+  if (!epay.enabledChannels.includes(type)) {
+    throw new Error(`Payment channel ${type} is not enabled`);
+  }
 
   const origin = (
     epay.siteBaseUrl ||
@@ -109,7 +137,7 @@ export async function createEpayQrOrder(
   const fields: Record<string, string> = {
     pid: epay.pid,
     type,
-    out_trade_no: order.orderNo,
+    out_trade_no: type === "wxpay" ? `${order.orderNo}_WX` : order.orderNo,
     notify_url: notifyUrl,
     return_url: returnUrl,
     name: `${order.planName} (${order.paymentRegion})`,
@@ -162,12 +190,24 @@ export async function createEpayQrOrder(
   const tradeNo =
     typeof data.trade_no === "string" ? data.trade_no : undefined;
 
+  if (
+    type === "wxpay" &&
+    ((qrcodeText && /alipay\.com/i.test(qrcodeText)) ||
+      (urlscheme && /^alipays:\/\//i.test(urlscheme)))
+  ) {
+    throw new Error("WeChat Pay channel is currently unavailable");
+  }
+  if (type === "alipay" && qrcodeText && /^wxp:\/\//i.test(qrcodeText)) {
+    throw new Error("Alipay channel is currently unavailable");
+  }
+
   const fixedQr = findFixedQrCode(type, money);
   let qrcodeDataUrl: string | undefined;
   let fixedAmountMatched = false;
   let finalQrcode = qrcodeText;
   let finalUrlscheme = urlscheme;
   let finalPayUrl = payUrl;
+  let mobileWakeupUrl: string | undefined;
 
   if (fixedQr) {
     fixedAmountMatched = true;
@@ -178,6 +218,12 @@ export async function createEpayQrOrder(
       finalQrcode = undefined;
     } else {
       finalQrcode = fixedQr.qrValue;
+      if (type === "alipay") {
+        mobileWakeupUrl = buildAlipayUniversalWakeupUrl(
+          undefined,
+          fixedQr.qrValue
+        );
+      }
       qrcodeDataUrl = await QRCode.toDataURL(fixedQr.qrValue, {
         width: 240,
         margin: 2,
@@ -185,6 +231,11 @@ export async function createEpayQrOrder(
       });
     }
   } else if (qrcodeText) {
+    if (type === "alipay") {
+      mobileWakeupUrl = buildAlipayUniversalWakeupUrl(urlscheme, qrcodeText);
+    } else {
+      mobileWakeupUrl = payUrl || urlscheme;
+    }
     qrcodeDataUrl = await QRCode.toDataURL(qrcodeText, {
       width: 240,
       margin: 2,
@@ -199,6 +250,7 @@ export async function createEpayQrOrder(
     qrcode: finalQrcode,
     qrcodeDataUrl,
     urlscheme: finalUrlscheme,
+    mobileWakeupUrl,
     payUrl: finalPayUrl,
     fixedAmountMatched,
   };
@@ -225,27 +277,32 @@ export async function createDirectPaymentSession(
       mode: "epay_redirect",
       orderNo: order.orderNo,
       amountCny: order.amountCny,
-      alipayUrl: buildEpaySubmitUrl({
-        apiUrl: epay.apiUrl,
-        pid: epay.pid,
-        key: epay.key,
-        type: "alipay",
-        order,
-        notifyUrl,
-        returnUrl,
-      }),
-      wxpayUrl: buildEpaySubmitUrl({
-        apiUrl: epay.apiUrl,
-        pid: epay.pid,
-        key: epay.key,
-        type: "wxpay",
-        order,
-        notifyUrl,
-        returnUrl,
-      }),
+      enabledChannels: epay.enabledChannels,
+      alipayUrl: epay.enabledChannels.includes("alipay")
+        ? buildEpaySubmitUrl({
+            apiUrl: epay.apiUrl,
+            pid: epay.pid,
+            key: epay.key,
+            type: "alipay",
+            order,
+            notifyUrl,
+            returnUrl,
+          })
+        : undefined,
+      wxpayUrl: epay.enabledChannels.includes("wxpay")
+        ? buildEpaySubmitUrl({
+            apiUrl: epay.apiUrl,
+            pid: epay.pid,
+            key: epay.key,
+            type: "wxpay",
+            order,
+            notifyUrl,
+            returnUrl,
+          })
+        : undefined,
       allowMockPayment,
       webhookEndpoint: notifyUrl,
-      note: "已接入标准易支付通道（兼容码支付 / 嘟噜支付），支持支付宝与微信扫码自动回调发货。",
+      note: "已接入标准易支付通道，扫码付款后自动回调发货。",
     };
   }
 
@@ -292,9 +349,11 @@ export function verifyEpayCallbackParams(
     return { ok: false, error: "Invalid EPay MD5 signature" };
   }
 
+  const normalizedOrderNo = orderNo.replace(/_(WX|ALI)$/i, "");
+
   return {
     ok: true,
-    orderNo,
+    orderNo: normalizedOrderNo,
     money: Number.isFinite(money) ? money : undefined,
   };
 }

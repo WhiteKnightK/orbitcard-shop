@@ -50,6 +50,7 @@ interface PaymentSessionInfo {
   mode: "hook_placeholder" | "epay_redirect";
   orderNo: string;
   amountCny: number;
+  enabledChannels?: Array<"alipay" | "wxpay">;
   alipayUrl?: string;
   wxpayUrl?: string;
   allowMockPayment: boolean;
@@ -60,6 +61,9 @@ interface PaymentSessionInfo {
 interface SubscribeWorkbenchProps {
   plans: PlanItem[];
   apiMode: "live" | "demo" | "fallback";
+  epayConfigured?: boolean;
+  epayChannels?: Array<"alipay" | "wxpay">;
+  siteAllowMockPayment?: boolean;
   onGoOrders: () => void;
   onCreateOrder: (payload: {
     plan: PlanItem;
@@ -98,6 +102,9 @@ const SERVICES: { code: ServiceCode; label: string }[] = [
 export function SubscribeWorkbench({
   plans,
   apiMode,
+  epayConfigured = false,
+  epayChannels = ["alipay"],
+  siteAllowMockPayment = false,
   onGoOrders,
   onCreateOrder,
   onRedeemCode,
@@ -135,7 +142,7 @@ export function SubscribeWorkbench({
   const [copiedQuickLink, setCopiedQuickLink] = useState<boolean>(false);
   const [copiedOrderNo, setCopiedOrderNo] = useState<boolean>(false);
   const [copiedMoney, setCopiedMoney] = useState<boolean>(false);
-  const [unlockedQrKey, setUnlockedQrKey] = useState<string | null>(null);
+  const [isMobileDevice, setIsMobileDevice] = useState<boolean>(false);
   const [epayChannel, setEpayChannel] = useState<"alipay" | "wxpay">("alipay");
   const [epayQrCache, setEpayQrCache] = useState<
     Record<
@@ -145,6 +152,7 @@ export function SubscribeWorkbench({
         money: string;
         qrcodeDataUrl?: string;
         urlscheme?: string;
+        mobileWakeupUrl?: string;
         payUrl?: string;
         fixedAmountMatched?: boolean;
       }
@@ -227,6 +235,31 @@ export function SubscribeWorkbench({
     );
   }, [regionsList, selectedRegionCode]);
 
+  const availableChannels = useMemo<Array<"alipay" | "wxpay">>(() => {
+    const raw =
+      paymentSession?.enabledChannels && paymentSession.enabledChannels.length > 0
+        ? paymentSession.enabledChannels
+        : epayChannels;
+    return raw.length > 0 ? raw : ["alipay"];
+  }, [paymentSession?.enabledChannels, epayChannels]);
+
+  const isEpayActive =
+    paymentSession?.mode === "epay_redirect" || epayConfigured;
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined") {
+      setIsMobileDevice(
+        /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent)
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!availableChannels.includes(epayChannel)) {
+      setEpayChannel(availableChannels[0] ?? "alipay");
+    }
+  }, [availableChannels, epayChannel]);
+
   const currentEpayQrKey = activeOrder
     ? `${activeOrder.orderNo}:${epayChannel}`
     : "";
@@ -237,7 +270,7 @@ export function SubscribeWorkbench({
     if (
       !activeOrder ||
       activeOrder.status !== "pending_payment" ||
-      paymentSession?.mode !== "epay_redirect"
+      !isEpayActive
     ) {
       setEpayQrError(null);
       return;
@@ -265,12 +298,14 @@ export function SubscribeWorkbench({
           money?: string;
           qrcodeDataUrl?: string;
           urlscheme?: string;
+          mobileWakeupUrl?: string;
           payUrl?: string;
+          fixedAmountMatched?: boolean;
           error?: string;
         };
         if (cancelled) return;
         if (!r.ok || data.error) {
-          setEpayQrError(data.error || "当前支付通道暂不可用，请切换其他支付方式");
+          setEpayQrError(data.error || "当前支付通道暂不可用，请稍后重试");
           return;
         }
         const entry = {
@@ -278,7 +313,9 @@ export function SubscribeWorkbench({
           money: data.money || activeOrder.amountCny.toFixed(2),
           qrcodeDataUrl: data.qrcodeDataUrl,
           urlscheme: data.urlscheme,
+          mobileWakeupUrl: data.mobileWakeupUrl,
           payUrl: data.payUrl,
+          fixedAmountMatched: data.fixedAmountMatched,
         };
         setEpayQrCache((prev) => ({ ...prev, [cacheKey]: entry }));
       })
@@ -297,7 +334,7 @@ export function SubscribeWorkbench({
   }, [
     activeOrder?.orderNo,
     activeOrder?.status,
-    paymentSession?.mode,
+    isEpayActive,
     epayChannel,
     epayQrCache,
   ]);
@@ -1367,34 +1404,44 @@ export function SubscribeWorkbench({
                     );
                   })()}
 
-                  {paymentSession?.mode === "epay_redirect" ? (
+                  {isEpayActive ? (
                     <div className="mt-4 space-y-3">
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEpayChannel("alipay")}
-                          className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                            epayChannel === "alipay"
-                              ? "bg-[#141915] text-white"
-                              : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
-                          }`}
-                        >
-                          支付宝扫码
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEpayChannel("wxpay")}
-                          className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                            epayChannel === "wxpay"
-                              ? "bg-emerald-600 text-white"
-                              : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
-                          }`}
-                        >
-                          微信扫码
-                        </button>
-                      </div>
+                      {availableChannels.length > 1 ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEpayChannel("alipay")}
+                            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                              epayChannel === "alipay"
+                                ? "bg-[#141915] text-white"
+                                : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
+                            }`}
+                          >
+                            支付宝扫码
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEpayChannel("wxpay")}
+                            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                              epayChannel === "wxpay"
+                                ? "bg-emerald-600 text-white"
+                                : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
+                            }`}
+                          >
+                            微信扫码
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-[#141915] px-3.5 py-1 text-xs font-semibold text-white">
+                          <span>
+                            {availableChannels[0] === "wxpay"
+                              ? "微信扫码支付"
+                              : "支付宝扫码支付"}
+                          </span>
+                        </div>
+                      )}
 
-                      <div className="relative mx-auto flex min-h-[224px] w-56 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#dce4d9] bg-white p-3">
+                      <div className="relative mx-auto flex min-h-[212px] w-56 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#dce4d9] bg-white p-3">
                         {loadingEpayQr ? (
                           <div className="flex flex-col items-center gap-2 text-xs text-neutral-500">
                             <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
@@ -1402,74 +1449,23 @@ export function SubscribeWorkbench({
                           </div>
                         ) : epayQr?.qrcodeDataUrl ? (
                           <>
-                            {(() => {
-                              const needsAck =
-                                !epayQr.fixedAmountMatched &&
-                                unlockedQrKey !== currentEpayQrKey;
-                              return (
-                                <>
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={epayQr.qrcodeDataUrl}
-                                    alt="扫码支付二维码"
-                                    className={`h-44 w-44 rounded-lg transition ${
-                                      needsAck
-                                        ? "pointer-events-none scale-95 blur-md select-none"
-                                        : ""
-                                    }`}
-                                  />
-                                  <div
-                                    className={`mt-1.5 text-[11px] font-semibold ${
-                                      epayQr.fixedAmountMatched
-                                        ? "text-emerald-700"
-                                        : "text-red-600"
-                                    }`}
-                                  >
-                                    {epayQr.fixedAmountMatched
-                                      ? `固额码已锁定 ¥${epayQr.money}，直接扫码付款`
-                                      : `转账必须输入精确金额：${epayQr.money} 元`}
-                                  </div>
-
-                                  {needsAck && (
-                                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/90 p-3.5 text-center backdrop-blur-2xs">
-                                      <div className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-700">
-                                        付款防错确认
-                                      </div>
-                                      <div className="mt-2 text-xs font-semibold text-[#141915]">
-                                        扫码后必须准确输入
-                                      </div>
-                                      <div className="mt-0.5 font-mono text-xl font-extrabold text-red-600">
-                                        ¥{epayQr.money}
-                                      </div>
-                                      <p className="mt-1 text-[10px] leading-snug text-neutral-600">
-                                        多一分、少一分系统都无法自动识别到账！
-                                      </p>
-                                      <button
-                                        type="button"
-                                        onClick={async () => {
-                                          try {
-                                            await navigator.clipboard.writeText(
-                                              epayQr.money
-                                            );
-                                            setCopiedMoney(true);
-                                            setTimeout(
-                                              () => setCopiedMoney(false),
-                                              2000
-                                            );
-                                          } catch {
-                                            // Ignore clipboard denial
-                                          }
-                                          setUnlockedQrKey(currentEpayQrKey);
-                                        }}
-                                        className="mt-2.5 w-full rounded-xl bg-[#141915] px-3 py-2 text-[11px] font-semibold text-white shadow-xs transition hover:bg-neutral-800"
-                                      >
-                                        我已知晓，复制 {epayQr.money} 并显示码
-                                      </button>
-                                    </div>
-                                  )}
-                                </>
-                              );
-                            })()}
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={epayQr.qrcodeDataUrl}
+                              alt="扫码支付二维码"
+                              className="h-44 w-44 rounded-lg"
+                            />
+                            <div
+                              className={`mt-1.5 text-[11px] font-semibold ${
+                                epayQr.fixedAmountMatched
+                                  ? "text-emerald-700"
+                                  : "text-red-600"
+                              }`}
+                            >
+                              {epayQr.fixedAmountMatched
+                                ? `固额码已锁定 ¥${epayQr.money}，直接扫码付款`
+                                : `付款时请准确输入：${epayQr.money} 元`}
+                            </div>
                           </>
                         ) : epayQrError ? (
                           <div className="px-2 text-center text-[11px] text-neutral-600">
@@ -1477,34 +1473,60 @@ export function SubscribeWorkbench({
                           </div>
                         ) : (
                           <span className="text-[11px] text-neutral-500">
-                            请点击下方按钮前往收银台
+                            正在获取支付二维码…
                           </span>
                         )}
                       </div>
 
-                      <p className="text-[11px] text-neutral-500">
-                        扫码付款后页面将自动感知到账并立即为您开通订阅，无需手动刷新。
-                      </p>
-
-                      {(epayQr?.urlscheme || epayQr?.payUrl) && (
-                        <a
-                          href={epayQr.urlscheme || epayQr.payUrl}
-                          onClick={() => {
-                            if (epayQr?.money) {
-                              void navigator.clipboard
-                                ?.writeText(epayQr.money)
-                                .catch(() => {});
-                              setCopiedMoney(true);
-                              setTimeout(() => setCopiedMoney(false), 2500);
+                      {isMobileDevice &&
+                      (epayQr?.mobileWakeupUrl ||
+                        epayQr?.payUrl ||
+                        epayQr?.urlscheme) ? (
+                        <div className="space-y-1.5">
+                          <a
+                            href={
+                              epayQr.mobileWakeupUrl ||
+                              epayQr.payUrl ||
+                              epayQr.urlscheme
                             }
-                          }}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#dce4d9] bg-white px-3.5 py-2 text-[11px] font-medium text-[#141915] hover:bg-neutral-50"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          <span>
-                            手机一键复制 {epayQr.money} 并拉起 App 支付
-                          </span>
-                        </a>
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              if (epayQr?.money) {
+                                void navigator.clipboard
+                                  ?.writeText(epayQr.money)
+                                  .catch(() => {});
+                                setCopiedMoney(true);
+                                setTimeout(() => setCopiedMoney(false), 3000);
+                              }
+                            }}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-[#1677ff] px-4 py-3 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0958d9]"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            <span>
+                              {epayChannel === "alipay"
+                                ? `一键复制 ${epayQr.money} 并打开支付宝付款`
+                                : `一键复制 ${epayQr.money} 并打开支付页面`}
+                            </span>
+                          </a>
+                          <p className="text-[11px] leading-relaxed text-neutral-500">
+                            点击上方按钮自动复制金额并跳转支付宝，付款框长按粘贴{" "}
+                            <span className="font-semibold text-[#141915]">
+                              {epayQr.money}
+                            </span>{" "}
+                            即可；若浏览器拦截跳转，也可截屏后打开支付宝「扫一扫 → 相册」付款。
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-neutral-500">
+                          请打开手机
+                          {epayChannel === "wxpay" ? "微信" : "支付宝"}
+                          「扫一扫」上方二维码，输入{" "}
+                          <span className="font-semibold text-[#141915]">
+                            {epayQr?.money || activeOrder.amountCny.toFixed(2)}
+                          </span>{" "}
+                          元付款后页面 3 秒自动跳转下一步。
+                        </p>
                       )}
                     </div>
                   ) : (
@@ -1519,7 +1541,7 @@ export function SubscribeWorkbench({
                   )}
                 </div>
 
-                {(paymentSession?.allowMockPayment ?? true) && (
+                {(paymentSession?.allowMockPayment ?? siteAllowMockPayment) && (
                   <button
                     type="button"
                     disabled={payingOrder}

@@ -70,6 +70,12 @@ export default function HomePage() {
   const [activePaymentSession, setActivePaymentSession] =
     useState<PaymentSessionInfo | null>(null);
   const [siteContacts, setSiteContacts] = useState<SiteContactItem[]>([]);
+  const [epayConfigured, setEpayConfigured] = useState<boolean>(false);
+  const [epayChannels, setEpayChannels] = useState<Array<"alipay" | "wxpay">>([
+    "alipay",
+  ]);
+  const [siteAllowMockPayment, setSiteAllowMockPayment] =
+    useState<boolean>(false);
   const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [payingOrder, setPayingOrder] = useState(false);
@@ -109,11 +115,27 @@ export default function HomePage() {
 
     fetch("/api/site-config", { cache: "no-store" })
       .then((r) => r.json())
-      .then((data: { contacts?: SiteContactItem[] }) => {
-        if (Array.isArray(data.contacts)) {
-          setSiteContacts(data.contacts);
+      .then(
+        (data: {
+          contacts?: SiteContactItem[];
+          epayConfigured?: boolean;
+          epayChannels?: Array<"alipay" | "wxpay">;
+          allowMockPayment?: boolean;
+        }) => {
+          if (Array.isArray(data.contacts)) {
+            setSiteContacts(data.contacts);
+          }
+          if (typeof data.epayConfigured === "boolean") {
+            setEpayConfigured(data.epayConfigured);
+          }
+          if (Array.isArray(data.epayChannels) && data.epayChannels.length > 0) {
+            setEpayChannels(data.epayChannels);
+          }
+          if (typeof data.allowMockPayment === "boolean") {
+            setSiteAllowMockPayment(data.allowMockPayment);
+          }
         }
-      })
+      )
       .catch(() => {
         // Ignore site config error
       });
@@ -192,8 +214,9 @@ export default function HomePage() {
     if (!activeOrder) return;
     const isWaitingEpay =
       activeOrder.status === "pending_payment" &&
-      activePaymentSession?.mode === "epay_redirect" &&
-      activePaymentSession.orderNo === activeOrder.orderNo;
+      (epayConfigured ||
+        (activePaymentSession?.mode === "epay_redirect" &&
+          activePaymentSession.orderNo === activeOrder.orderNo));
     const shouldPoll =
       isWaitingEpay ||
       activeOrder.status === "processing" ||
@@ -209,7 +232,7 @@ export default function HomePage() {
       isWaitingEpay ? 3_000 : 5_000
     );
     return () => clearInterval(timer);
-  }, [activeOrder, activePaymentSession, syncSingleOrder]);
+  }, [activeOrder, activePaymentSession, epayConfigured, syncSingleOrder]);
 
   const handleCreateOrder = async (payload: {
     plan: PlanItem;
@@ -412,6 +435,9 @@ export default function HomePage() {
               })
             }
             activeOrder={activeOrder}
+            epayConfigured={epayConfigured}
+            epayChannels={epayChannels}
+            siteAllowMockPayment={siteAllowMockPayment}
             paymentSession={
               activePaymentSession &&
               activeOrder &&

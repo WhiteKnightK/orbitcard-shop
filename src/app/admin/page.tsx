@@ -154,6 +154,7 @@ interface AdminSettingsPayload {
     hasKey: boolean;
     maskedKey: string;
     siteBaseUrl: string;
+    enabledChannels?: Array<"alipay" | "wxpay">;
   };
   fixedQrCodes?: Array<{
     id: string;
@@ -289,6 +290,9 @@ export default function AdminPage() {
   const [epayPid, setEpayPid] = useState("");
   const [epayKey, setEpayKey] = useState("");
   const [epaySiteBaseUrl, setEpaySiteBaseUrl] = useState("");
+  const [epayChannelsDraft, setEpayChannelsDraft] = useState<
+    Array<"alipay" | "wxpay">
+  >(["alipay"]);
   const [savingEpay, setSavingEpay] = useState(false);
   const [epaySavedHint, setEpaySavedHint] = useState<string | null>(null);
 
@@ -467,6 +471,12 @@ export default function AdminPage() {
         setEpayApiUrl(data.epay?.apiUrl || "");
         setEpayPid(data.epay?.pid || "");
         setEpaySiteBaseUrl(data.epay?.siteBaseUrl || "");
+        setEpayChannelsDraft(
+          Array.isArray(data.epay?.enabledChannels) &&
+            data.epay.enabledChannels.length > 0
+            ? data.epay.enabledChannels
+            : ["alipay"]
+        );
         setFixedQrDraft(data.fixedQrCodes || []);
         setContactsDraft(data.contacts || []);
       }
@@ -809,6 +819,8 @@ export default function AdminPage() {
             pid: epayPid.trim(),
             key: epayKey.trim() || undefined,
             siteBaseUrl: epaySiteBaseUrl.trim(),
+            enabledChannels:
+              epayChannelsDraft.length > 0 ? epayChannelsDraft : ["alipay"],
           },
         }),
       });
@@ -2776,6 +2788,44 @@ export default function AdminPage() {
                       placeholder="如：https://pay.yourdomain.com（留空则自动取当前访问域名）"
                       className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-neutral-700">
+                      前台展示已开通收款渠道（未勾选渠道将自动隐藏，防止买家误扫）
+                    </label>
+                    <div className="mt-1.5 flex items-center gap-4">
+                      {(
+                        [
+                          { id: "alipay", label: "支付宝" },
+                          { id: "wxpay", label: "微信支付" },
+                        ] as const
+                      ).map((ch) => {
+                        const checked = epayChannelsDraft.includes(ch.id);
+                        return (
+                          <label
+                            key={ch.id}
+                            className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[#141915]"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setEpayChannelsDraft((prev) => {
+                                  if (prev.includes(ch.id)) {
+                                    const next = prev.filter((x) => x !== ch.id);
+                                    return next.length > 0 ? next : prev;
+                                  }
+                                  return [...prev, ch.id];
+                                });
+                              }}
+                              className="h-3.5 w-3.5 rounded border-neutral-300 accent-emerald-600"
+                            />
+                            <span>{ch.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
