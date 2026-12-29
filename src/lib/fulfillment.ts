@@ -378,10 +378,44 @@ export async function fulfillPaidOrder(
     throw new Error("Order not found");
   }
 
-  // Idempotent return if already paid / submitted
-  if (existing.status !== "pending_payment") {
+  // Idempotent return if already paid / submitted (allow awaiting_credential -> activate)
+  if (
+    existing.status !== "pending_payment" &&
+    existing.status !== "awaiting_credential"
+  ) {
     return {
       order: toPublicOrder(existing),
+      mode: isOrbitcardConfigured() ? "live" : "demo",
+    };
+  }
+
+  const credential = peekOrderCredential(orderNo);
+  if (!credential) {
+    if (existing.paymentMethod === "direct") {
+      const waiting = updateStoredOrder(orderNo, {
+        status: "awaiting_credential",
+        failureMessage: undefined,
+      })!;
+      return {
+        order: toPublicOrder(waiting),
+        mode: isOrbitcardConfigured() ? "live" : "demo",
+      };
+    }
+
+    let failMsg = "账号凭证已过期（超过 30 分钟未支付），请重新下单提交";
+    if (existing.paymentMethod === "redeem_code" && existing.redeemCode) {
+      const released = releaseRedeemCodeForOrder(existing.redeemCode, orderNo);
+      if (released) {
+        failMsg = `${failMsg}；卡密已自动退回，可重新兑换`;
+      }
+    }
+    const failed = updateStoredOrder(orderNo, {
+      status: "failed",
+      subscriptionSucceeded: false,
+      failureMessage: failMsg,
+    })!;
+    return {
+      order: toPublicOrder(failed),
       mode: isOrbitcardConfigured() ? "live" : "demo",
     };
   }
@@ -417,23 +451,6 @@ export async function fulfillPaidOrder(
       failureMessage: "当前排队人数较多（上限 5 并发），请稍候刷新重试",
     })!;
     return { order: toPublicOrder(queued), mode: "live" };
-  }
-
-  const credential = peekOrderCredential(orderNo);
-  if (!credential) {
-    let failMsg = "账号凭证已过期（超过 30 分钟未支付），请重新下单提交";
-    if (existing.paymentMethod === "redeem_code" && existing.redeemCode) {
-      const released = releaseRedeemCodeForOrder(existing.redeemCode, orderNo);
-      if (released) {
-        failMsg = `${failMsg}；卡密已自动退回，可重新兑换`;
-      }
-    }
-    const failed = updateStoredOrder(orderNo, {
-      status: "failed",
-      subscriptionSucceeded: false,
-      failureMessage: failMsg,
-    })!;
-    return { order: toPublicOrder(failed), mode: "live" };
   }
 
   inFlight.add(orderNo);
@@ -629,9 +646,10 @@ export async function syncOrderWithUpstream(
   const order = getStoredOrder(orderNo);
   if (!order) return null;
 
-  // Terminal or unpaid orders do not need upstream polling
+  // Terminal, unpaid, or awaiting-credential orders do not need upstream polling
   if (
     order.status === "pending_payment" ||
+    order.status === "awaiting_credential" ||
     order.status === "succeeded" ||
     order.status === "failed"
   ) {

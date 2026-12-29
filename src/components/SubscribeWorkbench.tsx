@@ -67,8 +67,12 @@ interface SubscribeWorkbenchProps {
     totalPriceCny: number;
     seatQuantity?: number;
     seatConfiguration?: string;
-    credentialRaw: string;
+    credentialRaw?: string;
   }) => Promise<SubscriptionOrder | null>;
+  onActivateOrder: (
+    orderNo: string,
+    credentialRaw: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onRedeemCode: (payload: {
     code: string;
     credentialRaw: string;
@@ -104,6 +108,7 @@ export function SubscribeWorkbench({
   payingOrder,
   onDismissActiveOrder,
   onConfirmPayment,
+  onActivateOrder,
   onCompleteCaptcha,
 }: SubscribeWorkbenchProps) {
   const [purchaseMode, setPurchaseMode] = useState<"direct" | "redeem">("direct");
@@ -145,6 +150,11 @@ export function SubscribeWorkbench({
   >({});
   const [loadingEpayQr, setLoadingEpayQr] = useState<boolean>(false);
   const [epayQrError, setEpayQrError] = useState<string | null>(null);
+  const [activateCredential, setActivateCredential] = useState<string>("");
+  const [activateFeedback, setActivateFeedback] = useState<{
+    type: "error" | "info";
+    text: string;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{
     type: "error" | "info";
     text: string;
@@ -501,28 +511,15 @@ export function SubscribeWorkbench({
     }
 
     if (!currentPlan || !currentRegion) return;
-    if (!credentialInput.trim()) {
-      setFeedback({
-        type: "error",
-        text: `请先粘贴${meta.credentialTitle}后再发起支付。`,
-      });
-      return;
-    }
-    if (!authorized) {
-      setFeedback({
-        type: "error",
-        text: "请先勾选确认授权本次自动订阅。",
-      });
-      return;
-    }
 
-    if (serviceCode === "chatgpt" || serviceCode === "google-one") {
+    const trimmedCred = credentialInput.trim();
+    if (trimmedCred && (serviceCode === "chatgpt" || serviceCode === "google-one")) {
       try {
-        JSON.parse(credentialInput);
+        JSON.parse(trimmedCred);
       } catch {
         setFeedback({
           type: "error",
-          text: "请粘贴合法的完整 JSON 凭证，避免因格式错误导致开通失败。",
+          text: "请粘贴合法的完整 JSON 凭证，或清空后直接先付款再激活。",
         });
         return;
       }
@@ -537,10 +534,48 @@ export function SubscribeWorkbench({
       seatConfiguration: currentPlan.requiresSeatQuantity
         ? `${standardSeats}-${premiumSeats}`
         : undefined,
-      credentialRaw: credentialInput.trim(),
+      credentialRaw: trimmedCred || undefined,
     });
     if (created) {
       setCredentialInput("");
+    }
+  };
+
+  const handleActivateSubmit = async () => {
+    if (!activeOrder) return;
+    const raw = activateCredential.trim();
+    const orderMeta = SERVICE_META[activeOrder.serviceCode];
+    if (!raw) {
+      setActivateFeedback({
+        type: "error",
+        text: `请先粘贴${orderMeta.credentialTitle}后再点击激活。`,
+      });
+      return;
+    }
+    if (
+      activeOrder.serviceCode === "chatgpt" ||
+      activeOrder.serviceCode === "google-one"
+    ) {
+      try {
+        JSON.parse(raw);
+      } catch {
+        setActivateFeedback({
+          type: "error",
+          text: "格式不对：请确认已全选复制页面返回的完整 JSON（以 { 开头、以 } 结尾）。",
+        });
+        return;
+      }
+    }
+    setActivateFeedback(null);
+    const res = await onActivateOrder(activeOrder.orderNo, raw);
+    if (!res.ok) {
+      setActivateFeedback({
+        type: "error",
+        text: res.error || "提交失败，请重试",
+      });
+    } else {
+      setActivateCredential("");
+      setActivateFeedback(null);
     }
   };
 
@@ -823,7 +858,26 @@ export function SubscribeWorkbench({
           </div>
         )}
 
-        {/* Credential input block */}
+        {/* Direct payment: pay-first friendly banner; Redeem mode: immediate credential input */}
+        {purchaseMode === "direct" ? (
+          <div className="mt-5 rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <CheckCircle2 className="h-4 w-4" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-[#141915]">
+                  先扫码付款，再按引导粘贴凭证激活（无需提前准备）
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-600">
+                  1. 直接点击右侧「立即支付」扫码完成付款，系统会永久保存您的订单；
+                  <br />
+                  2. 付款成功后，页面自动弹出「一键跳转获取 {meta.credentialBarLabel}」，复制粘贴点击激活即可 30 秒自动开通。
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="mt-5 overflow-hidden rounded-2xl border border-[#dfe5dc] bg-white">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-[#161b17] px-4 py-2.5 text-white">
             <div className="flex items-center gap-2 text-xs font-medium">
@@ -979,6 +1033,7 @@ export function SubscribeWorkbench({
             </div>
           </div>
         </div>
+        )}
       </section>
 
       {/* Right summary & direct checkout card */}
@@ -1213,7 +1268,9 @@ export function SubscribeWorkbench({
               <div>
                 <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
                   {activeOrder.status === "pending_payment"
-                    ? "收银台 · 支付本单"
+                    ? "第 1 步 · 扫码支付本单"
+                    : activeOrder.status === "awaiting_credential"
+                    ? "第 2 步 · 填凭证立即激活"
                     : "订单实时进度"}
                 </span>
                 <h3 className="mt-0.5 text-lg font-semibold text-[#141915]">
@@ -1359,8 +1416,148 @@ export function SubscribeWorkbench({
               </div>
             )}
 
-            {/* Step 2+: Processing / Captcha / Succeeded / Failed */}
-            {activeOrder.status !== "pending_payment" && (
+            {/* Step 2: Paid -> Paste Credential to Activate */}
+            {activeOrder.status === "awaiting_credential" && (() => {
+              const orderMeta = SERVICE_META[activeOrder.serviceCode];
+              return (
+                <div className="mt-5 space-y-3.5">
+                  <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                    <div className="text-xs text-emerald-950">
+                      <div className="font-semibold">
+                        付款成功！您的订单已永久保存
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-emerald-800/90">
+                        请按下面 2 步获取并粘贴 {orderMeta.credentialBarLabel}，点击激活即刻 30 秒自动开通（关闭页面也可随时凭订单号在「订单查询」回来激活）。
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-[#e4e9e1] bg-[#fafbf9] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#141915]">
+                        ① 获取 {orderMeta.credentialBarLabel}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {orderMeta.quickLinkUrl && (
+                          <>
+                            <a
+                              href={orderMeta.quickLinkUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              <span>{orderMeta.quickLinkLabel || "一键跳转获取"}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyQuickLink(orderMeta.quickLinkUrl!)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#dce4d9] bg-white px-2 py-1 text-[11px] font-medium text-[#141915] hover:bg-neutral-50"
+                            >
+                              <Copy className="h-3 w-3" />
+                              <span>{copiedQuickLink ? "已复制" : "复制链接"}</span>
+                            </button>
+                          </>
+                        )}
+                        {orderMeta.showExtensionDownload && (
+                          <a
+                            href={GOOGLE_EXTENSION_DOWNLOAD_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>下载扩展程序</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                    <ol className="mt-2 space-y-1 text-[11px] text-neutral-600">
+                      {orderMeta.guideSteps.map((step, idx) => (
+                        <li key={idx} className="flex gap-1.5">
+                          <span className="font-semibold text-emerald-700">
+                            {idx + 1}.
+                          </span>
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-xs font-semibold text-[#141915]">
+                        ② 粘贴 {orderMeta.credentialTitle}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const txt = await navigator.clipboard.readText();
+                            if (txt) {
+                              setActivateCredential(txt);
+                              setActivateFeedback(null);
+                            }
+                          } catch {
+                            setActivateFeedback({
+                              type: "info",
+                              text: "请直接在下方框内按 Ctrl+V / 长按粘贴",
+                            });
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#dce4d9] bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-50"
+                      >
+                        <ClipboardPaste className="h-3 w-3" />
+                        <span>一键粘贴</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={activateCredential}
+                      onChange={(e) => {
+                        setActivateCredential(e.target.value);
+                        if (activateFeedback) setActivateFeedback(null);
+                      }}
+                      placeholder={orderMeta.credentialPlaceholder}
+                      className="w-full resize-y rounded-xl border border-[#dce4d9] bg-[#fafcf9] p-3 font-mono text-xs leading-relaxed text-[#141915] placeholder:font-sans placeholder:text-neutral-400 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                    />
+                    {activateFeedback && (
+                      <div
+                        className={`mt-2 flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs ${
+                          activateFeedback.type === "error"
+                            ? "bg-red-50 text-red-700"
+                            : "bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                        <span>{activateFeedback.text}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={payingOrder}
+                    onClick={() => void handleActivateSubmit()}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {payingOrder ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    <span>
+                      {payingOrder ? "正在提交激活…" : "提交凭证，立即自动开通"}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Step 3+: Processing / Captcha / Succeeded / Failed */}
+            {activeOrder.status !== "pending_payment" &&
+              activeOrder.status !== "awaiting_credential" && (
               <>
                 <div className="mt-5 rounded-2xl border border-[#e8ece5] bg-[#f8faf7] p-4">
                   {(activeOrder.status === "processing" ||

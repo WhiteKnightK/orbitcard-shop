@@ -180,6 +180,7 @@ interface AdminSettingsPayload {
 
 const ORDER_STATUS_BADGE: Record<OrderStatus, { label: string; cls: string }> = {
   pending_payment: { label: "待支付", cls: "bg-neutral-100 text-neutral-700" },
+  awaiting_credential: { label: "已付待激活", cls: "bg-emerald-50 text-emerald-800" },
   queued: { label: "排队中", cls: "bg-neutral-100 text-neutral-700" },
   processing: { label: "开通中", cls: "bg-[#141915] text-white" },
   awaiting_captcha: { label: "待验证", cls: "bg-neutral-200 text-[#141915]" },
@@ -1731,6 +1732,7 @@ export default function AdminPage() {
                     <option value="processing">开通中</option>
                     <option value="awaiting_captcha">待验证</option>
                     <option value="pending_payment">待支付</option>
+                    <option value="awaiting_credential">已付待激活</option>
                     <option value="failed">失败</option>
                   </select>
                   <button

@@ -39,6 +39,11 @@ const STATUS_STYLE: Record<
     className: "bg-neutral-100 text-neutral-700",
     icon: CreditCard,
   },
+  awaiting_credential: {
+    label: "已付款 · 待激活",
+    className: "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200",
+    icon: CheckCircle2,
+  },
   queued: {
     label: "排队中",
     className: "bg-neutral-100 text-neutral-700",
@@ -273,6 +278,22 @@ export function OrdersPanel({
                     )}
                   </div>
                 </div>
+
+                {order.status === "awaiting_credential" && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                    <span>
+                      本单已付款成功并永久保存，点击右侧粘贴账号凭证即可 30 秒自动开通。
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onResumePayment(order.orderNo)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white transition hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>填凭证立即激活 →</span>
+                    </button>
+                  </div>
+                )}
 
                 {order.status === "pending_payment" && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dfe5dc] bg-white px-3.5 py-2.5 text-xs text-neutral-700">

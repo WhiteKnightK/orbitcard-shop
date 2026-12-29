@@ -185,7 +185,7 @@ export function createStoredOrder(
     redeemCode?: string;
     targetEmail?: string;
   },
-  credential: string | Record<string, unknown>
+  credential?: string | Record<string, unknown>
 ): StoredOrder {
   const db = getDb();
   const now = formatLocalTime();
@@ -245,13 +245,23 @@ export function createStoredOrder(
     updated_at: now,
   });
 
-  const creds = getCredentialsMap();
-  creds.set(orderNo, {
-    raw: credential,
-    expiresAt: Date.now() + 30 * 60 * 1000,
-  });
+  if (credential !== undefined) {
+    setOrderCredential(orderNo, credential);
+  }
 
   return getStoredOrder(orderNo)!;
+}
+
+// 【功能】写入或更新内存中的临时账号凭证（30 分钟有效，绝不落盘）
+export function setOrderCredential(
+  orderNo: string,
+  raw: string | Record<string, unknown>
+): void {
+  const creds = getCredentialsMap();
+  creds.set(orderNo, {
+    raw,
+    expiresAt: Date.now() + 30 * 60 * 1000,
+  });
 }
 
 // 【功能】按订单号读取订单

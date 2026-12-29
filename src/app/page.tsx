@@ -166,6 +166,7 @@ export default function HomePage() {
     return orders.filter(
       (o) =>
         o.status === "pending_payment" ||
+        o.status === "awaiting_credential" ||
         o.status === "queued" ||
         o.status === "processing" ||
         o.status === "awaiting_captcha" ||
@@ -216,7 +217,7 @@ export default function HomePage() {
     totalPriceCny: number;
     seatQuantity?: number;
     seatConfiguration?: string;
-    credentialRaw: string;
+    credentialRaw?: string;
   }): Promise<SubscriptionOrder | null> => {
     setSubmittingOrder(true);
     try {
@@ -238,7 +239,7 @@ export default function HomePage() {
           estimatedUsd: payload.region.refUsd,
           seatQuantity: payload.seatQuantity,
           seatConfiguration: payload.seatConfiguration,
-          sessionJson: payload.credentialRaw,
+          sessionJson: payload.credentialRaw || undefined,
           authorized: true,
         }),
       });
@@ -258,6 +259,37 @@ export default function HomePage() {
       return data.order;
     } finally {
       setSubmittingOrder(false);
+    }
+  };
+
+  const handleActivateOrder = async (
+    orderNo: string,
+    credentialRaw: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    setPayingOrder(true);
+    try {
+      const res = await fetch(
+        `/api/orders/${encodeURIComponent(orderNo)}/activate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionJson: credentialRaw }),
+        }
+      );
+      const data = (await res.json()) as {
+        order?: SubscriptionOrder;
+        error?: string;
+      };
+      if (!res.ok || !data.order) {
+        return { ok: false, error: data.error || "激活提交失败，请检查凭证格式" };
+      }
+      upsertOrder(data.order);
+      setTimeout(() => {
+        void syncSingleOrder(orderNo);
+      }, 2_000);
+      return { ok: true };
+    } finally {
+      setPayingOrder(false);
     }
   };
 
@@ -394,6 +426,7 @@ export default function HomePage() {
               setActivePaymentSession(null);
             }}
             onConfirmPayment={handleConfirmPayment}
+            onActivateOrder={handleActivateOrder}
             onCompleteCaptcha={handleCompleteCaptcha}
           />
         )}

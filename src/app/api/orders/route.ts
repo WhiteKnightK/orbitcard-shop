@@ -43,13 +43,6 @@ export async function POST(request: NextRequest) {
       authorized?: boolean;
     };
 
-    if (!body.authorized) {
-      return NextResponse.json(
-        { error: "Authorization confirmation is required" },
-        { status: 400 }
-      );
-    }
-
     const serviceCode: ServiceCode = body.serviceCode ?? "chatgpt";
     const planType = body.planType?.trim();
     const paymentRegion = (body.paymentRegion || "US").trim().toUpperCase();
@@ -61,38 +54,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!body.sessionJson) {
-      return NextResponse.json(
-        { error: "Account credential is required" },
-        { status: 400 }
-      );
-    }
-
-    let parsedCredential: string | Record<string, unknown> = body.sessionJson;
+    let parsedCredential: string | Record<string, unknown> | undefined;
     let targetEmail: string | undefined;
 
-    if (serviceCode === "chatgpt" || serviceCode === "google-one") {
-      if (typeof body.sessionJson === "string") {
-        try {
-          parsedCredential = JSON.parse(body.sessionJson) as Record<
-            string,
-            unknown
-          >;
-        } catch {
-          return NextResponse.json(
-            { error: "Invalid JSON credential format" },
-            { status: 400 }
-          );
+    const hasCredential =
+      body.sessionJson !== undefined &&
+      body.sessionJson !== null &&
+      (typeof body.sessionJson !== "string" || body.sessionJson.trim() !== "");
+
+    if (hasCredential) {
+      parsedCredential = body.sessionJson;
+      if (serviceCode === "chatgpt" || serviceCode === "google-one") {
+        if (typeof body.sessionJson === "string") {
+          try {
+            parsedCredential = JSON.parse(body.sessionJson) as Record<
+              string,
+              unknown
+            >;
+          } catch {
+            return NextResponse.json(
+              { error: "Invalid JSON credential format" },
+              { status: 400 }
+            );
+          }
         }
-      }
-      if (typeof parsedCredential === "object" && parsedCredential !== null) {
-        const userObj = parsedCredential.user as
-          | Record<string, unknown>
-          | undefined;
-        if (typeof userObj?.email === "string") {
-          targetEmail = userObj.email;
-        } else if (typeof parsedCredential.email === "string") {
-          targetEmail = parsedCredential.email;
+        if (typeof parsedCredential === "object" && parsedCredential !== null) {
+          const userObj = parsedCredential.user as
+            | Record<string, unknown>
+            | undefined;
+          if (typeof userObj?.email === "string") {
+            targetEmail = userObj.email;
+          } else if (typeof parsedCredential.email === "string") {
+            targetEmail = parsedCredential.email;
+          }
         }
       }
     }

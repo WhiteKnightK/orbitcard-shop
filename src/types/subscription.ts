@@ -30,6 +30,7 @@ export interface PlanItem {
 
 export type OrderStatus =
   | "pending_payment"
+  | "awaiting_credential"
   | "queued"
   | "processing"
   | "awaiting_captcha"
