@@ -44,13 +44,20 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ orders: list });
 }
 
-// 【功能】创建平台直付待支付订单（校验参数、服务端核价、生成支付 Hook 会话）
+// 【功能】创建平台直付待支付订单（校验参数、服务端核价、单 IP 与全局建单防洪限流）
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit("create_order", ip, 5, 5 * 60_000);
+  const rl = checkRateLimit("create_order", ip, 4, 10 * 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `建单过于频繁，请 ${rl.retryAfterSec} 秒后再试或先完成已有待支付订单` },
+      { status: 429 }
+    );
+  }
+  const rlGlobal = checkRateLimit("create_order_global", "all", 40, 60_000);
+  if (!rlGlobal.allowed) {
+    return NextResponse.json(
+      { error: "当前下单人数较多，请稍后几秒重试" },
       { status: 429 }
     );
   }

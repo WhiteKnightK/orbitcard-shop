@@ -54,10 +54,17 @@ export async function POST(
     }
 
     const clientIp = getClientIp(request);
-    const rl = checkRateLimit("epay_qr", clientIp, 10, 5 * 60_000);
+    const rl = checkRateLimit("epay_qr", clientIp, 4, 10 * 60_000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: `获取收款码过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
+        { status: 429 }
+      );
+    }
+    const rlGlobal = checkRateLimit("epay_qr_global", "all", 25, 60_000);
+    if (!rlGlobal.allowed) {
+      return NextResponse.json(
+        { error: "当前收银台排队人数较多，请几秒后重试" },
         { status: 429 }
       );
     }
