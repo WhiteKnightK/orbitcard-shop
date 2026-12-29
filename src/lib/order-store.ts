@@ -73,6 +73,7 @@ const globalStore = globalThis as unknown as {
   __orbitCaptchas?: Map<string, CaptchaTask>;
   __orbitLockedCards?: Set<number>;
   __orbitInFlightOrders?: Set<string>;
+  __orbitEphemeralClaimKey?: string;
 };
 
 // 【功能】获取进程内临时凭证缓存（绝不落盘）
@@ -444,13 +445,20 @@ export function listStoredOrders(options?: {
 
 export const ORDER_CLAIM_COOKIE = "orbit_order_claims";
 
-// 【功能】获取订单归属权签名密钥
+// 【功能】获取订单归属权签名密钥（未配置固定密钥时使用进程级随机熵，杜绝硬编码回退）
 function getOrderClaimSecret(): string {
-  return (
+  const configured =
     process.env.ADMIN_PASSWORD?.trim() ||
-    process.env.ORBITCARD_API_SECRET?.trim() ||
-    "orbitcard-order-claim-fallback-key"
-  );
+    process.env.ORBITCARD_API_SECRET?.trim();
+  if (configured) {
+    return configured;
+  }
+  if (!globalStore.__orbitEphemeralClaimKey) {
+    globalStore.__orbitEphemeralClaimKey = crypto
+      .randomBytes(32)
+      .toString("hex");
+  }
+  return globalStore.__orbitEphemeralClaimKey;
 }
 
 // 【功能】签发绑定订单号的买家归属权凭证（防止订单号泄露后被他人抢先激活截胡）

@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import QRCode from "qrcode";
+import { isOrbitcardConfigured } from "@/lib/orbitcard";
 import {
   findFixedQrCode,
   getEpayGatewayConfig,
@@ -31,6 +32,14 @@ export interface DirectPaymentSession {
   allowMockPayment: boolean;
   webhookEndpoint: string;
   note: string;
+}
+
+// 【功能】判断是否允许演示模拟免付确认（默认 fail-closed：仅在未接真实上游且显式开启时允许）
+export function isMockPaymentAllowed(): boolean {
+  if (isOrbitcardConfigured()) {
+    return false;
+  }
+  return process.env.ALLOW_MOCK_PAYMENT === "true";
 }
 
 // 【功能】生成手机浏览器通用的支付宝官方 HTTPS 唤起链接（兼容内置 WebView 与各品牌自带浏览器）
@@ -267,7 +276,7 @@ export async function createDirectPaymentSession(
   order: SubscriptionOrder,
   requestOrigin?: string
 ): Promise<DirectPaymentSession> {
-  const allowMockPayment = process.env.ALLOW_MOCK_PAYMENT !== "false";
+  const allowMockPayment = isMockPaymentAllowed();
   const epay = getEpayGatewayConfig();
 
   if (epay.apiUrl && epay.pid && epay.key) {

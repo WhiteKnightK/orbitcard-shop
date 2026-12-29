@@ -3,15 +3,17 @@ import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
 import { isOrbitcardConfigured } from "@/lib/orbitcard";
 import { getStoredOrder, toPublicOrder, updateStoredOrder } from "@/lib/order-store";
+import { isMockPaymentAllowed } from "@/lib/payment-hook";
+
 import { notifyPaymentReceived } from "@/lib/pushplus";
 
-// 【功能】确认支付（开发预留模式）并立即触发自动选卡补款与上游订阅创建
+// 【功能】确认支付（仅限未接入真实上游的本地演示环境）并触发演示流程
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ orderNo: string }> }
 ) {
   const { orderNo } = await context.params;
-  const allowMock = process.env.ALLOW_MOCK_PAYMENT !== "false";
+  const allowMock = isMockPaymentAllowed();
 
   let action: string | undefined;
   try {

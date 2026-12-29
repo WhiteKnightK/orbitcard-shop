@@ -1,4 +1,5 @@
 import { connection, NextResponse } from "next/server";
+import { isMockPaymentAllowed } from "@/lib/payment-hook";
 import {
   getEpayGatewayConfig,
   getSiteContacts,
@@ -14,7 +15,7 @@ export async function GET() {
       contacts: getSiteContacts(),
       epayConfigured: isEpayConfigured(),
       epayChannels: epay.enabledChannels,
-      allowMockPayment: process.env.ALLOW_MOCK_PAYMENT !== "false",
+      allowMockPayment: isMockPaymentAllowed(),
     },
     { headers: { "Cache-Control": "no-store" } }
   );

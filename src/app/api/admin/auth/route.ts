@@ -48,7 +48,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const { password, isDefaultPassword } = getAdminPasswordConfig();
+  const { password, isDefaultPassword, loginDisabled } = getAdminPasswordConfig();
+  if (loginDisabled) {
+    return NextResponse.json(
+      { error: "ADMIN_PASSWORD is not configured on the server" },
+      { status: 503 }
+    );
+  }
   const candidate =
     typeof body.password === "string" ? body.password.slice(0, 256) : "";
 

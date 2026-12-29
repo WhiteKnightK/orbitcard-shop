@@ -4,16 +4,46 @@ import { NextRequest, NextResponse } from "next/server";
 export const ADMIN_COOKIE_NAME = "orbit_admin_session";
 const SESSION_TTL_SEC = 7 * 24 * 60 * 60;
 
-// 【功能】读取管理后台密码与默认密码状态
+const globalAdminSecret = globalThis as unknown as {
+  __orbitEphemeralAdminKey?: string;
+};
+
+// 【功能】生成当前进程一次性随机签名密钥（未配置 ADMIN_PASSWORD 时防静态密钥伪造）
+function getEphemeralAdminKey(): string {
+  if (!globalAdminSecret.__orbitEphemeralAdminKey) {
+    globalAdminSecret.__orbitEphemeralAdminKey = crypto
+      .randomBytes(32)
+      .toString("hex");
+  }
+  return globalAdminSecret.__orbitEphemeralAdminKey;
+}
+
+// 【功能】读取管理后台密码配置（生产环境未配置 ADMIN_PASSWORD 时默认锁定禁止弱口令登录）
 export function getAdminPasswordConfig(): {
   password: string;
   isDefaultPassword: boolean;
+  loginDisabled: boolean;
 } {
   const envPwd = process.env.ADMIN_PASSWORD?.trim();
   if (envPwd) {
-    return { password: envPwd, isDefaultPassword: false };
+    return {
+      password: envPwd,
+      isDefaultPassword: false,
+      loginDisabled: false,
+    };
   }
-  return { password: "admin123", isDefaultPassword: true };
+  if (process.env.NODE_ENV === "production") {
+    return {
+      password: getEphemeralAdminKey(),
+      isDefaultPassword: false,
+      loginDisabled: true,
+    };
+  }
+  return {
+    password: "dev-only-local-admin",
+    isDefaultPassword: true,
+    loginDisabled: false,
+  };
 }
 
 // 【功能】生成管理会话签名令牌
@@ -31,6 +61,8 @@ export function createAdminSessionToken(): string {
 // 【功能】校验管理会话签名令牌是否有效
 export function verifyAdminSessionToken(token: string | undefined): boolean {
   if (!token) return false;
+  const { password, loginDisabled } = getAdminPasswordConfig();
+  if (loginDisabled) return false;
   const parts = token.split(".");
   if (parts.length !== 2) return false;
   const [payload, sig] = parts;
@@ -39,7 +71,6 @@ export function verifyAdminSessionToken(token: string | undefined): boolean {
     return false;
   }
 
-  const { password } = getAdminPasswordConfig();
   const expected = crypto
     .createHmac("sha256", `orbitcard-admin:${password}`)
     .update(payload)

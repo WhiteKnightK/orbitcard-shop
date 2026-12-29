@@ -1,5 +1,6 @@
 import { connection, NextResponse } from "next/server";
 import { getAccountBalance, isOrbitcardConfigured } from "@/lib/orbitcard";
+import { isMockPaymentAllowed } from "@/lib/payment-hook";
 
 const HEALTH_CACHE_TTL_MS = 30_000;
 let healthCache: { upstreamConnected: boolean; expiresAt: number } | null = null;
@@ -44,7 +45,7 @@ export async function GET() {
     return NextResponse.json({
       configured: false,
       mode: "demo",
-      allowMockPayment: process.env.ALLOW_MOCK_PAYMENT !== "false",
+      allowMockPayment: isMockPaymentAllowed(),
     });
   }
 
@@ -53,7 +54,7 @@ export async function GET() {
     {
       configured: true,
       mode: "live",
-      allowMockPayment: process.env.ALLOW_MOCK_PAYMENT !== "false",
+      allowMockPayment: isMockPaymentAllowed(),
       upstreamConnected,
     },
     { headers: { "Cache-Control": "no-store" } }

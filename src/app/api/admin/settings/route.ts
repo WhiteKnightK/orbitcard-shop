@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest, unauthorizedAdminResponse } from "@/lib/admin-auth";
 import { isOrbitcardConfigured } from "@/lib/orbitcard";
+import { isMockPaymentAllowed } from "@/lib/payment-hook";
 import {
   enrichPlansWithUpstreamRefPrices,
   getEffectiveCatalogPlans,
@@ -45,7 +46,7 @@ export async function GET(request: NextRequest) {
         provider: getMaskedEpayConfig().configured
           ? "epay"
           : process.env.PAYMENT_PROVIDER?.trim() || "hook",
-        allowMockPayment: process.env.ALLOW_MOCK_PAYMENT !== "false",
+        allowMockPayment: isMockPaymentAllowed(),
         webhookSecretConfigured: Boolean(
           process.env.PAYMENT_WEBHOOK_SECRET?.trim()
         ),
