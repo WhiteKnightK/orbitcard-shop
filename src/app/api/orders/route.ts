@@ -7,6 +7,7 @@ import {
 } from "@/lib/order-store";
 import { createDirectPaymentSession } from "@/lib/payment-hook";
 import { getEffectiveCatalogPlans } from "@/lib/pricing-store";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { ServiceCode } from "@/types/subscription";
 
 // 【功能】查询订单列表（仅允许精确订单号查询，禁止全量枚举泄露他人订单）
@@ -41,6 +42,15 @@ export async function GET(request: NextRequest) {
 
 // 【功能】创建平台直付待支付订单（校验参数、服务端核价、生成支付 Hook 会话）
 export async function POST(request: NextRequest) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit("create_order", ip, 8, 5 * 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `建单过于频繁，请 ${rl.retryAfterSec} 秒后再试或先完成已有待支付订单` },
+      { status: 429 }
+    );
+  }
+
   try {
     const body = (await request.json()) as {
       serviceCode?: ServiceCode;

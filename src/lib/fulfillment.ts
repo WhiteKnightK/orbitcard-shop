@@ -22,6 +22,7 @@ import {
   updateStoredOrder,
 } from "@/lib/order-store";
 import { releaseRedeemCodeForOrder } from "@/lib/redeem-store";
+import { notifyOrderFailure } from "@/lib/pushplus";
 import { CaptchaTask, SubscriptionOrder } from "@/types/subscription";
 
 const MAX_UPSTREAM_CONCURRENCY = 5;
@@ -486,9 +487,13 @@ export async function fulfillPaidOrder(
           );
         }
 
+        const retryTagMatch = existing.subscriptionIdempotencyKey.match(/_rt([a-z0-9]+)$/i);
+        const baseClientNo = retryTagMatch
+          ? `${existing.orderNo}-${retryTagMatch[1].toUpperCase()}`
+          : existing.orderNo;
         const body: Record<string, unknown> = {
           client_order_no:
-            attempt === 0 ? existing.orderNo : `${existing.orderNo}-R${attempt}`,
+            attempt === 0 ? baseClientNo : `${baseClientNo}-R${attempt}`,
           plan_type: existing.planType,
           payment_region: existing.paymentRegion,
           card_id: cardId,
@@ -549,6 +554,14 @@ export async function fulfillPaidOrder(
                 upstreamTaskNo: taskNo,
                 failureMessage: finalErrMsg,
               })!;
+              notifyOrderFailure({
+                orderNo: failed.orderNo,
+                planName: failed.planName,
+                paymentRegion: failed.paymentRegion,
+                amountCny: failed.amountCny,
+                targetEmail: failed.targetEmail,
+                reason: finalErrMsg,
+              });
               return { order: toPublicOrder(failed), mode: "live" };
             }
 
@@ -632,6 +645,14 @@ export async function fulfillPaidOrder(
       subscriptionSucceeded: false,
       failureMessage: finalMsg,
     })!;
+    notifyOrderFailure({
+      orderNo: failed.orderNo,
+      planName: failed.planName,
+      paymentRegion: failed.paymentRegion,
+      amountCny: failed.amountCny,
+      targetEmail: failed.targetEmail,
+      reason: finalMsg,
+    });
     return { order: toPublicOrder(failed), mode: "live" };
   } finally {
     inFlight.delete(orderNo);
@@ -730,6 +751,17 @@ export async function syncOrderWithUpstream(
       feeStatus: typeof d.fee_status === "string" ? d.fee_status : order.feeStatus,
       lastPolledAt: now,
     })!;
+
+    if (mappedStatus === "failed") {
+      notifyOrderFailure({
+        orderNo: updated.orderNo,
+        planName: updated.planName,
+        paymentRegion: updated.paymentRegion,
+        amountCny: updated.amountCny,
+        targetEmail: updated.targetEmail,
+        reason: updated.failureMessage || "上游订阅失败",
+      });
+    }
 
     return toPublicOrder(updated, ephemeralCaptcha);
   } catch {

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_COOKIE_NAME,
@@ -5,6 +6,12 @@ import {
   getAdminPasswordConfig,
   isAdminRequest,
 } from "@/lib/admin-auth";
+import {
+  checkAdminLoginLock,
+  clearAdminLoginFailures,
+  getClientIp,
+  recordAdminLoginFailure,
+} from "@/lib/rate-limit";
 
 // 【功能】检查当前管理员会话状态
 export async function GET(request: NextRequest) {
@@ -18,18 +25,35 @@ export async function GET(request: NextRequest) {
   );
 }
 
-// 【功能】校验管理员密码并签发 HttpOnly 登录 Cookie
+// 【功能】校验管理员密码（恒定时间比对 + 防暴力猜密锁定）并签发 HttpOnly 登录 Cookie
 export async function POST(request: NextRequest) {
+  const ip = getClientIp(request);
+  const lock = checkAdminLoginLock(ip);
+  if (lock.locked) {
+    return NextResponse.json(
+      { error: `密码连续错误次数过多，请 ${Math.ceil(lock.retryAfterSec / 60)} 分钟后再试` },
+      { status: 429 }
+    );
+  }
+
   try {
     const body = (await request.json()) as { password?: string };
     const { password, isDefaultPassword } = getAdminPasswordConfig();
+    const candidate = String(body.password || "");
 
-    if (!body.password || body.password !== password) {
+    const a = Buffer.from(candidate, "utf8");
+    const b = Buffer.from(password, "utf8");
+    const matched = a.length === b.length && crypto.timingSafeEqual(a, b);
+
+    if (!candidate || !matched) {
+      recordAdminLoginFailure(ip);
       return NextResponse.json(
         { error: "管理员密码错误" },
         { status: 401 }
       );
     }
+
+    clearAdminLoginFailures(ip);
 
     const token = createAdminSessionToken();
     const res = NextResponse.json({

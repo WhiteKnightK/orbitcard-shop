@@ -757,6 +757,18 @@ export function SubscribeWorkbench({
           })}
         </div>
 
+        {/* Eligibility warning for 50% off Plus plan */}
+        {currentPlan?.type === "chatgptplusplan-50pct-off" && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <span className="font-semibold">半价套餐购买须知：</span>
+              仅限目标 ChatGPT 账号登录官网后已出现「50% Off 半价折扣活动横幅」的用户购买；普通账号无半价资格会导致激活被拒，请直接选上方常规{" "}
+              <span className="font-semibold">Plus（PH ¥114）</span>。
+            </div>
+          </div>
+        )}
+
         {/* Team seat configuration */}
         {currentPlan?.requiresSeatQuantity && (
           <div className="mt-4 rounded-2xl border border-emerald-200/80 bg-[#f6fbf7] p-4">
@@ -1416,11 +1428,30 @@ export function SubscribeWorkbench({
               </div>
             )}
 
-            {/* Step 2: Paid -> Paste Credential to Activate */}
-            {activeOrder.status === "awaiting_credential" && (() => {
+            {/* Step 2: Paid -> Paste Credential to Activate (also supports free self-service retry on failed direct orders) */}
+            {(activeOrder.status === "awaiting_credential" ||
+              (activeOrder.status === "failed" &&
+                activeOrder.paymentMethod === "direct" &&
+                activeOrder.subscriptionSucceeded !== true)) && (() => {
               const orderMeta = SERVICE_META[activeOrder.serviceCode];
+              const isRetry = activeOrder.status === "failed";
               return (
                 <div className="mt-5 space-y-3.5">
+                  {isRetry ? (
+                    <div className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50/80 p-3.5">
+                      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+                      <div className="text-xs text-red-950">
+                        <div className="font-semibold">
+                          上次激活未成功（本单已付款，无需重复支付）
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-red-800/90">
+                          原因：{activeOrder.failureMessage || "账号凭证无效或已过期"}
+                          <br />
+                          请按下方步骤重新复制最新的完整 {orderMeta.credentialBarLabel} 粘贴重试即可。
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
                   <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
                     <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
                     <div className="text-xs text-emerald-950">
@@ -1432,6 +1463,7 @@ export function SubscribeWorkbench({
                       </p>
                     </div>
                   </div>
+                  )}
 
                   <div className="rounded-2xl border border-[#e4e9e1] bg-[#fafbf9] p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1548,16 +1580,25 @@ export function SubscribeWorkbench({
                       <CheckCircle2 className="h-4 w-4" />
                     )}
                     <span>
-                      {payingOrder ? "正在提交激活…" : "提交凭证，立即自动开通"}
+                      {payingOrder
+                        ? "正在提交激活…"
+                        : isRetry
+                        ? "重新提交凭证，免费再次激活"
+                        : "提交凭证，立即自动开通"}
                     </span>
                   </button>
                 </div>
               );
             })()}
 
-            {/* Step 3+: Processing / Captcha / Succeeded / Failed */}
+            {/* Step 3+: Processing / Captcha / Succeeded / Non-retryable Failed */}
             {activeOrder.status !== "pending_payment" &&
-              activeOrder.status !== "awaiting_credential" && (
+              activeOrder.status !== "awaiting_credential" &&
+              !(
+                activeOrder.status === "failed" &&
+                activeOrder.paymentMethod === "direct" &&
+                activeOrder.subscriptionSucceeded !== true
+              ) && (
               <>
                 <div className="mt-5 rounded-2xl border border-[#e8ece5] bg-[#f8faf7] p-4">
                   {(activeOrder.status === "processing" ||

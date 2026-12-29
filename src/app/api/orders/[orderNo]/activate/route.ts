@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
 import {
@@ -18,11 +19,12 @@ export async function POST(
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
+    const isFailedRetry =
+      existing.status === "failed" &&
+      existing.paymentMethod === "direct" &&
+      existing.subscriptionSucceeded !== true;
     const canActivate =
-      existing.status === "awaiting_credential" ||
-      (existing.status === "failed" &&
-        existing.paymentMethod === "direct" &&
-        !existing.upstreamTaskNo);
+      existing.status === "awaiting_credential" || isFailedRetry;
 
     if (!canActivate) {
       return NextResponse.json(
@@ -84,10 +86,21 @@ export async function POST(
     }
 
     setOrderCredential(orderNo, parsedCredential);
+    const retrySuffix = isFailedRetry
+      ? `_rt${crypto.randomBytes(2).toString("hex")}`
+      : "";
     updateStoredOrder(orderNo, {
       status: "awaiting_credential",
       targetEmail,
       failureMessage: undefined,
+      ...(isFailedRetry
+        ? {
+            upstreamTaskNo: undefined,
+            subscriptionSucceeded: null,
+            rechargeIdempotencyKey: `rcg_${orderNo}${retrySuffix}`,
+            subscriptionIdempotencyKey: `sub_${orderNo}${retrySuffix}`,
+          }
+        : {}),
     });
 
     const result = await fulfillPaidOrder(orderNo);

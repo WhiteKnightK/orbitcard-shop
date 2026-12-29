@@ -323,6 +323,8 @@ export function updateStoredOrder(
       create_card_idempotency_key = @create_card_idempotency_key,
       create_card_product_code = @create_card_product_code,
       create_card_initial_amount = @create_card_initial_amount,
+      recharge_idempotency_key = @recharge_idempotency_key,
+      subscription_idempotency_key = @subscription_idempotency_key,
       last_polled_at = @last_polled_at,
       updated_at = @updated_at
      WHERE order_no = @order_no`
@@ -353,6 +355,8 @@ export function updateStoredOrder(
     create_card_idempotency_key: merged.createCardIdempotencyKey ?? null,
     create_card_product_code: merged.createCardProductCode ?? null,
     create_card_initial_amount: merged.createCardInitialAmount ?? null,
+    recharge_idempotency_key: merged.rechargeIdempotencyKey,
+    subscription_idempotency_key: merged.subscriptionIdempotencyKey,
     last_polled_at: merged.lastPolledAt ?? null,
     updated_at: merged.updatedAt,
   });

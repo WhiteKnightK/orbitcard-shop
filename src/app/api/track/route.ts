@@ -4,18 +4,21 @@ import {
   AnalyticsEventType,
   recordAnalyticsEvent,
 } from "@/lib/analytics-store";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { PaymentMethod, ServiceCode } from "@/types/subscription";
 
+// 仅允许前端匿名上报浏览事件；建单与成交事件由服务端真实业务链路内部记录，防外部刷脏统计
 const ALLOWED_EVENTS = new Set<AnalyticsEventType>([
   "page_view",
   "view_plan",
-  "redeem_lookup",
-  "create_order",
-  "order_paid",
 ]);
 
 // 【功能】接收前端轻量匿名访问与选品埋点并分配访客标识 Cookie
 export async function POST(request: NextRequest) {
+  const rl = checkRateLimit("track", getClientIp(request), 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json({ ok: false }, { status: 429 });
+  }
   try {
     const body = (await request.json()) as {
       eventType?: AnalyticsEventType;

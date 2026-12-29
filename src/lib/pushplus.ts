@@ -170,3 +170,25 @@ export function notifySupportAdminReply(params: {
   ];
   void sendPushPlusMessage(title, lines.join("\n"));
 }
+
+// 【功能】触发“订单履约失败 / 上游异常”PushPlus 告警推送
+export function notifyOrderFailure(params: {
+  orderNo: string;
+  planName: string;
+  paymentRegion: string;
+  amountCny: number;
+  targetEmail?: string;
+  reason: string;
+}): void {
+  const title = `[AI代充异常] 开通失败 · ${params.orderNo}`;
+  const lines = [
+    `### ⚠️ 订单自动开通失败告警`,
+    `- **订单号**：\`${params.orderNo}\``,
+    `- **套餐规格**：${params.planName}（${params.paymentRegion} 区 · ¥${params.amountCny.toFixed(2)}）`,
+    `- **目标账号**：${params.targetEmail || "未解析"}`,
+    `- **失败原因**：\n\n> ${params.reason.replace(/\n/g, "\n> ")}`,
+    `- **时间**：${formatLocalTime()}`,
+    `\n买家可在页面直接重新粘贴正确凭证自助重试；如属上游卡池/余额异常请登录 \`/admin\` 检查。`,
+  ];
+  void sendPushPlusMessage(title, lines.join("\n"));
+}

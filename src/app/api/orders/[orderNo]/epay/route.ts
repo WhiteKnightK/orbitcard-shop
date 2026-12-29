@@ -5,6 +5,7 @@ import {
   EpayChannelType,
   EpayQrOrderResult,
 } from "@/lib/payment-hook";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const globalQrCache = globalThis as unknown as {
   __orbitEpayQrCache?: Map<string, { result: EpayQrOrderResult; expiresAt: number }>;
@@ -52,11 +53,14 @@ export async function POST(
       });
     }
 
-    const forwardedFor = request.headers.get("x-forwarded-for");
-    const clientIp =
-      forwardedFor?.split(",")[0]?.trim() ||
-      request.headers.get("x-real-ip")?.trim() ||
-      "1.1.1.1";
+    const clientIp = getClientIp(request);
+    const rl = checkRateLimit("epay_qr", clientIp, 10, 5 * 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `获取收款码过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
+        { status: 429 }
+      );
+    }
 
     const qr = await createEpayQrOrder(
       toPublicOrder(existing),

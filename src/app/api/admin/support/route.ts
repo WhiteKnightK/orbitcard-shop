@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest, unauthorizedAdminResponse } from "@/lib/admin-auth";
-import { notifySupportAdminReply } from "@/lib/pushplus";
 import {
   addSupportMessage,
   countUnreadSupportMessages,
@@ -69,12 +68,6 @@ export async function POST(request: NextRequest) {
       sender: "admin",
       content,
       orderNo: body.orderNo,
-    });
-
-    notifySupportAdminReply({
-      sessionId,
-      content: message.content,
-      orderNo: message.orderNo,
     });
 
     return NextResponse.json(

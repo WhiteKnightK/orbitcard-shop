@@ -331,9 +331,23 @@ export function OrdersPanel({
                 )}
 
                 {order.failureMessage && (
-                  <div className="mt-3 flex items-center gap-2 rounded-xl bg-red-50 px-3.5 py-2 text-xs text-red-700">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                    <span>{order.failureMessage}</span>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>{order.failureMessage}</span>
+                    </div>
+                    {order.status === "failed" &&
+                      order.paymentMethod === "direct" &&
+                      order.subscriptionSucceeded !== true && (
+                        <button
+                          type="button"
+                          onClick={() => onResumePayment(order.orderNo)}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white transition hover:bg-red-700"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>重填凭证重试 →</span>
+                        </button>
+                      )}
                   </div>
                 )}
               </div>

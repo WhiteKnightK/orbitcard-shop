@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { notifySupportVisitorMessage } from "@/lib/pushplus";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   addSupportMessage,
   listSessionMessages,
@@ -47,8 +48,15 @@ export async function GET(request: NextRequest) {
   return res;
 }
 
-// 【功能】访客在平台客服发送消息并自动触发 PushPlus 推送通知
+// 【功能】访客在平台客服发送消息并自动触发 PushPlus 推送通知（含频率限制防刷屏）
 export async function POST(request: NextRequest) {
+  const rl = checkRateLimit("support_msg", getClientIp(request), 8, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `发送消息过快，请 ${rl.retryAfterSec} 秒后再试` },
+      { status: 429 }
+    );
+  }
   try {
     const body = (await request.json()) as {
       content?: string;
