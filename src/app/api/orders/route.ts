@@ -9,19 +9,31 @@ import { createDirectPaymentSession } from "@/lib/payment-hook";
 import { getEffectiveCatalogPlans } from "@/lib/pricing-store";
 import { ServiceCode } from "@/types/subscription";
 
-// 【功能】查询订单列表（支持按本机订单号列表或关键字过滤）
+// 【功能】查询订单列表（仅允许精确订单号查询，禁止全量枚举泄露他人订单）
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const query = searchParams.get("q") ?? undefined;
+  const rawQuery = (searchParams.get("q") ?? "").trim();
   const idsRaw = searchParams.get("orderNos") ?? "";
-  const orderNos = idsRaw
+  const exactNos = idsRaw
     .split(",")
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter((s) => /^OP-[A-Z0-9-]+$/i.test(s))
+    .slice(0, 50);
+
+  if (rawQuery) {
+    if (/^OP-[A-Z0-9-]+$/i.test(rawQuery)) {
+      exactNos.push(rawQuery);
+    } else {
+      return NextResponse.json({ orders: [] });
+    }
+  }
+
+  if (exactNos.length === 0) {
+    return NextResponse.json({ orders: [] });
+  }
 
   const list = listStoredOrders({
-    orderNos: orderNos.length > 0 ? orderNos : undefined,
-    query,
+    orderNos: Array.from(new Set(exactNos)),
   }).map((o) => toPublicOrder(o));
 
   return NextResponse.json({ orders: list });
@@ -92,27 +104,41 @@ export async function POST(request: NextRequest) {
     }
 
     const localPlan = getEffectiveCatalogPlans().find((p) => p.type === planType);
-    const localRegion = localPlan?.regions.find(
+    if (!localPlan) {
+      return NextResponse.json(
+        { error: "Unknown or disabled planType" },
+        { status: 400 }
+      );
+    }
+
+    const localRegion = localPlan.regions.find(
       (r) => r.code.toUpperCase() === paymentRegion
     );
+    if (!localRegion) {
+      return NextResponse.json(
+        { error: "Unsupported paymentRegion for this plan" },
+        { status: 400 }
+      );
+    }
 
     const seats =
-      localPlan?.requiresSeatQuantity && body.seatQuantity
+      localPlan.requiresSeatQuantity && body.seatQuantity
         ? Math.max(1, Math.min(200, Math.floor(body.seatQuantity)))
         : undefined;
 
-    const unitPriceCny =
-      localRegion?.priceCny ??
-      localPlan?.basePriceCny ??
-      Number(body.amountCny || 0);
+    const unitPriceCny = localRegion.priceCny;
+    if (!Number.isFinite(unitPriceCny) || unitPriceCny <= 0) {
+      return NextResponse.json(
+        { error: "Invalid plan price configuration" },
+        { status: 400 }
+      );
+    }
     const amountCny = seats
       ? Number((unitPriceCny * seats).toFixed(2))
       : Number(unitPriceCny.toFixed(2));
 
     const unitUsd =
-      localRegion?.refUsd ??
-      body.estimatedUsd ??
-      Number((unitPriceCny / 7.25).toFixed(2));
+      localRegion.refUsd ?? Number((unitPriceCny / 6.63).toFixed(2));
     const estimatedUsd = seats
       ? Number((unitUsd * seats).toFixed(2))
       : Number(unitUsd.toFixed(2));

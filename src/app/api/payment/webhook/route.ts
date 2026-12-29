@@ -21,8 +21,9 @@ async function handleEpayParams(params: Record<string, string>) {
   }
 
   if (
-    typeof verified.money === "number" &&
-    verified.money + 0.01 < existing.amountCny
+    typeof verified.money !== "number" ||
+    !Number.isFinite(verified.money) ||
+    verified.money + 0.001 < existing.amountCny
   ) {
     return new NextResponse("amount_mismatch", { status: 400 });
   }

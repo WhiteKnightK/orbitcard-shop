@@ -299,17 +299,24 @@ export function verifyEpayCallbackParams(
   };
 }
 
-// 【功能】通用 JSON Webhook 回调验签 Hook（兼容自定义支付网关）
+// 【功能】通用 JSON Webhook 回调验签 Hook（默认 fail-closed：未配置 PAYMENT_WEBHOOK_SECRET 时一律拒绝）
 export function verifyPaymentWebhookRequest(
   headers: Headers,
   body: Record<string, unknown>
 ): { ok: boolean; orderNo?: string; error?: string } {
   const secret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
-  if (secret) {
-    const token = headers.get("x-webhook-secret")?.trim();
-    if (token !== secret) {
-      return { ok: false, error: "Invalid webhook signature" };
-    }
+  if (!secret) {
+    return {
+      ok: false,
+      error: "Invalid webhook signature",
+    };
+  }
+
+  const token = headers.get("x-webhook-secret")?.trim() || "";
+  const a = Buffer.from(token, "utf8");
+  const b = Buffer.from(secret, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, error: "Invalid webhook signature" };
   }
 
   const orderNo =
