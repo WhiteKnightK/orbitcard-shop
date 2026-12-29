@@ -1,12 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordAnalyticsEvent } from "@/lib/analytics-store";
+import {
+  checkRateLimit,
+  getClientIp,
+  parseJsonObject,
+} from "@/lib/rate-limit";
 import { getRedeemCode } from "@/lib/redeem-store";
 
-// 【功能】校验用户输入的卡密并返回对应的账号类型、套餐与地区信息
+// 【功能】校验用户输入的卡密并返回对应的账号类型、套餐与地区信息（含防爆破限流）
 export async function POST(request: NextRequest) {
+  const rl = checkRateLimit(
+    "redeem_lookup",
+    getClientIp(request),
+    10,
+    5 * 60_000
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `卡密校验过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
+      { status: 429 }
+    );
+  }
+
   try {
-    const body = (await request.json()) as { code?: string };
-    const rawCode = body.code?.trim();
+    const body = await parseJsonObject(request);
+    if (!body) {
+      return NextResponse.json(
+        { error: "Invalid JSON request body" },
+        { status: 400 }
+      );
+    }
+    const rawCode =
+      typeof body.code === "string" ? body.code.trim().slice(0, 64) : "";
     if (!rawCode) {
       return NextResponse.json(
         { error: "Redeem code is required" },
@@ -69,9 +94,9 @@ export async function POST(request: NextRequest) {
         status: record.status,
       },
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to verify code" },
+      { error: "Failed to verify code" },
       { status: 500 }
     );
   }

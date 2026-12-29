@@ -31,6 +31,7 @@ export function SupportChatWidget({
 }: SupportChatWidgetProps) {
   const [open, setOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [recoveryToken, setRecoveryToken] = useState<string | null>(null);
   const [messages, setMessages] = useState<SupportMsg[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [input, setInput] = useState("");
@@ -54,10 +55,12 @@ export function SupportChatWidget({
         if (!res.ok) return;
         const data = (await res.json()) as {
           sessionId?: string | null;
+          recoveryToken?: string | null;
           messages?: SupportMsg[];
           unreadCount?: number;
         };
         if (data.sessionId) setSessionId(data.sessionId);
+        if (data.recoveryToken) setRecoveryToken(data.recoveryToken);
         if (Array.isArray(data.messages)) {
           setMessages(data.messages);
         }
@@ -100,7 +103,11 @@ export function SupportChatWidget({
         }),
       });
       if (res.ok) {
-        const data = (await res.json()) as { message?: SupportMsg };
+        const data = (await res.json()) as {
+          message?: SupportMsg;
+          recoveryToken?: string;
+        };
+        if (data.recoveryToken) setRecoveryToken(data.recoveryToken);
         if (data.message) {
           setSessionId(data.message.sessionId);
           setMessages((prev) => [...prev, data.message!]);
@@ -151,14 +158,16 @@ export function SupportChatWidget({
                 <button
                   type="button"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(sessionId);
+                    void navigator.clipboard?.writeText(
+                      recoveryToken || sessionId
+                    );
                     setCopiedId(true);
                     setTimeout(() => setCopiedId(false), 1500);
                   }}
                   className="inline-flex items-center gap-1 font-mono text-[10px] text-neutral-500 hover:text-[#141915]"
-                  title="保存会话码，换设备可找回记录"
+                  title="点击复制完整签名找回码，换设备可找回记录"
                 >
-                  <span>会话码: {sessionId}</span>
+                  <span>复制找回码 ({sessionId.slice(0, 10)}…)</span>
                   {copiedId ? (
                     <Check className="h-3 w-3 text-emerald-600" />
                   ) : (
@@ -190,7 +199,7 @@ export function SupportChatWidget({
                   type="text"
                   value={recoverCode}
                   onChange={(e) => setRecoverCode(e.target.value)}
-                  placeholder="粘贴上次会话码（如 v_xxxx）"
+                  placeholder="粘贴完整找回码（v_xxxx.xxxx）"
                   className="min-w-0 flex-1 rounded-lg border border-[#dce4d9] bg-[#fafbf9] px-2.5 py-1 font-mono text-[11px] outline-none focus:border-emerald-500 focus:bg-white"
                 />
                 <button

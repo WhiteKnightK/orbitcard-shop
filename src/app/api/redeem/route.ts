@@ -5,20 +5,45 @@ import { fulfillPaidOrder } from "@/lib/fulfillment";
 import { createStoredOrder } from "@/lib/order-store";
 import { notifyPaymentReceived } from "@/lib/pushplus";
 import {
+  checkRateLimit,
+  getClientIp,
+  parseJsonObject,
+} from "@/lib/rate-limit";
+import {
   claimRedeemCode,
   getRedeemCode,
   normalizeRedeemCode,
   releaseRedeemCodeForOrder,
 } from "@/lib/redeem-store";
 
-// 【功能】凭卡密原子核销并直接触发 Orbitcard 自动订阅履约
+// 【功能】凭卡密原子核销并直接触发 Orbitcard 自动订阅履约（含防爆破限流）
 export async function POST(request: NextRequest) {
+  const rl = checkRateLimit(
+    "redeem_submit",
+    getClientIp(request),
+    6,
+    5 * 60_000
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `卡密核销尝试过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
+      { status: 429 }
+    );
+  }
+
   try {
-    const body = (await request.json()) as {
-      code?: string;
-      sessionJson?: string | Record<string, unknown>;
-      paymentRegion?: string;
-      authorized?: boolean;
+    const rawBody = await parseJsonObject(request);
+    if (!rawBody) {
+      return NextResponse.json(
+        { error: "Invalid JSON request body" },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as {
+      code?: unknown;
+      sessionJson?: unknown;
+      paymentRegion?: unknown;
+      authorized?: unknown;
     };
 
     if (!body.authorized) {
@@ -28,7 +53,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const normalizedCode = normalizeRedeemCode(body.code || "");
+    const codeStr = typeof body.code === "string" ? body.code : "";
+    const normalizedCode = normalizeRedeemCode(codeStr);
     if (!normalizedCode) {
       return NextResponse.json(
         { error: "请输入有效的兑换卡密" },
@@ -36,9 +62,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!body.sessionJson) {
+    const validSession =
+      (typeof body.sessionJson === "string" &&
+        body.sessionJson.trim().length > 0 &&
+        body.sessionJson.length <= 32_768) ||
+      (typeof body.sessionJson === "object" &&
+        body.sessionJson !== null &&
+        !Array.isArray(body.sessionJson));
+    if (!validSession) {
       return NextResponse.json(
-        { error: "请先粘贴目标账号凭证" },
+        { error: "请先粘贴有效的目标账号凭证" },
         { status: 400 }
       );
     }
@@ -63,7 +96,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let parsedCredential: string | Record<string, unknown> = body.sessionJson;
+    let parsedCredential: string | Record<string, unknown> =
+      body.sessionJson as string | Record<string, unknown>;
     let targetEmail: string | undefined;
 
     if (
@@ -97,7 +131,12 @@ export async function POST(request: NextRequest) {
 
     const resolvedRegion =
       record.paymentRegion === "ANY"
-        ? (body.paymentRegion || "US").trim().toUpperCase()
+        ? (typeof body.paymentRegion === "string" && body.paymentRegion.trim()
+            ? body.paymentRegion
+            : "US"
+          )
+            .trim()
+            .toUpperCase()
         : record.paymentRegion.toUpperCase();
 
     const localPlan = CATALOG_PLANS.find((p) => p.type === record.planType);

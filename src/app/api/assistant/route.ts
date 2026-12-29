@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callGptAssistant, isOrbitcardConfigured } from "@/lib/orbitcard";
+import {
+  checkRateLimit,
+  getClientIp,
+  parseJsonObject,
+} from "@/lib/rate-limit";
 
 type AssistantAction =
   | "session"
@@ -16,10 +21,31 @@ const VALID_ACTIONS = new Set<AssistantAction>([
   "latest-session",
 ]);
 
-// 【功能】封装 Orbitcard GPT 账号小助手全部 5 个开放接口
+// 【功能】封装 Orbitcard GPT 账号小助手全部 5 个开放接口（含防滥用限流）
 export async function POST(request: NextRequest) {
+  const rl = checkRateLimit(
+    "assistant_api",
+    getClientIp(request),
+    10,
+    5 * 60_000
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `请求过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
+      { status: 429 }
+    );
+  }
+
   try {
-    const body = (await request.json()) as {
+    const rawBody = await parseJsonObject(request);
+    if (!rawBody) {
+      return NextResponse.json(
+        { error: "Invalid JSON request body" },
+        { status: 400 }
+      );
+    }
+
+    const body = rawBody as {
       action?: AssistantAction;
       session?: Record<string, unknown>;
       targetPlan?: string;
@@ -28,11 +54,16 @@ export async function POST(request: NextRequest) {
     };
 
     const action = body.action;
-    if (!action || !VALID_ACTIONS.has(action)) {
+    if (typeof action !== "string" || !VALID_ACTIONS.has(action)) {
       return NextResponse.json({ error: "Invalid assistant action" }, { status: 400 });
     }
 
-    if (!body.session || typeof body.session !== "object") {
+    if (
+      !body.session ||
+      typeof body.session !== "object" ||
+      Array.isArray(body.session) ||
+      JSON.stringify(body.session).length > 32_768
+    ) {
       return NextResponse.json(
         { error: "session must be a valid JSON object" },
         { status: 400 }
@@ -147,9 +178,9 @@ export async function POST(request: NextRequest) {
       { mode: "live", data: res.envelope.data },
       { headers: { "Cache-Control": "no-store" } }
     );
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Assistant error" },
+      { error: "Assistant service unavailable" },
       { status: 500 }
     );
   }

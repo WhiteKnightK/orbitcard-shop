@@ -12,8 +12,11 @@ interface LoginLockEntry {
 const globalRateState = globalThis as unknown as {
   __orbitRateBuckets?: Map<string, RateBucketEntry>;
   __orbitLoginLocks?: Map<string, LoginLockEntry>;
+  __orbitGlobalLoginFailures?: number[];
+  __orbitGlobalLoginLockUntil?: number;
 };
 
+// 【功能】获取全局内存限流桶映射表
 function getBuckets() {
   if (!globalRateState.__orbitRateBuckets) {
     globalRateState.__orbitRateBuckets = new Map();
@@ -21,6 +24,7 @@ function getBuckets() {
   return globalRateState.__orbitRateBuckets;
 }
 
+// 【功能】获取管理员登录失败锁定表
 function getLoginLocks() {
   if (!globalRateState.__orbitLoginLocks) {
     globalRateState.__orbitLoginLocks = new Map();
@@ -28,17 +32,51 @@ function getLoginLocks() {
   return globalRateState.__orbitLoginLocks;
 }
 
-// 【功能】从反向代理头提取真实客户端 IP
-export function getClientIp(request: NextRequest): string {
-  const xff = request.headers.get("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
+// 【功能】安全解析 JSON 对象请求体（格式非法或非对象时统一返回 null，避免抛出 500）
+export async function parseJsonObject(
+  request: NextRequest
+): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = await request.json();
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
   }
-  return request.headers.get("x-real-ip")?.trim() || "127.0.0.1";
 }
 
-// 【功能】滑动窗口内存限流（防恶意脚本刷单占死码支付金额坑位或刷屏）
+// 【功能】从反向代理头提取不可伪造的真实客户端 IP（优先取 Nginx 覆盖的 X-Real-IP 或 XFF 最右侧跳）
+export function getClientIp(request: NextRequest): string {
+  if (process.env.TRUST_CF_CONNECTING_IP === "true") {
+    const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+    if (cfIp) return cfIp.slice(0, 64);
+  }
+
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) {
+    return realIp.slice(0, 64);
+  }
+
+  const xff = request.headers.get("x-forwarded-for");
+  if (xff) {
+    const parts = xff
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const last = parts[parts.length - 1];
+    if (last) return last.slice(0, 64);
+  }
+
+  return "127.0.0.1";
+}
+
+// 【功能】滑动窗口内存限流（防恶意脚本刷单、猜卡密或刷屏）
 export function checkRateLimit(
   bucket: string,
   ip: string,
@@ -62,7 +100,10 @@ export function checkRateLimit(
 
   if (entry.timestamps.length >= maxRequests) {
     const oldest = entry.timestamps[0] ?? now;
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + windowMs - now) / 1000)
+    );
     map.set(key, entry);
     return { allowed: false, retryAfterSec };
   }
@@ -72,12 +113,20 @@ export function checkRateLimit(
   return { allowed: true, retryAfterSec: 0 };
 }
 
-// 【功能】检查管理员登录是否处于暴力猜密锁定期
+// 【功能】检查管理员登录是否处于单 IP 或全局防爆破锁定期
 export function checkAdminLoginLock(ip: string): {
   locked: boolean;
   retryAfterSec: number;
 } {
   const now = Date.now();
+  const globalUntil = globalRateState.__orbitGlobalLoginLockUntil ?? 0;
+  if (globalUntil > now) {
+    return {
+      locked: true,
+      retryAfterSec: Math.max(1, Math.ceil((globalUntil - now) / 1000)),
+    };
+  }
+
   const entry = getLoginLocks().get(ip);
   if (!entry || entry.lockedUntil <= now) {
     return { locked: false, retryAfterSec: 0 };
@@ -88,7 +137,7 @@ export function checkAdminLoginLock(ip: string): {
   };
 }
 
-// 【功能】记录管理员密码错误（10 分钟内错满 5 次锁定 15 分钟）
+// 【功能】记录管理员密码错误（单 IP 5 次锁 15 分钟；全局 5 分钟错满 20 次触发 5 分钟全局熔断防代理池爆破）
 export function recordAdminLoginFailure(ip: string): void {
   const now = Date.now();
   const locks = getLoginLocks();
@@ -99,6 +148,15 @@ export function recordAdminLoginFailure(ip: string): void {
     entry.lockedUntil = now + 15 * 60_000;
   }
   locks.set(ip, entry);
+
+  const globalFails = (globalRateState.__orbitGlobalLoginFailures ?? []).filter(
+    (t) => now - t < 5 * 60_000
+  );
+  globalFails.push(now);
+  globalRateState.__orbitGlobalLoginFailures = globalFails;
+  if (globalFails.length >= 20) {
+    globalRateState.__orbitGlobalLoginLockUntil = now + 5 * 60_000;
+  }
 }
 
 // 【功能】登录成功后清空该 IP 的失败计数
