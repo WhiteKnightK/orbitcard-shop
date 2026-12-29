@@ -189,7 +189,7 @@ export function createStoredOrder(
 ): StoredOrder {
   const db = getDb();
   const now = formatLocalTime();
-  const suffix = crypto.randomBytes(4).toString("hex").toUpperCase();
+  const suffix = crypto.randomBytes(6).toString("hex").toUpperCase();
   const orderNo = `OP-${Date.now().toString().slice(-6)}-${suffix}`;
   const fxRate = getEffectiveFxRate();
   const { costCny, profitCny } = computeOrderEconomics({
@@ -442,7 +442,93 @@ export function listStoredOrders(options?: {
   return rows.map(mapOrderRow);
 }
 
-// 【功能】将内部订单转为安全的前端响应结构
+export const ORDER_CLAIM_COOKIE = "orbit_order_claims";
+
+// 【功能】获取订单归属权签名密钥
+function getOrderClaimSecret(): string {
+  return (
+    process.env.ADMIN_PASSWORD?.trim() ||
+    process.env.ORBITCARD_API_SECRET?.trim() ||
+    "orbitcard-order-claim-fallback-key"
+  );
+}
+
+// 【功能】签发绑定订单号的买家归属权凭证（防止订单号泄露后被他人抢先激活截胡）
+export function signOrderClaimToken(orderNo: string): string {
+  return crypto
+    .createHmac("sha256", getOrderClaimSecret())
+    .update(`order-claim:${orderNo.trim().toUpperCase()}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
+// 【功能】常量时间校验订单归属权凭证
+export function verifyOrderClaimToken(
+  orderNo: string,
+  token: string | null | undefined
+): boolean {
+  if (!orderNo || !token || typeof token !== "string") return false;
+  const clean = token.trim().toLowerCase();
+  if (!/^[a-f0-9]{24}$/.test(clean)) return false;
+  const expected = signOrderClaimToken(orderNo);
+  return crypto.timingSafeEqual(
+    Buffer.from(clean, "utf8"),
+    Buffer.from(expected, "utf8")
+  );
+}
+
+// 【功能】从买家 Cookie 中提取指定订单号的归属权凭证
+export function extractOrderClaimFromCookie(
+  cookieValue: string | undefined,
+  orderNo: string
+): string | undefined {
+  if (!cookieValue || !orderNo) return undefined;
+  const target = orderNo.trim().toUpperCase();
+  for (const item of cookieValue.split("|")) {
+    const dot = item.indexOf(".");
+    if (dot <= 0) continue;
+    const no = item.slice(0, dot).trim().toUpperCase();
+    const tok = item.slice(dot + 1).trim();
+    if (no === target && tok) return tok;
+  }
+  return undefined;
+}
+
+// 【功能】追加最新订单归属权凭证到 Cookie 值（最多保留最近 25 笔订单）
+export function appendOrderClaimCookieValue(
+  existingCookie: string | undefined,
+  orderNo: string,
+  claimToken: string
+): string {
+  const cleanNo = orderNo.trim().toUpperCase();
+  const entry = `${cleanNo}.${claimToken}`;
+  const rest = (existingCookie || "")
+    .split("|")
+    .map((s) => s.trim())
+    .filter((s) => s.includes(".") && !s.toUpperCase().startsWith(`${cleanNo}.`));
+  return [entry, ...rest].slice(0, 25).join("|");
+}
+
+// 【功能】对公开接口返回的目标邮箱做脱敏处理
+function maskEmailForPublic(email?: string): string | undefined {
+  if (!email) return undefined;
+  const at = email.indexOf("@");
+  if (at <= 0) return "***";
+  const local = email.slice(0, at);
+  const domain = email.slice(at);
+  const prefix = local.slice(0, Math.min(2, local.length));
+  return `${prefix}***${domain}`;
+}
+
+// 【功能】对公开接口返回的卡密做脱敏处理（管理后台仍保留完整卡密）
+function maskRedeemCodeForPublic(code?: string): string | undefined {
+  if (!code) return undefined;
+  const parts = code.split("-");
+  if (parts.length < 4) return "***";
+  return `${parts[0]}-${parts[1]}-****-${parts[parts.length - 1]}`;
+}
+
+// 【功能】将内部订单转为安全的前端响应结构（脱敏邮箱与卡密）
 export function toPublicOrder(
   order: StoredOrder,
   ephemeralCaptcha?: CaptchaTask
@@ -457,11 +543,11 @@ export function toPublicOrder(
     seatQuantity: order.seatQuantity,
     amountCny: order.amountCny,
     paymentMethod: order.paymentMethod,
-    redeemCode: order.redeemCode,
+    redeemCode: maskRedeemCodeForPublic(order.redeemCode),
     status: order.status,
     subscriptionSucceeded: order.subscriptionSucceeded,
     subscriptionCancelled: order.subscriptionCancelled,
-    targetEmail: order.targetEmail,
+    targetEmail: maskEmailForPublic(order.targetEmail),
     captcha: ephemeralCaptcha ?? order.captcha,
     failureMessage: order.failureMessage,
     createdAt: order.createdAt,
@@ -473,6 +559,8 @@ export function toPublicOrder(
 export function toAdminOrder(order: StoredOrder): AdminOrderRecord {
   return {
     ...toPublicOrder(order),
+    redeemCode: order.redeemCode,
+    targetEmail: order.targetEmail,
     estimatedUsd: order.estimatedUsd,
     actualCostUsd: order.actualCostUsd,
     serviceFeeUsdt: order.serviceFeeUsdt,

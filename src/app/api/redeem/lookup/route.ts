@@ -65,10 +65,7 @@ export async function POST(request: NextRequest) {
         {
           error: "该卡密已被核销使用",
           codeInfo: {
-            code: record.code,
             status: record.status,
-            orderNo: record.orderNo,
-            usedAt: record.usedAt,
           },
         },
         { status: 409 }

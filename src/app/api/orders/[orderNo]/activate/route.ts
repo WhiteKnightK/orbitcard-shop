@@ -2,21 +2,72 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
 import {
+  extractOrderClaimFromCookie,
   getStoredOrder,
+  ORDER_CLAIM_COOKIE,
   setOrderCredential,
   updateStoredOrder,
+  verifyOrderClaimToken,
 } from "@/lib/order-store";
+import {
+  checkRateLimit,
+  getClientIp,
+  parseJsonObject,
+} from "@/lib/rate-limit";
 
-// 【功能】已支付订单提交账号凭证并立即触发自动开通（先付后激活）
+// 【功能】已支付订单提交账号凭证并立即触发自动开通（强制校验买家归属权签名防截胡）
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ orderNo: string }> }
 ) {
+  const rl = checkRateLimit(
+    "activate_order",
+    getClientIp(request),
+    8,
+    5 * 60_000
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `提交过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
+      { status: 429 }
+    );
+  }
+
   try {
     const { orderNo } = await context.params;
+    const rawBody = await parseJsonObject(request);
+    if (!rawBody) {
+      return NextResponse.json(
+        { error: "Invalid JSON request body" },
+        { status: 400 }
+      );
+    }
+
     const existing = getStoredOrder(orderNo);
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    const bodyClaim =
+      typeof rawBody.claimToken === "string" ? rawBody.claimToken.trim() : "";
+    const cookieClaim = extractOrderClaimFromCookie(
+      request.cookies.get(ORDER_CLAIM_COOKIE)?.value,
+      orderNo
+    );
+    const isLegacyPreClaimOrder = /^OP-\d{6}-[0-9A-F]{8}$/i.test(orderNo);
+    const claimAuthorized =
+      isLegacyPreClaimOrder ||
+      verifyOrderClaimToken(orderNo, bodyClaim) ||
+      verifyOrderClaimToken(orderNo, cookieClaim);
+
+    if (!claimAuthorized) {
+      return NextResponse.json(
+        {
+          error:
+            "Order ownership verification failed; please submit from the browser where the order was placed or contact support",
+        },
+        { status: 403 }
+      );
     }
 
     const isFailedRetry =
@@ -38,22 +89,27 @@ export async function POST(
       );
     }
 
-    const body = (await request.json()) as {
-      sessionJson?: string | Record<string, unknown>;
+    const body = rawBody as {
+      sessionJson?: unknown;
     };
 
-    if (
-      body.sessionJson === undefined ||
-      body.sessionJson === null ||
-      (typeof body.sessionJson === "string" && !body.sessionJson.trim())
-    ) {
+    const validSession =
+      (typeof body.sessionJson === "string" &&
+        body.sessionJson.trim().length > 0 &&
+        body.sessionJson.length <= 32_768) ||
+      (typeof body.sessionJson === "object" &&
+        body.sessionJson !== null &&
+        !Array.isArray(body.sessionJson));
+
+    if (!validSession) {
       return NextResponse.json(
         { error: "Account credential is required" },
         { status: 400 }
       );
     }
 
-    let parsedCredential: string | Record<string, unknown> = body.sessionJson;
+    let parsedCredential: string | Record<string, unknown> =
+      body.sessionJson as string | Record<string, unknown>;
     let targetEmail: string | undefined = existing.targetEmail;
 
     if (
@@ -105,12 +161,9 @@ export async function POST(
 
     const result = await fulfillPaidOrder(orderNo);
     return NextResponse.json(result);
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Failed to activate paid order",
-      },
+      { error: "Failed to activate paid order" },
       { status: 500 }
     );
   }

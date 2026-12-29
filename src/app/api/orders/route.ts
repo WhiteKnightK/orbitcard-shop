@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import {
+  appendOrderClaimCookieValue,
   createStoredOrder,
   listStoredOrders,
+  ORDER_CLAIM_COOKIE,
+  signOrderClaimToken,
   toPublicOrder,
 } from "@/lib/order-store";
 import { createDirectPaymentSession } from "@/lib/payment-hook";
@@ -14,19 +17,32 @@ import {
 } from "@/lib/rate-limit";
 import { ServiceCode } from "@/types/subscription";
 
-// 【功能】查询订单列表（仅允许精确订单号查询，禁止全量枚举泄露他人订单）
+// 【功能】查询订单列表（仅允许精确订单号查询，带频率限制，禁止全量枚举泄露他人订单）
 export async function GET(request: NextRequest) {
+  const rl = checkRateLimit(
+    "orders_batch_query",
+    getClientIp(request),
+    30,
+    60_000
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many queries, please try again shortly" },
+      { status: 429 }
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const rawQuery = (searchParams.get("q") ?? "").trim();
   const idsRaw = searchParams.get("orderNos") ?? "";
   const exactNos = idsRaw
     .split(",")
     .map((s) => s.trim())
-    .filter((s) => /^OP-[A-Z0-9-]+$/i.test(s))
-    .slice(0, 50);
+    .filter((s) => /^OP-[A-Z0-9-]{6,40}$/i.test(s))
+    .slice(0, 20);
 
   if (rawQuery) {
-    if (/^OP-[A-Z0-9-]+$/i.test(rawQuery)) {
+    if (/^OP-[A-Z0-9-]{6,40}$/i.test(rawQuery)) {
       exactNos.push(rawQuery);
     } else {
       return NextResponse.json({ orders: [] });
@@ -247,10 +263,27 @@ export async function POST(request: NextRequest) {
       path: "/",
     });
 
-    return NextResponse.json(
-      { order: publicOrder, paymentSession },
+    const claimToken = signOrderClaimToken(order.orderNo);
+    const res = NextResponse.json(
+      { order: publicOrder, paymentSession, claimToken },
       { status: 201 }
     );
+    res.cookies.set(
+      ORDER_CLAIM_COOKIE,
+      appendOrderClaimCookieValue(
+        request.cookies.get(ORDER_CLAIM_COOKIE)?.value,
+        order.orderNo,
+        claimToken
+      ),
+      {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      }
+    );
+    return res;
   } catch {
     return NextResponse.json(
       {

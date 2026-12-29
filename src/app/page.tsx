@@ -34,6 +34,36 @@ interface PaymentSessionInfo {
 }
 
 const LOCAL_ORDERS_KEY = "orbitpay.my_order_nos";
+const LOCAL_ORDER_CLAIMS_KEY = "orbitpay.order_claims";
+
+// 【功能】读取浏览器本地保存的订单归属权凭证表
+function readSavedOrderClaims(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ORDER_CLAIMS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+// 【功能】保存单笔订单的归属权凭证到浏览器本地
+function saveOrderClaimLocally(orderNo: string, claimToken?: string) {
+  if (typeof window === "undefined" || !orderNo || !claimToken) return;
+  try {
+    const claims = readSavedOrderClaims();
+    claims[orderNo] = claimToken;
+    const entries = Object.entries(claims).slice(-50);
+    window.localStorage.setItem(
+      LOCAL_ORDER_CLAIMS_KEY,
+      JSON.stringify(Object.fromEntries(entries))
+    );
+  } catch {}
+}
 
 // 【功能】读取浏览器本地保存的订单号列表
 function readSavedOrderNos(): string[] {
@@ -269,6 +299,7 @@ export default function HomePage() {
       const data = (await res.json()) as {
         order?: SubscriptionOrder;
         paymentSession?: PaymentSessionInfo;
+        claimToken?: string;
         error?: string;
       };
       if (!res.ok || !data.order) {
@@ -276,6 +307,7 @@ export default function HomePage() {
         return null;
       }
       saveOrderNoLocally(data.order.orderNo);
+      saveOrderClaimLocally(data.order.orderNo, data.claimToken);
       upsertOrder(data.order);
       setActivePaymentSession(data.paymentSession ?? null);
       setActiveOrderNo(data.order.orderNo);
@@ -291,12 +323,13 @@ export default function HomePage() {
   ): Promise<{ ok: boolean; error?: string }> => {
     setPayingOrder(true);
     try {
+      const claimToken = readSavedOrderClaims()[orderNo];
       const res = await fetch(
         `/api/orders/${encodeURIComponent(orderNo)}/activate`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionJson: credentialRaw }),
+          body: JSON.stringify({ sessionJson: credentialRaw, claimToken }),
         }
       );
       const data = (await res.json()) as {
@@ -335,6 +368,7 @@ export default function HomePage() {
       });
       const data = (await res.json()) as {
         order?: SubscriptionOrder;
+        claimToken?: string;
         error?: string;
       };
       if (!res.ok || !data.order) {
@@ -342,6 +376,7 @@ export default function HomePage() {
         return null;
       }
       saveOrderNoLocally(data.order.orderNo);
+      saveOrderClaimLocally(data.order.orderNo, data.claimToken);
       upsertOrder(data.order);
       setActiveOrderNo(data.order.orderNo);
       setTimeout(() => {

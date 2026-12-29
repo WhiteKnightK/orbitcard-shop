@@ -64,7 +64,7 @@ function generateCodeString(serviceCode: ServiceCode, region: string): string {
     }
     return out;
   };
-  return `OC-${svcTag}-${regTag}-${randomPart(4)}-${randomPart(4)}`;
+  return `OC-${svcTag}-${regTag}-${randomPart(4)}-${randomPart(4)}-${randomPart(4)}`;
 }
 
 // 【功能】批量生成绑定指定账号类型、套餐与地区的卡密

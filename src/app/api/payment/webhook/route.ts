@@ -7,6 +7,7 @@ import {
   verifyPaymentWebhookRequest,
 } from "@/lib/payment-hook";
 import { notifyPaymentReceived } from "@/lib/pushplus";
+import { parseJsonObject } from "@/lib/rate-limit";
 
 // 【功能】校验易支付回调金额、幂等触发履约与推送，并返回纯文本 success
 async function handleEpayParams(params: Record<string, string>) {
@@ -43,14 +44,15 @@ async function handleEpayParams(params: Record<string, string>) {
       paymentMethod: result.order.paymentMethod,
       path: "/api/payment/webhook",
     });
+    const latest = getStoredOrder(verified.orderNo) ?? existing;
     notifyPaymentReceived({
-      orderNo: result.order.orderNo,
-      planName: result.order.planName,
-      paymentRegion: result.order.paymentRegion,
-      amountCny: result.order.amountCny,
-      paymentMethod: result.order.paymentMethod,
-      redeemCode: result.order.redeemCode,
-      targetEmail: result.order.targetEmail,
+      orderNo: latest.orderNo,
+      planName: latest.planName,
+      paymentRegion: latest.paymentRegion,
+      amountCny: latest.amountCny,
+      paymentMethod: latest.paymentMethod,
+      redeemCode: latest.redeemCode,
+      targetEmail: latest.targetEmail,
     });
   }
 
@@ -68,11 +70,8 @@ export async function GET(request: NextRequest) {
       params[key] = value;
     });
     return await handleEpayParams(params);
-  } catch (err) {
-    return new NextResponse(
-      err instanceof Error ? err.message : "fail",
-      { status: 500 }
-    );
+  } catch {
+    return new NextResponse("fail", { status: 500 });
   }
 }
 
@@ -92,7 +91,13 @@ export async function POST(request: NextRequest) {
       return await handleEpayParams(params);
     }
 
-    const body = (await request.json()) as Record<string, unknown>;
+    const body = await parseJsonObject(request);
+    if (!body) {
+      return NextResponse.json(
+        { error: "Invalid JSON webhook payload" },
+        { status: 400 }
+      );
+    }
     if (typeof body.sign === "string" && typeof body.trade_status === "string") {
       const params: Record<string, string> = {};
       for (const [k, v] of Object.entries(body)) {
@@ -125,24 +130,22 @@ export async function POST(request: NextRequest) {
         paymentMethod: result.order.paymentMethod,
         path: "/api/payment/webhook",
       });
+      const latest = getStoredOrder(verified.orderNo) ?? existing;
       notifyPaymentReceived({
-        orderNo: result.order.orderNo,
-        planName: result.order.planName,
-        paymentRegion: result.order.paymentRegion,
-        amountCny: result.order.amountCny,
-        paymentMethod: result.order.paymentMethod,
-        redeemCode: result.order.redeemCode,
-        targetEmail: result.order.targetEmail,
+        orderNo: latest.orderNo,
+        planName: latest.planName,
+        paymentRegion: latest.paymentRegion,
+        amountCny: latest.amountCny,
+        paymentMethod: latest.paymentMethod,
+        redeemCode: latest.redeemCode,
+        targetEmail: latest.targetEmail,
       });
     }
 
     return NextResponse.json({ ok: true, order: result.order });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Webhook processing failed",
-      },
+      { error: "Webhook processing failed" },
       { status: 500 }
     );
   }

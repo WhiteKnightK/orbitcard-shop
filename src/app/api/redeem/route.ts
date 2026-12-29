@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import { CATALOG_PLANS } from "@/lib/catalog";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
-import { createStoredOrder } from "@/lib/order-store";
+import {
+  appendOrderClaimCookieValue,
+  createStoredOrder,
+  ORDER_CLAIM_COOKIE,
+  signOrderClaimToken,
+} from "@/lib/order-store";
 import { notifyPaymentReceived } from "@/lib/pushplus";
 import {
   checkRateLimit,
@@ -199,26 +204,38 @@ export async function POST(request: NextRequest) {
 
     try {
       const result = await fulfillPaidOrder(order.orderNo);
-      return NextResponse.json(result, {
-        status: 201,
-        headers: { "Cache-Control": "no-store" },
-      });
-    } catch (err) {
+      const claimToken = signOrderClaimToken(order.orderNo);
+      const res = NextResponse.json(
+        { ...result, claimToken },
+        {
+          status: 201,
+          headers: { "Cache-Control": "no-store" },
+        }
+      );
+      res.cookies.set(
+        ORDER_CLAIM_COOKIE,
+        appendOrderClaimCookieValue(
+          request.cookies.get(ORDER_CLAIM_COOKIE)?.value,
+          order.orderNo,
+          claimToken
+        ),
+        {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: 60 * 60 * 24 * 30,
+        }
+      );
+      return res;
+    } catch {
       releaseRedeemCodeForOrder(record.code, order.orderNo);
       return NextResponse.json(
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : "Redeem fulfillment failed",
-        },
+        { error: "Redeem fulfillment failed" },
         { status: 500 }
       );
     }
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Redeem failed" },
-      { status: 500 }
-    );
+  } catch {
+    return NextResponse.json({ error: "Redeem failed" }, { status: 500 });
   }
 }
