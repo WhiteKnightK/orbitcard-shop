@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
 import {
   extractOrderClaimFromCookie,
+  getInFlightOrdersSet,
   getStoredOrder,
   ORDER_CLAIM_COOKIE,
   setOrderCredential,
@@ -43,6 +44,13 @@ export async function POST(
       );
     }
 
+    if (getInFlightOrdersSet().has(orderNo)) {
+      return NextResponse.json(
+        { error: "Order is currently being processed, please wait" },
+        { status: 409 }
+      );
+    }
+
     const existing = getStoredOrder(orderNo);
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
@@ -74,6 +82,20 @@ export async function POST(
       existing.status === "failed" &&
       existing.paymentMethod === "direct" &&
       existing.subscriptionSucceeded !== true;
+    const priorRetryCount = (
+      existing.subscriptionIdempotencyKey.match(/_rt[a-f0-9]+/gi) ?? []
+    ).length;
+
+    if (isFailedRetry && priorRetryCount >= 3) {
+      return NextResponse.json(
+        {
+          error:
+            "订单自助重试次数已达上限（3 次），请联系右下角在线客服协助核实处理",
+        },
+        { status: 429 }
+      );
+    }
+
     const canActivate =
       existing.status === "awaiting_credential" || isFailedRetry;
 

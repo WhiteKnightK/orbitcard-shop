@@ -141,6 +141,13 @@ export function checkAdminLoginLock(ip: string): {
 export function recordAdminLoginFailure(ip: string): void {
   const now = Date.now();
   const locks = getLoginLocks();
+  if (locks.size > 2000) {
+    for (const [k, v] of locks.entries()) {
+      if (v.lockedUntil <= now && v.failures.every((t) => now - t > 10 * 60_000)) {
+        locks.delete(k);
+      }
+    }
+  }
   const entry = locks.get(ip) ?? { failures: [], lockedUntil: 0 };
   entry.failures = entry.failures.filter((t) => now - t < 10 * 60_000);
   entry.failures.push(now);

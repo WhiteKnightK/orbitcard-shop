@@ -4,34 +4,34 @@ import {
   AnalyticsEventType,
   recordAnalyticsEvent,
 } from "@/lib/analytics-store";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { PaymentMethod, ServiceCode } from "@/types/subscription";
+import {
+  checkRateLimit,
+  getClientIp,
+  parseJsonObject,
+} from "@/lib/rate-limit";
+import { ServiceCode } from "@/types/subscription";
 
-// 仅允许前端匿名上报浏览事件；建单与成交事件由服务端真实业务链路内部记录，防外部刷脏统计
 const ALLOWED_EVENTS = new Set<AnalyticsEventType>([
   "page_view",
   "view_plan",
 ]);
 
-// 【功能】接收前端轻量匿名访问与选品埋点并分配访客标识 Cookie
+// 【功能】接收前端轻量匿名访问与选品埋点并分配安全访客标识 Cookie（截断字段防存储膨胀）
 export async function POST(request: NextRequest) {
   const rl = checkRateLimit("track", getClientIp(request), 60, 60_000);
   if (!rl.allowed) {
     return NextResponse.json({ ok: false }, { status: 429 });
   }
   try {
-    const body = (await request.json()) as {
-      eventType?: AnalyticsEventType;
-      serviceCode?: ServiceCode;
-      planType?: string;
-      planName?: string;
-      paymentRegion?: string;
-      amountCny?: number;
-      paymentMethod?: PaymentMethod;
-      path?: string;
-    };
+    const raw = await parseJsonObject(request);
+    if (!raw) {
+      return NextResponse.json({ ok: false }, { status: 400 });
+    }
 
-    const eventType = body.eventType ?? "page_view";
+    const eventType =
+      typeof raw.eventType === "string"
+        ? (raw.eventType as AnalyticsEventType)
+        : "page_view";
     if (!ALLOWED_EVENTS.has(eventType)) {
       return NextResponse.json(
         { error: "Unsupported eventType" },
@@ -39,22 +39,44 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let visitorId = request.cookies.get("orbit_vid")?.value;
-    const isNewVisitor = !visitorId;
-    if (!visitorId) {
-      visitorId = `v_${crypto.randomBytes(8).toString("hex")}`;
-    }
+    const rawVisitorId = request.cookies.get("orbit_vid")?.value?.trim();
+    const validCookieVid =
+      rawVisitorId && /^v_[a-f0-9]{16}$/.test(rawVisitorId)
+        ? rawVisitorId
+        : undefined;
+    const isNewVisitor = !validCookieVid;
+    const visitorId =
+      validCookieVid ?? `v_${crypto.randomBytes(8).toString("hex")}`;
+
+    const rawService =
+      typeof raw.serviceCode === "string" ? raw.serviceCode : undefined;
+    const serviceCode: ServiceCode | undefined =
+      rawService === "chatgpt" ||
+      rawService === "grok" ||
+      rawService === "google-one"
+        ? rawService
+        : undefined;
 
     recordAnalyticsEvent({
       visitorId,
       eventType,
-      serviceCode: body.serviceCode,
-      planType: body.planType,
-      planName: body.planName,
-      paymentRegion: body.paymentRegion,
-      amountCny: body.amountCny,
-      paymentMethod: body.paymentMethod,
-      path: body.path || "/",
+      serviceCode,
+      planType:
+        typeof raw.planType === "string"
+          ? raw.planType.trim().slice(0, 48)
+          : undefined,
+      planName:
+        typeof raw.planName === "string"
+          ? raw.planName.trim().slice(0, 80)
+          : undefined,
+      paymentRegion:
+        typeof raw.paymentRegion === "string"
+          ? raw.paymentRegion.trim().slice(0, 12)
+          : undefined,
+      path:
+        typeof raw.path === "string" && raw.path.trim()
+          ? raw.path.trim().slice(0, 120)
+          : "/",
     });
 
     const res = NextResponse.json({ ok: true });
@@ -62,6 +84,7 @@ export async function POST(request: NextRequest) {
       res.cookies.set("orbit_vid", visitorId, {
         httpOnly: true,
         sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
         path: "/",
         maxAge: 180 * 24 * 60 * 60,
       });

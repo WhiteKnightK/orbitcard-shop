@@ -50,6 +50,9 @@ function buildAlipayUniversalWakeupUrl(
       scheme
     )}`;
   }
+  if (scheme && !/^https?:\/\//i.test(scheme)) {
+    return undefined;
+  }
   return scheme;
 }
 
@@ -178,10 +181,13 @@ export async function createEpayQrOrder(
   const qrcodeText =
     typeof data.qrcode === "string" && data.qrcode ? data.qrcode : undefined;
   const payUrl =
-    typeof data.payurl === "string" && data.payurl ? data.payurl : undefined;
+    typeof data.payurl === "string" && /^https?:\/\//i.test(data.payurl.trim())
+      ? data.payurl.trim()
+      : undefined;
   const urlscheme =
-    typeof data.urlscheme === "string" && data.urlscheme
-      ? data.urlscheme
+    typeof data.urlscheme === "string" &&
+    /^(alipays|weixin|https?):\/\//i.test(data.urlscheme.trim())
+      ? data.urlscheme.trim()
       : undefined;
   const money =
     typeof data.money === "string" && data.money

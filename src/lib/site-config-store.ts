@@ -85,6 +85,40 @@ export function isEpayConfigured(): boolean {
   return Boolean(cfg.apiUrl && cfg.pid && cfg.key);
 }
 
+// 【功能】校验并规范化外部网关 URL（阻断内网回环地址防 SSRF）
+function sanitizeExternalHttpUrl(raw: string, allowEmpty = true): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    if (allowEmpty) return "";
+    throw new Error("Gateway URL cannot be empty");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Invalid URL format");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Only http and https URLs are supported");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isPrivate =
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+  if (isPrivate) {
+    throw new Error("Private or loopback gateway URLs are not allowed");
+  }
+  return trimmed;
+}
+
 // 【功能】保存易支付配置到 SQLite（密钥留空时保留原有已保存密钥）
 export function saveEpayGatewayConfig(
   patch: Partial<EpayGatewayConfig>
@@ -92,15 +126,17 @@ export function saveEpayGatewayConfig(
   const current = getEpayGatewayConfig();
   const next: EpayGatewayConfig = {
     apiUrl:
-      patch.apiUrl !== undefined ? patch.apiUrl.trim() : current.apiUrl,
-    pid: patch.pid !== undefined ? patch.pid.trim() : current.pid,
+      patch.apiUrl !== undefined
+        ? sanitizeExternalHttpUrl(patch.apiUrl)
+        : current.apiUrl,
+    pid: patch.pid !== undefined ? patch.pid.trim().slice(0, 64) : current.pid,
     key:
       patch.key !== undefined && patch.key.trim() !== ""
-        ? patch.key.trim()
+        ? patch.key.trim().slice(0, 256)
         : current.key,
     siteBaseUrl:
       patch.siteBaseUrl !== undefined
-        ? patch.siteBaseUrl.trim().replace(/\/+$/, "")
+        ? sanitizeExternalHttpUrl(patch.siteBaseUrl)
         : current.siteBaseUrl,
     enabledChannels:
       patch.enabledChannels !== undefined

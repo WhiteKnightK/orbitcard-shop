@@ -51,8 +51,53 @@ export function verifyAdminSessionToken(token: string | undefined): boolean {
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
-// 【功能】检查请求是否具备合法管理员会话
+// 【功能】校验状态变更请求是否来自同源站点（防御跨站与跨子域 CSRF）
+export function isSameOriginMutation(request: NextRequest): boolean {
+  const method = request.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return true;
+  }
+
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (
+    secFetchSite &&
+    secFetchSite !== "same-origin" &&
+    secFetchSite !== "none"
+  ) {
+    return false;
+  }
+
+  const host = (
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+
+  const origin = request.headers.get("origin")?.trim();
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (host && originHost !== host) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  } else if (process.env.NODE_ENV === "production" && secFetchSite !== "same-origin") {
+    return false;
+  }
+
+  return true;
+}
+
+// 【功能】检查请求是否具备合法管理员会话且满足同源防伪要求
 export function isAdminRequest(request: NextRequest): boolean {
+  if (!isSameOriginMutation(request)) {
+    return false;
+  }
   const token = request.cookies.get(ADMIN_COOKIE_NAME)?.value;
   return verifyAdminSessionToken(token);
 }

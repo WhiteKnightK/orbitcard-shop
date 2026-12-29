@@ -178,7 +178,7 @@ export function AssistantPanel() {
       data?: { url?: string };
       error?: string;
     };
-    if (!res.ok || !json.data?.url) {
+    if (!res.ok || !json.data?.url || !/^https:\/\//i.test(json.data.url)) {
       setError(json.error || "获取账单中心链接失败");
       return;
     }

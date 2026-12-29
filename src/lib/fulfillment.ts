@@ -374,91 +374,96 @@ async function tryRefundTopUpToWallet(
 export async function fulfillPaidOrder(
   orderNo: string
 ): Promise<{ order: SubscriptionOrder; mode: "live" | "demo" }> {
-  const existing = getStoredOrder(orderNo);
-  if (!existing) {
+  const preCheck = getStoredOrder(orderNo);
+  if (!preCheck) {
     throw new Error("Order not found");
-  }
-
-  // Idempotent return if already paid / submitted (allow awaiting_credential -> activate)
-  if (
-    existing.status !== "pending_payment" &&
-    existing.status !== "awaiting_credential"
-  ) {
-    return {
-      order: toPublicOrder(existing),
-      mode: isOrbitcardConfigured() ? "live" : "demo",
-    };
-  }
-
-  const credential = peekOrderCredential(orderNo);
-  if (!credential) {
-    if (existing.paymentMethod === "direct") {
-      const waiting = updateStoredOrder(orderNo, {
-        status: "awaiting_credential",
-        failureMessage: undefined,
-      })!;
-      return {
-        order: toPublicOrder(waiting),
-        mode: isOrbitcardConfigured() ? "live" : "demo",
-      };
-    }
-
-    let failMsg = "账号凭证已过期（超过 30 分钟未支付），请重新下单提交";
-    if (existing.paymentMethod === "redeem_code" && existing.redeemCode) {
-      const released = releaseRedeemCodeForOrder(existing.redeemCode, orderNo);
-      if (released) {
-        failMsg = `${failMsg}；卡密已自动退回，可重新兑换`;
-      }
-    }
-    const failed = updateStoredOrder(orderNo, {
-      status: "failed",
-      subscriptionSucceeded: false,
-      failureMessage: failMsg,
-    })!;
-    return {
-      order: toPublicOrder(failed),
-      mode: isOrbitcardConfigured() ? "live" : "demo",
-    };
-  }
-
-  // Demo mode fallback when API key is not configured yet
-  if (!isOrbitcardConfigured()) {
-    const updated = updateStoredOrder(orderNo, { status: "processing" })!;
-    setTimeout(() => {
-      const cur = getStoredOrder(orderNo);
-      if (cur && cur.status === "processing") {
-        updateStoredOrder(orderNo, {
-          status: "awaiting_captcha",
-          captcha: {
-            id: `cap_${orderNo.slice(-4)}`,
-            status: "pending",
-            url: "https://orbitcard.cc",
-            expiresAt: new Date(Date.now() + 300_000).toISOString(),
-          },
-        });
-      }
-    }, 1500);
-    return { order: toPublicOrder(updated), mode: "demo" };
   }
 
   const inFlight = getInFlightOrdersSet();
   if (inFlight.has(orderNo)) {
-    return { order: toPublicOrder(existing), mode: "live" };
-  }
-
-  if (countActiveUpstreamOrders() >= MAX_UPSTREAM_CONCURRENCY) {
-    const queued = updateStoredOrder(orderNo, {
-      status: "queued",
-      failureMessage: "当前排队人数较多（上限 5 并发），请稍候刷新重试",
-    })!;
-    return { order: toPublicOrder(queued), mode: "live" };
+    return {
+      order: toPublicOrder(preCheck),
+      mode: isOrbitcardConfigured() ? "live" : "demo",
+    };
   }
 
   inFlight.add(orderNo);
-  const triedCardIds = new Set<number>();
-  let lastErrorMsg = "支付通道异常，请联系平台在线客服处理";
-
   try {
+    const existing = getStoredOrder(orderNo);
+    if (!existing) {
+      throw new Error("Order not found");
+    }
+
+    if (
+      existing.status !== "pending_payment" &&
+      existing.status !== "awaiting_credential"
+    ) {
+      return {
+        order: toPublicOrder(existing),
+        mode: isOrbitcardConfigured() ? "live" : "demo",
+      };
+    }
+
+    const credential = peekOrderCredential(orderNo);
+    if (!credential) {
+      if (existing.paymentMethod === "direct") {
+        const waiting = updateStoredOrder(orderNo, {
+          status: "awaiting_credential",
+          failureMessage: undefined,
+        })!;
+        return {
+          order: toPublicOrder(waiting),
+          mode: isOrbitcardConfigured() ? "live" : "demo",
+        };
+      }
+
+      let failMsg = "账号凭证已过期（超过 30 分钟未支付），请重新下单提交";
+      if (existing.paymentMethod === "redeem_code" && existing.redeemCode) {
+        const released = releaseRedeemCodeForOrder(existing.redeemCode, orderNo);
+        if (released) {
+          failMsg = `${failMsg}；卡密已自动退回，可重新兑换`;
+        }
+      }
+      const failed = updateStoredOrder(orderNo, {
+        status: "failed",
+        subscriptionSucceeded: false,
+        failureMessage: failMsg,
+      })!;
+      return {
+        order: toPublicOrder(failed),
+        mode: isOrbitcardConfigured() ? "live" : "demo",
+      };
+    }
+
+    if (!isOrbitcardConfigured()) {
+      const updated = updateStoredOrder(orderNo, { status: "processing" })!;
+      setTimeout(() => {
+        const cur = getStoredOrder(orderNo);
+        if (cur && cur.status === "processing") {
+          updateStoredOrder(orderNo, {
+            status: "awaiting_captcha",
+            captcha: {
+              id: `cap_${orderNo.slice(-4)}`,
+              status: "pending",
+              url: "https://orbitcard.cc",
+              expiresAt: new Date(Date.now() + 300_000).toISOString(),
+            },
+          });
+        }
+      }, 1500);
+      return { order: toPublicOrder(updated), mode: "demo" };
+    }
+
+    if (countActiveUpstreamOrders() >= MAX_UPSTREAM_CONCURRENCY) {
+      const queued = updateStoredOrder(orderNo, {
+        status: "queued",
+        failureMessage: "当前排队人数较多（上限 5 并发），请稍候刷新重试",
+      })!;
+      return { order: toPublicOrder(queued), mode: "live" };
+    }
+
+    const triedCardIds = new Set<number>();
+    let lastErrorMsg = "支付通道异常，请联系平台在线客服处理";
     updateStoredOrder(orderNo, { status: "processing", failureMessage: undefined });
 
     for (let attempt = 0; attempt <= MAX_CARD_ROTATIONS; attempt++) {
@@ -719,11 +724,16 @@ export async function syncOrderWithUpstream(
 
     let ephemeralCaptcha: CaptchaTask | undefined;
     const rawCap = d.captcha as Record<string, unknown> | undefined;
-    if (rawCap && typeof rawCap.id === "string" && typeof rawCap.url === "string") {
+    if (
+      rawCap &&
+      typeof rawCap.id === "string" &&
+      typeof rawCap.url === "string" &&
+      /^https:\/\//i.test(rawCap.url.trim())
+    ) {
       ephemeralCaptcha = {
         id: rawCap.id,
         status: rawCap.status === "submitted" ? "submitted" : "pending",
-        url: rawCap.url,
+        url: rawCap.url.trim(),
         expiresAt:
           typeof rawCap.expires_at === "string"
             ? rawCap.expires_at

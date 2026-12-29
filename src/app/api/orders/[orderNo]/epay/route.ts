@@ -80,17 +80,22 @@ export async function POST(
       result: qr,
       expiresAt: Date.now() + 5 * 60 * 1000,
     });
+    if (cache.size > 500) {
+      const now = Date.now();
+      for (const [k, v] of cache.entries()) {
+        if (now >= v.expiresAt) cache.delete(k);
+      }
+    }
 
     return NextResponse.json(qr, {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Failed to create payment QR",
-      },
-      { status: 400 }
-    );
+    const rawMsg =
+      err instanceof Error ? err.message : "Failed to create payment QR";
+    const safeMsg = rawMsg.startsWith("Unexpected EPay")
+      ? "Payment gateway temporarily unavailable, please retry shortly"
+      : rawMsg;
+    return NextResponse.json({ error: safeMsg }, { status: 400 });
   }
 }

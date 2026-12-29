@@ -5,6 +5,7 @@ import {
   createAdminSessionToken,
   getAdminPasswordConfig,
   isAdminRequest,
+  isSameOriginMutation,
 } from "@/lib/admin-auth";
 import {
   checkAdminLoginLock,
@@ -28,8 +29,11 @@ export async function GET(request: NextRequest) {
   );
 }
 
-// 【功能】校验管理员密码（恒定时间比对 + 单 IP 与全局防暴力猜密锁定）并签发 HttpOnly 登录 Cookie
+// 【功能】校验管理员密码（恒定时间比对 + 同源校验 + 单 IP 与全局防暴力猜密锁定）并签发 Strict Cookie
 export async function POST(request: NextRequest) {
+  if (!isSameOriginMutation(request)) {
+    return NextResponse.json({ error: "Forbidden cross-origin request" }, { status: 403 });
+  }
   const ip = getClientIp(request);
   const lock = checkAdminLoginLock(ip);
   if (lock.locked) {
@@ -69,7 +73,7 @@ export async function POST(request: NextRequest) {
   });
   res.cookies.set(ADMIN_COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 7 * 24 * 60 * 60,
@@ -78,11 +82,15 @@ export async function POST(request: NextRequest) {
 }
 
 // 【功能】退出管理后台并清理会话 Cookie
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  if (!isSameOriginMutation(request)) {
+    return NextResponse.json({ error: "Forbidden cross-origin request" }, { status: 403 });
+  }
   const res = NextResponse.json({ authenticated: false });
   res.cookies.set(ADMIN_COOKIE_NAME, "", {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 0,
   });

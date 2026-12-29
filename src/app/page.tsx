@@ -415,7 +415,9 @@ export default function HomePage() {
   };
 
   const handleCompleteCaptcha = async (orderNo: string, url: string) => {
-    window.open(url, "_blank", "noopener,noreferrer");
+    if (/^https:\/\//i.test(url)) {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
     if (apiMode !== "live") {
       const res = await fetch(`/api/orders/${encodeURIComponent(orderNo)}/pay`, {
         method: "POST",
