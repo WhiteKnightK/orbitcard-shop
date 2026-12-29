@@ -134,6 +134,8 @@ export function SubscribeWorkbench({
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [copiedQuickLink, setCopiedQuickLink] = useState<boolean>(false);
   const [copiedOrderNo, setCopiedOrderNo] = useState<boolean>(false);
+  const [copiedMoney, setCopiedMoney] = useState<boolean>(false);
+  const [unlockedQrKey, setUnlockedQrKey] = useState<string | null>(null);
   const [epayChannel, setEpayChannel] = useState<"alipay" | "wxpay">("alipay");
   const [epayQrCache, setEpayQrCache] = useState<
     Record<
@@ -1315,10 +1317,55 @@ export function SubscribeWorkbench({
             {activeOrder.status === "pending_payment" && (
               <div className="mt-5 space-y-4">
                 <div className="rounded-2xl border border-[#e6ebe3] bg-[#f8faf7] p-5 text-center">
-                  <div className="text-xs text-neutral-500">本单应付金额</div>
-                  <div className="mt-1 text-3xl font-bold tabular-nums text-[#141915]">
-                    ¥{activeOrder.amountCny.toFixed(2)}
-                  </div>
+                  {(() => {
+                    const displayMoney =
+                      epayQr?.money || activeOrder.amountCny.toFixed(2);
+                    const [intPart, decPart = "00"] = displayMoney.split(".");
+                    const hasFloatCents = decPart !== "00";
+                    return (
+                      <div>
+                        <div className="text-xs font-medium text-neutral-600">
+                          {hasFloatCents
+                            ? "本单精确应付金额（含防撞单尾数，切勿少输尾数！）"
+                            : "本单精确应付金额"}
+                        </div>
+                        <div className="mt-1 flex items-center justify-center gap-2">
+                          <div className="text-3xl font-bold tabular-nums text-[#141915]">
+                            ¥{intPart}
+                            <span
+                              className={
+                                hasFloatCents
+                                  ? "text-red-600 underline decoration-2 underline-offset-4"
+                                  : "text-[#141915]"
+                              }
+                            >
+                              .{decPart}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(displayMoney);
+                                setCopiedMoney(true);
+                                setTimeout(() => setCopiedMoney(false), 1800);
+                              } catch {
+                                // Ignore clipboard denial
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-2xs transition hover:bg-emerald-50"
+                          >
+                            {copiedMoney ? (
+                              <Check className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            <span>{copiedMoney ? "已复制金额" : "复制金额"}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {paymentSession?.mode === "epay_redirect" ? (
                     <div className="mt-4 space-y-3">
@@ -1347,7 +1394,7 @@ export function SubscribeWorkbench({
                         </button>
                       </div>
 
-                      <div className="mx-auto flex min-h-[210px] w-52 flex-col items-center justify-center rounded-2xl border border-[#dce4d9] bg-white p-3">
+                      <div className="relative mx-auto flex min-h-[224px] w-56 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#dce4d9] bg-white p-3">
                         {loadingEpayQr ? (
                           <div className="flex flex-col items-center gap-2 text-xs text-neutral-500">
                             <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
@@ -1355,17 +1402,74 @@ export function SubscribeWorkbench({
                           </div>
                         ) : epayQr?.qrcodeDataUrl ? (
                           <>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={epayQr.qrcodeDataUrl}
-                              alt="扫码支付二维码"
-                              className="h-44 w-44 rounded-lg"
-                            />
-                            <div className="mt-1.5 text-[11px] font-semibold text-emerald-700">
-                              {epayQr.fixedAmountMatched
-                                ? `固额码已锁定 ¥${epayQr.money}，直接扫码付款`
-                                : `请严格输入金额 ¥${epayQr.money}`}
-                            </div>
+                            {(() => {
+                              const needsAck =
+                                !epayQr.fixedAmountMatched &&
+                                unlockedQrKey !== currentEpayQrKey;
+                              return (
+                                <>
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={epayQr.qrcodeDataUrl}
+                                    alt="扫码支付二维码"
+                                    className={`h-44 w-44 rounded-lg transition ${
+                                      needsAck
+                                        ? "pointer-events-none scale-95 blur-md select-none"
+                                        : ""
+                                    }`}
+                                  />
+                                  <div
+                                    className={`mt-1.5 text-[11px] font-semibold ${
+                                      epayQr.fixedAmountMatched
+                                        ? "text-emerald-700"
+                                        : "text-red-600"
+                                    }`}
+                                  >
+                                    {epayQr.fixedAmountMatched
+                                      ? `固额码已锁定 ¥${epayQr.money}，直接扫码付款`
+                                      : `转账必须输入精确金额：${epayQr.money} 元`}
+                                  </div>
+
+                                  {needsAck && (
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/90 p-3.5 text-center backdrop-blur-2xs">
+                                      <div className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-700">
+                                        付款防错确认
+                                      </div>
+                                      <div className="mt-2 text-xs font-semibold text-[#141915]">
+                                        扫码后必须准确输入
+                                      </div>
+                                      <div className="mt-0.5 font-mono text-xl font-extrabold text-red-600">
+                                        ¥{epayQr.money}
+                                      </div>
+                                      <p className="mt-1 text-[10px] leading-snug text-neutral-600">
+                                        多一分、少一分系统都无法自动识别到账！
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          try {
+                                            await navigator.clipboard.writeText(
+                                              epayQr.money
+                                            );
+                                            setCopiedMoney(true);
+                                            setTimeout(
+                                              () => setCopiedMoney(false),
+                                              2000
+                                            );
+                                          } catch {
+                                            // Ignore clipboard denial
+                                          }
+                                          setUnlockedQrKey(currentEpayQrKey);
+                                        }}
+                                        className="mt-2.5 w-full rounded-xl bg-[#141915] px-3 py-2 text-[11px] font-semibold text-white shadow-xs transition hover:bg-neutral-800"
+                                      >
+                                        我已知晓，复制 {epayQr.money} 并显示码
+                                      </button>
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </>
                         ) : epayQrError ? (
                           <div className="px-2 text-center text-[11px] text-neutral-600">
@@ -1385,10 +1489,21 @@ export function SubscribeWorkbench({
                       {(epayQr?.urlscheme || epayQr?.payUrl) && (
                         <a
                           href={epayQr.urlscheme || epayQr.payUrl}
+                          onClick={() => {
+                            if (epayQr?.money) {
+                              void navigator.clipboard
+                                ?.writeText(epayQr.money)
+                                .catch(() => {});
+                              setCopiedMoney(true);
+                              setTimeout(() => setCopiedMoney(false), 2500);
+                            }
+                          }}
                           className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#dce4d9] bg-white px-3.5 py-2 text-[11px] font-medium text-[#141915] hover:bg-neutral-50"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          <span>手机端一键拉起 App 支付</span>
+                          <span>
+                            手机一键复制 {epayQr.money} 并拉起 App 支付
+                          </span>
                         </a>
                       )}
                     </div>
