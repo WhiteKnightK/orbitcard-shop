@@ -2743,7 +2743,7 @@ export default function AdminPage() {
                         type="text"
                         value={epayPid}
                         onChange={(e) => setEpayPid(e.target.value)}
-                        placeholder="如：13905"
+                        placeholder="如：10001"
                         className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
                       />
                     </div>
