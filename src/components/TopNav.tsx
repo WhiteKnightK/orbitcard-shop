@@ -1,14 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import {
-  Check,
-  History,
-  LayoutGrid,
-  Palette,
-  Sparkles,
-  Ticket,
-} from "lucide-react";
+import { History, LayoutGrid, Sparkles, Ticket } from "lucide-react";
 import { NavTab } from "@/types/subscription";
 
 export type UiThemePreset = "stone" | "dafeiyu" | "emerald" | "obsidian";
@@ -19,7 +11,6 @@ interface TopNavProps {
   pendingCount: number;
   apiMode: "live" | "demo" | "fallback";
   theme: UiThemePreset;
-  onSelectTheme: (next: UiThemePreset) => void;
   brandName?: string;
   logoUrl?: string;
   onOpenRedeem: () => void;
@@ -35,43 +26,17 @@ const NAV_ITEMS: {
   { id: "assistant", label: "账号检测", icon: Sparkles },
 ];
 
-export const THEME_OPTIONS: Array<{
-  id: UiThemePreset;
-  label: string;
-  swatch: string;
-}> = [
-  { id: "stone", label: "iOS 纯净白（默认）", swatch: "#0071e3" },
-  { id: "dafeiyu", label: "大肥鱼 · 灵动蓝", swatch: "#007aff" },
-  { id: "emerald", label: "iOS 薄荷绿", swatch: "#34c759" },
-  { id: "obsidian", label: "iOS 深色模式", swatch: "#1c1c1e" },
-];
-
-// 【功能】渲染 Apple iOS / visionOS 悬浮液态毛玻璃胶囊顶栏与 UISegmentedControl 导航
+// 【功能】渲染店长锁定主题的前台悬浮毛玻璃胶囊顶栏与 UISegmentedControl 导航（不向买家暴露换肤开关）
 export function TopNav({
   activeTab,
   onChangeTab,
   pendingCount,
   apiMode,
   theme,
-  onSelectTheme,
   brandName,
   logoUrl,
   onOpenRedeem,
 }: TopNavProps) {
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!themeMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setThemeMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [themeMenuOpen]);
-
   const effectiveBrandName =
     brandName?.trim() || (theme === "dafeiyu" ? "大肥鱼代充" : "OrbitPay");
   const effectiveLogoUrl =
@@ -182,50 +147,6 @@ export function TopNav({
         </nav>
 
         <div className="order-2 flex items-center gap-2 sm:order-3">
-          <div ref={menuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setThemeMenuOpen((v) => !v)}
-              title="切换风格"
-              className="v-surface-muted inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)]"
-            >
-              <Palette className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">外观</span>
-            </button>
-
-            {themeMenuOpen && (
-              <div className="ios-glass-bar absolute right-0 mt-2.5 w-48 rounded-[20px] p-1.5 text-xs">
-                {THEME_OPTIONS.map((opt) => {
-                  const active = theme === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectTheme(opt.id);
-                        setThemeMenuOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-[14px] px-3 py-2 text-left transition ${
-                        active
-                          ? "v-badge-sage font-semibold"
-                          : "text-[var(--ios-fg-secondary)] hover:bg-[var(--ios-fill)] hover:text-[var(--ios-fg)]"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <span
-                          style={{ background: opt.swatch }}
-                          className="h-3 w-3 rounded-full ring-1 ring-black/10"
-                        />
-                        <span>{opt.label}</span>
-                      </span>
-                      {active && <Check className="h-3.5 w-3.5" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           <button
             type="button"
             onClick={onOpenRedeem}

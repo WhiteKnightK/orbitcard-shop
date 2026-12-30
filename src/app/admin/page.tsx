@@ -186,6 +186,8 @@ interface AdminSettingsPayload {
     brandName: string;
     logoUrl: string;
     defaultTheme: "obsidian" | "stone" | "emerald" | "dafeiyu";
+    mascotUrl?: string;
+    mascotGreeting?: string;
   };
   payment: {
     provider: string;
@@ -448,6 +450,8 @@ export default function AdminPage() {
 
   const [brandNameDraft, setBrandNameDraft] = useState("");
   const [brandLogoDraft, setBrandLogoDraft] = useState("");
+  const [mascotUrlDraft, setMascotUrlDraft] = useState("");
+  const [mascotGreetingDraft, setMascotGreetingDraft] = useState("");
   const [defaultThemeDraft, setDefaultThemeDraft] = useState<
     "obsidian" | "stone" | "emerald" | "dafeiyu"
   >("stone");
@@ -455,7 +459,6 @@ export default function AdminPage() {
   const [brandingHint, setBrandingHint] = useState<string | null>(null);
 
   const [uiTheme, setUiTheme] = useState<UiThemePreset>("stone");
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [liveBrandName, setLiveBrandName] = useState("");
   const [liveLogoUrl, setLiveLogoUrl] = useState("");
 
@@ -607,6 +610,8 @@ export default function AdminPage() {
         if (data.branding) {
           setBrandNameDraft(data.branding.brandName || "");
           setBrandLogoDraft(data.branding.logoUrl || "");
+          setMascotUrlDraft(data.branding.mascotUrl || "");
+          setMascotGreetingDraft(data.branding.mascotGreeting || "");
           setDefaultThemeDraft(data.branding.defaultTheme || "stone");
           setLiveBrandName(data.branding.brandName || "");
           setLiveLogoUrl(data.branding.logoUrl || "");
@@ -692,13 +697,12 @@ export default function AdminPage() {
     loadSessionMessages,
   ]);
 
-  const handleSelectAdminTheme = useCallback((next: UiThemePreset) => {
+  const applySiteThemeGlobally = useCallback((next: UiThemePreset) => {
     setUiTheme(next);
-    setThemeMenuOpen(false);
     if (typeof window !== "undefined") {
       document.documentElement.setAttribute("data-theme", next);
       try {
-        window.localStorage.setItem(LOCAL_THEME_KEY, next);
+        window.localStorage.removeItem(LOCAL_THEME_KEY);
       } catch {}
     }
   }, []);
@@ -707,6 +711,7 @@ export default function AdminPage() {
     if (typeof window !== "undefined") {
       let cachedDefault: UiThemePreset = "stone";
       try {
+        window.localStorage.removeItem(LOCAL_THEME_KEY);
         const rawBrand = window.localStorage.getItem(LOCAL_BRANDING_CACHE_KEY);
         if (rawBrand) {
           const parsed = JSON.parse(rawBrand) as {
@@ -721,10 +726,8 @@ export default function AdminPage() {
           if (parsed.logoUrl) setLiveLogoUrl(parsed.logoUrl);
         }
       } catch {}
-      const saved = window.localStorage.getItem(LOCAL_THEME_KEY);
-      const initial = isValidAdminTheme(saved) ? saved : cachedDefault;
-      setUiTheme(initial);
-      document.documentElement.setAttribute("data-theme", initial);
+      setUiTheme(cachedDefault);
+      document.documentElement.setAttribute("data-theme", cachedDefault);
     }
 
     fetch("/api/site-config", { cache: "no-store" })
@@ -745,7 +748,9 @@ export default function AdminPage() {
               : "stone";
             setLiveBrandName(data.branding.brandName || "");
             setLiveLogoUrl(data.branding.logoUrl || "");
+            setUiTheme(defTheme);
             if (typeof window !== "undefined") {
+              document.documentElement.setAttribute("data-theme", defTheme);
               try {
                 window.localStorage.setItem(
                   LOCAL_BRANDING_CACHE_KEY,
@@ -756,11 +761,6 @@ export default function AdminPage() {
                   })
                 );
               } catch {}
-              const userChosen = window.localStorage.getItem(LOCAL_THEME_KEY);
-              if (!isValidAdminTheme(userChosen)) {
-                setUiTheme(defTheme);
-                document.documentElement.setAttribute("data-theme", defTheme);
-              }
             }
           }
         }
@@ -1328,57 +1328,16 @@ export default function AdminPage() {
     return Math.max(1, ...dashboard.daily.map((d) => d.pv));
   }, [dashboard]);
 
-  const renderThemePopover = () => (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setThemeMenuOpen((v) => !v)}
-        className="v-surface-muted inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)]"
-      >
-        <Palette className="h-3.5 w-3.5 text-[var(--ios-accent)]" />
-        <span>外观</span>
-      </button>
-      {themeMenuOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-40"
-            onClick={() => setThemeMenuOpen(false)}
-          />
-          <div className="ios-glass-bar absolute right-0 z-50 mt-2 w-48 rounded-[20px] p-1.5 shadow-xl">
-            <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-[var(--ios-fg-tertiary)] uppercase">
-              前后台同步主题
-            </div>
-            {ADMIN_THEME_OPTIONS.map((opt) => {
-              const active = uiTheme === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleSelectAdminTheme(opt.id)}
-                  className={`flex w-full items-center justify-between rounded-[12px] px-2.5 py-2 text-xs transition ${
-                    active
-                      ? "bg-[var(--ios-accent-soft)] font-semibold text-[var(--ios-accent)]"
-                      : "text-[var(--ios-fg)] hover:bg-[var(--ios-fill)]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <span
-                      style={{
-                        backgroundColor: opt.swatch,
-                        boxShadow: `inset 0 0 0 2px ${opt.ring}`,
-                      }}
-                      className="h-3.5 w-3.5 rounded-full"
-                    />
-                    <span>{opt.label}</span>
-                  </span>
-                  {active && <Check className="h-3.5 w-3.5" />}
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
-    </div>
+  const renderThemeShortcut = () => (
+    <button
+      type="button"
+      onClick={() => setSection("settings")}
+      className="v-surface-muted inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)]"
+      title="店长统一设置全站外观与看板娘"
+    >
+      <Palette className="h-3.5 w-3.5 text-[var(--ios-accent)]" />
+      <span>店铺装修</span>
+    </button>
   );
 
   if (authLoading) {
@@ -1416,7 +1375,6 @@ export default function AdminPage() {
                 </p>
               </div>
             </div>
-            {renderThemePopover()}
           </div>
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
@@ -1700,7 +1658,7 @@ export default function AdminPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {renderThemePopover()}
+            {renderThemeShortcut()}
             <button
               type="button"
               onClick={() => void refreshAll()}
@@ -2947,68 +2905,138 @@ export default function AdminPage() {
               <section className="v-card rounded-[26px] p-5 lg:col-span-2">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-semibold text-[#141915]">
-                      品牌与默认主题（开源多主题白标配置）
+                    <h2 className="text-sm font-bold text-[var(--ios-fg)]">
+                      店铺主题与专属形象装修（店长全局统一锁定 · 买家端不显示换肤）
                     </h2>
-                    <p className="mt-0.5 text-[11px] text-neutral-500">
-                      开源仓库默认使用中性「OrbitPay + 曜石极简」；您可在此单独为本站设置专属品牌名、Logo 与默认主题，互不污染开源代码
+                    <p className="mt-0.5 text-[11px] text-[var(--ios-fg-secondary)]">
+                      店长设置什么主题，所有买家进来看到的就是什么主题；开源仓库默认使用中性「OrbitPay · 极简银白」，也可一键切换内置「大肥鱼 · 冰海流光看板娘」或自行上传专属店长形象
                     </p>
                   </div>
                   {brandingHint && (
-                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
+                    <span className="v-badge-ok rounded-full px-3 py-1 text-xs font-semibold">
                       {brandingHint}
                     </span>
                   )}
                 </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-neutral-700">
-                      前台默认主题风格
-                    </label>
-                    <select
-                      value={defaultThemeDraft}
-                      onChange={(e) =>
-                        setDefaultThemeDraft(
-                          e.target.value as
-                            | "obsidian"
-                            | "stone"
-                            | "emerald"
-                            | "dafeiyu"
-                        )
-                      }
-                      className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none"
-                    >
-                      <option value="stone">iOS 纯净白（开源默认）</option>
-                      <option value="dafeiyu">大肥鱼 · 灵动蓝</option>
-                      <option value="emerald">iOS 薄荷青</option>
-                      <option value="obsidian">iOS 暗夜黑</option>
-                    </select>
-                  </div>
+                <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                  {[
+                    {
+                      id: "stone" as const,
+                      title: "极简银白（开源默认）",
+                      desc: "中性银灰无看板娘，适合通用白标独立站",
+                      swatch: "#F5F5F7",
+                      ring: "#1D1D1F",
+                    },
+                    {
+                      id: "dafeiyu" as const,
+                      title: "大肥鱼 · 冰海流光",
+                      desc: "海洋冰蓝玻璃卡片 + 内置大肥鱼看板娘与店长客服",
+                      swatch: "#E8F3FF",
+                      ring: "#007AFF",
+                    },
+                    {
+                      id: "emerald" as const,
+                      title: "翡翠薄荷青",
+                      desc: "清爽薄荷白绿配色，支持选配自定义看板娘",
+                      swatch: "#EEF7F1",
+                      ring: "#16A34A",
+                    },
+                    {
+                      id: "obsidian" as const,
+                      title: "曜石暗夜黑",
+                      desc: "Apple 深色毛玻璃模式，夜间高对比观感",
+                      swatch: "#1C1C1E",
+                      ring: "#0A84FF",
+                    },
+                  ].map((item) => {
+                    const active = defaultThemeDraft === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setDefaultThemeDraft(item.id)}
+                        className={`ios-cell flex flex-col items-start rounded-[18px] p-3.5 text-left transition ${
+                          active
+                            ? "ring-2 ring-[var(--ios-accent)]"
+                            : "hover:border-[var(--ios-border-strong)]"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span
+                            style={{
+                              backgroundColor: item.swatch,
+                              boxShadow: `inset 0 0 0 2.5px ${item.ring}`,
+                            }}
+                            className="h-4 w-4 rounded-full"
+                          />
+                          {active && (
+                            <span className="v-badge-sage rounded-full px-2 py-0.5 text-[10px] font-bold">
+                              当前选中
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-2 text-xs font-bold text-[var(--ios-fg)]">
+                          {item.title}
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[var(--ios-fg-secondary)]">
+                          {item.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
 
+                <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-neutral-700">
-                      站点品牌名称（留空按主题自动显示）
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                      站点品牌名称
                     </label>
                     <input
                       type="text"
                       value={brandNameDraft}
                       onChange={(e) => setBrandNameDraft(e.target.value)}
-                      placeholder="留空默认 OrbitPay（大肥鱼主题下为大肥鱼代充）"
-                      className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none"
+                      placeholder="留空默认 OrbitPay（大肥鱼主题为大肥鱼代充）"
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 text-xs"
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-neutral-700">
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
                       自定义 Logo 路径 / URL（选填）
                     </label>
                     <input
                       type="text"
                       value={brandLogoDraft}
                       onChange={(e) => setBrandLogoDraft(e.target.value)}
-                      placeholder="例如 /brand/dafeiyu-avatar.webp（留空按主题自动匹配）"
-                      className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none"
+                      placeholder="如 /brand/dafeiyu-avatar.webp"
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                      自定义看板娘立绘 URL（选填，其他店长自装用）
+                    </label>
+                    <input
+                      type="text"
+                      value={mascotUrlDraft}
+                      onChange={(e) => setMascotUrlDraft(e.target.value)}
+                      placeholder="大肥鱼主题已内置，其他主题填图即开启"
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                      自定义店长欢迎语（选填）
+                    </label>
+                    <input
+                      type="text"
+                      value={mascotGreetingDraft}
+                      onChange={(e) => setMascotGreetingDraft(e.target.value)}
+                      placeholder="留空则在大肥鱼主题下使用内置多句互动台词"
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 text-xs"
                     />
                   </div>
                 </div>
@@ -3021,10 +3049,12 @@ export default function AdminPage() {
                         setDefaultThemeDraft("dafeiyu");
                         setBrandNameDraft("大肥鱼代充");
                         setBrandLogoDraft("/brand/dafeiyu-avatar.webp");
+                        setMascotUrlDraft("");
+                        setMascotGreetingDraft("");
                       }}
-                      className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                      className="v-badge-sage rounded-full px-3.5 py-1.5 text-xs font-semibold transition hover:opacity-85"
                     >
-                      一键填入「大肥鱼代充」全套预设
+                      一键套用「大肥鱼代充」专属主题
                     </button>
                     <button
                       type="button"
@@ -3032,10 +3062,12 @@ export default function AdminPage() {
                         setDefaultThemeDraft("stone");
                         setBrandNameDraft("");
                         setBrandLogoDraft("");
+                        setMascotUrlDraft("");
+                        setMascotGreetingDraft("");
                       }}
                       className="ios-cell rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
                     >
-                      恢复开源默认中性预设（OrbitPay）
+                      恢复开源默认中性主题（OrbitPay）
                     </button>
                   </div>
 
@@ -3054,13 +3086,15 @@ export default function AdminPage() {
                               defaultTheme: defaultThemeDraft,
                               brandName: brandNameDraft.trim(),
                               logoUrl: brandLogoDraft.trim(),
+                              mascotUrl: mascotUrlDraft.trim(),
+                              mascotGreeting: mascotGreetingDraft.trim(),
                             },
                           }),
                         });
                         if (res.ok) {
-                          handleSelectAdminTheme(defaultThemeDraft);
+                          applySiteThemeGlobally(defaultThemeDraft);
                           await loadSettings();
-                          setBrandingHint("品牌与默认主题已保存，前后台已实时同步生效");
+                          setBrandingHint("店铺主题与外观已保存，所有买家端与后台已实时统一生效");
                           setTimeout(() => setBrandingHint(null), 3000);
                         }
                       } finally {
@@ -3069,7 +3103,7 @@ export default function AdminPage() {
                     }}
                     className="v-pill-primary rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50"
                   >
-                    {savingBranding ? "保存中…" : "保存品牌与主题设置"}
+                    {savingBranding ? "保存中…" : "保存全站主题设置"}
                   </button>
                 </div>
               </section>

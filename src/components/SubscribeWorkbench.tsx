@@ -63,6 +63,9 @@ interface SubscribeWorkbenchProps {
   plans: PlanItem[];
   apiMode: "live" | "demo" | "fallback";
   showMascot?: boolean;
+  mascotUrl?: string;
+  mascotGreeting?: string;
+  brandName?: string;
   redeemModalTrigger?: number;
   epayConfigured?: boolean;
   epayChannels?: Array<"alipay" | "wxpay">;
@@ -379,6 +382,9 @@ export function SubscribeWorkbench({
   plans,
   apiMode,
   showMascot = false,
+  mascotUrl = "",
+  mascotGreeting = "",
+  brandName = "",
   redeemModalTrigger = 0,
   epayConfigured = false,
   epayChannels = ["alipay"],
@@ -982,18 +988,23 @@ export function SubscribeWorkbench({
           <div
             style={{
               backgroundImage:
-                "radial-gradient(circle at 84% 46%, rgba(0, 122, 255, 0.14), transparent 56%), radial-gradient(circle at 12% 10%, rgba(88, 86, 214, 0.07), transparent 48%)",
+                "linear-gradient(125deg, rgba(255,255,255,0.92) 0%, rgba(235,246,255,0.88) 55%, rgba(214,236,255,0.84) 100%)",
             }}
-            className="v-card relative overflow-hidden rounded-[30px] px-6 pt-6 pb-0 sm:px-9 sm:pt-7"
+            className="v-card relative overflow-hidden rounded-[32px] border border-[#0080ff]/16 px-6 pt-6 pb-0 shadow-[0_14px_40px_-12px_rgba(0,122,255,0.16)] sm:px-9 sm:pt-7"
           >
-            <div className="flex flex-col items-center justify-between gap-4 md:flex-row md:items-end">
+            <div className="pointer-events-none absolute -top-16 right-12 h-56 w-56 rounded-full bg-[#38bdf8]/20 blur-3xl" />
+            <div className="pointer-events-none absolute -bottom-12 left-10 h-40 w-40 rounded-full bg-[#007aff]/12 blur-3xl" />
+
+            <div className="relative flex flex-col items-center justify-between gap-4 md:flex-row md:items-end">
               <div className="max-w-xl pb-2 text-center md:pb-7 md:text-left">
                 <div className="v-badge-sage inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>7×24h 官方正规卡全自动直充</span>
+                  <span>
+                    {brandName.trim() || "大肥鱼代充"} · 7×24h 官方正规卡全自动直充
+                  </span>
                 </div>
                 <h1 className="font-editorial mt-3 text-3xl font-bold tracking-tight text-[var(--ios-fg)] sm:text-[36px]">
-                  AI 会员自助直充商店
+                  AI 会员自助直充小店
                 </h1>
                 <p className="mt-2 text-[13px] leading-relaxed text-[var(--ios-fg-secondary)] sm:text-[14.5px]">
                   不用给账号密码。选好套餐扫码付款，按提示粘贴一次性充值凭证，30 秒自动开通到账。
@@ -1004,33 +1015,37 @@ export function SubscribeWorkbench({
                   onClick={() =>
                     setMascotLineIdx((i) => (i + 1) % MASCOT_GREETINGS.length)
                   }
-                  className="ios-cell group mt-4 inline-flex max-w-lg items-start gap-2.5 rounded-[18px] px-3.5 py-2.5 text-left shadow-xs transition hover:border-[var(--ios-border-strong)]"
+                  className="ios-cell group mt-4 inline-flex max-w-lg items-start gap-2.5 rounded-[20px] px-3.5 py-2.5 text-left shadow-xs transition hover:border-[var(--ios-border-strong)]"
                 >
-                  <span className="mt-0.5 inline-flex shrink-0 items-center rounded-full bg-[var(--ios-accent)] px-2 py-0.5 text-[10px] font-bold text-white">
-                    店长 · 大肥鱼
+                  <span className="v-pill-primary mt-0.5 inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold">
+                    {mascotGreeting.trim() ? "店长寄语" : "店长 · 大肥鱼"}
                   </span>
                   <span className="text-xs leading-relaxed text-[var(--ios-fg)]">
-                    {MASCOT_GREETINGS[mascotLineIdx]}
-                    <span className="ml-1.5 text-[10px] font-medium text-[var(--ios-accent)] opacity-75 group-hover:opacity-100">
-                      换一句 ↻
-                    </span>
+                    {mascotGreeting.trim() || MASCOT_GREETINGS[mascotLineIdx]}
+                    {!mascotGreeting.trim() && (
+                      <span className="ml-1.5 text-[10px] font-semibold text-[var(--ios-accent)] opacity-80 group-hover:opacity-100">
+                        换一句 ↻
+                      </span>
+                    )}
                   </span>
                 </button>
               </div>
 
               <div
-                onClick={() =>
-                  setMascotLineIdx((i) => (i + 1) % MASCOT_GREETINGS.length)
-                }
-                title="点击大肥鱼换一句台词"
+                onClick={() => {
+                  if (!mascotGreeting.trim()) {
+                    setMascotLineIdx((i) => (i + 1) % MASCOT_GREETINGS.length);
+                  }
+                }}
+                title="点击换一句欢迎语"
                 className="relative flex shrink-0 cursor-pointer items-end justify-center select-none"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src="/brand/dafeiyu-mascot.webp"
-                  alt="店主大肥鱼"
+                  src={mascotUrl || "/brand/dafeiyu-mascot.webp"}
+                  alt="店主看板娘"
                   draggable={false}
-                  className="h-[200px] w-[200px] object-contain object-bottom drop-shadow-[0_14px_26px_rgba(0,122,255,0.2)] transition-transform duration-300 hover:scale-[1.03] sm:h-[236px] sm:w-[236px]"
+                  className="h-[205px] w-[205px] object-contain object-bottom drop-shadow-[0_14px_26px_rgba(0,122,255,0.22)] transition-transform duration-300 hover:scale-[1.03] sm:h-[242px] sm:w-[242px]"
                 />
               </div>
             </div>

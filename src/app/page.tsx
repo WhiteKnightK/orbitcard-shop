@@ -35,13 +35,15 @@ interface PaymentSessionInfo {
 
 const LOCAL_ORDERS_KEY = "orbitpay.my_order_nos";
 const LOCAL_ORDER_CLAIMS_KEY = "orbitpay.order_claims";
-const LOCAL_THEME_KEY = "orbitpay.user_theme_v2";
+const LEGACY_USER_THEME_KEY = "orbitpay.user_theme_v2";
 const LOCAL_BRANDING_CACHE_KEY = "orbitpay.site_branding_v2";
 
 interface SiteBrandingInfo {
   brandName: string;
   logoUrl: string;
   defaultTheme: UiThemePreset;
+  mascotUrl?: string;
+  mascotGreeting?: string;
 }
 
 // 【功能】校验主题标识是否合法
@@ -192,6 +194,8 @@ export default function HomePage() {
             brandName?: string;
             logoUrl?: string;
             defaultTheme?: string;
+            mascotUrl?: string;
+            mascotGreeting?: string;
           };
           contacts?: SiteContactItem[];
           epayConfigured?: boolean;
@@ -212,24 +216,29 @@ export default function HomePage() {
               defaultTheme: isValidThemePreset(data.branding.defaultTheme)
                 ? data.branding.defaultTheme
                 : "stone",
+              mascotUrl:
+                typeof data.branding.mascotUrl === "string"
+                  ? data.branding.mascotUrl
+                  : "",
+              mascotGreeting:
+                typeof data.branding.mascotGreeting === "string"
+                  ? data.branding.mascotGreeting
+                  : "",
             };
             setSiteBranding(nextBranding);
+            setTheme(nextBranding.defaultTheme);
             if (typeof window !== "undefined") {
+              document.documentElement.setAttribute(
+                "data-theme",
+                nextBranding.defaultTheme
+              );
               try {
+                window.localStorage.removeItem(LEGACY_USER_THEME_KEY);
                 window.localStorage.setItem(
                   LOCAL_BRANDING_CACHE_KEY,
                   JSON.stringify(nextBranding)
                 );
-              } catch {
-              }
-              const userChosen = window.localStorage.getItem(LOCAL_THEME_KEY);
-              if (!isValidThemePreset(userChosen)) {
-                setTheme(nextBranding.defaultTheme);
-                document.documentElement.setAttribute(
-                  "data-theme",
-                  nextBranding.defaultTheme
-                );
-              }
+              } catch {}
             }
           }
           if (Array.isArray(data.contacts)) {
@@ -284,6 +293,7 @@ export default function HomePage() {
     if (typeof window !== "undefined") {
       let cachedDefault: UiThemePreset = "stone";
       try {
+        window.localStorage.removeItem(LEGACY_USER_THEME_KEY);
         const rawBrand = window.localStorage.getItem(LOCAL_BRANDING_CACHE_KEY);
         if (rawBrand) {
           const parsedBrand = JSON.parse(rawBrand) as Partial<SiteBrandingInfo>;
@@ -294,16 +304,13 @@ export default function HomePage() {
             brandName: parsedBrand.brandName || "",
             logoUrl: parsedBrand.logoUrl || "",
             defaultTheme: cachedDefault,
+            mascotUrl: parsedBrand.mascotUrl || "",
+            mascotGreeting: parsedBrand.mascotGreeting || "",
           });
         }
-      } catch {
-      }
-      const savedUserTheme = window.localStorage.getItem(LOCAL_THEME_KEY);
-      const initialTheme = isValidThemePreset(savedUserTheme)
-        ? savedUserTheme
-        : cachedDefault;
-      setTheme(initialTheme);
-      document.documentElement.setAttribute("data-theme", initialTheme);
+      } catch {}
+      setTheme(cachedDefault);
+      document.documentElement.setAttribute("data-theme", cachedDefault);
 
       const sp = new URLSearchParams(window.location.search);
       const paidNo = sp.get("paidOrderNo")?.trim();
@@ -643,17 +650,6 @@ export default function HomePage() {
     link.href = resolvedIcon;
   }, [siteBranding.brandName, siteBranding.logoUrl, theme]);
 
-  const handleSelectTheme = useCallback((next: UiThemePreset) => {
-    setTheme(next);
-    if (typeof window !== "undefined") {
-      document.documentElement.setAttribute("data-theme", next);
-      try {
-        window.localStorage.setItem(LOCAL_THEME_KEY, next);
-      } catch {
-      }
-    }
-  }, []);
-
   return (
     <div className="min-h-screen flex flex-col">
       <TopNav
@@ -662,7 +658,6 @@ export default function HomePage() {
         pendingCount={pendingCount}
         apiMode={apiMode}
         theme={theme}
-        onSelectTheme={handleSelectTheme}
         brandName={siteBranding.brandName}
         logoUrl={siteBranding.logoUrl}
         onOpenRedeem={() => {
@@ -676,7 +671,15 @@ export default function HomePage() {
           <SubscribeWorkbench
             plans={plans}
             apiMode={apiMode}
-            showMascot={theme === "dafeiyu"}
+            showMascot={
+              theme === "dafeiyu" || Boolean(siteBranding.mascotUrl?.trim())
+            }
+            mascotUrl={
+              siteBranding.mascotUrl?.trim() ||
+              (theme === "dafeiyu" ? "/brand/dafeiyu-mascot.webp" : "")
+            }
+            mascotGreeting={siteBranding.mascotGreeting}
+            brandName={siteBranding.brandName}
             redeemModalTrigger={redeemModalTrigger}
             onGoOrders={() => setActiveTab("orders")}
             onCreateOrder={handleCreateOrder}

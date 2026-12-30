@@ -1,79 +1,81 @@
 @import "tailwindcss";
 
 :root,
-:root[data-theme="dafeiyu"] {
-  color-scheme: light;
-  --ios-bg: #f5f5f7;
-  --ios-grouped-bg: #f2f2f7;
-  --ios-card: rgba(255, 255, 255, 0.86);
-  --ios-card-solid: #ffffff;
-  --ios-fill: rgba(118, 118, 128, 0.1);
-  --ios-fill-hover: rgba(118, 118, 128, 0.16);
-  --ios-border: rgba(15, 23, 42, 0.06);
-  --ios-border-strong: rgba(0, 122, 255, 0.35);
-  --ios-specular: rgba(255, 255, 255, 0.9);
-  --ios-fg: #1d1d1f;
-  --ios-fg-secondary: #6e6e73;
-  --ios-fg-tertiary: #86868b;
-  --ios-accent: #007aff;
-  --ios-accent-hover: #0066d6;
-  --ios-accent-soft: rgba(0, 122, 255, 0.11);
-  --ios-accent-fg: #ffffff;
-  --ios-green: #34c759;
-  --ios-green-soft: rgba(52, 199, 89, 0.12);
-  --ios-green-fg: #17853b;
-  --ios-glass: rgba(255, 255, 255, 0.74);
-  --ios-glass-border: rgba(255, 255, 255, 0.75);
-  --ios-mesh-1: rgba(0, 122, 255, 0.08);
-  --ios-mesh-2: rgba(88, 86, 214, 0.06);
-  --ios-mesh-3: rgba(52, 199, 89, 0.05);
-  --v-bg: var(--ios-bg);
-  --v-bg-elevated: var(--ios-card-solid);
-  --v-bg-muted: var(--ios-fill);
-  --v-bg-subtle: var(--ios-grouped-bg);
-  --v-border: var(--ios-border);
-  --v-border-strong: var(--ios-border-strong);
-  --v-fg: var(--ios-fg);
-  --v-fg-muted: var(--ios-fg-secondary);
-  --v-fg-faint: var(--ios-fg-tertiary);
-  --v-pill-bg: var(--ios-accent);
-  --v-pill-fg: #ffffff;
-  --v-pill-hover: var(--ios-accent-hover);
-  --v-sage-bg: var(--ios-accent-soft);
-  --v-sage-fg: var(--ios-accent);
-  --v-sage-border: rgba(0, 122, 255, 0.18);
-  --v-ok-bg: var(--ios-green-soft);
-  --v-ok-fg: var(--ios-green-fg);
-  --v-ok-border: rgba(52, 199, 89, 0.22);
-}
-
 :root[data-theme="stone"],
 :root[data-theme="light"] {
   color-scheme: light;
   --ios-bg: #f5f5f7;
   --ios-grouped-bg: #f2f2f7;
-  --ios-card: rgba(255, 255, 255, 0.88);
+  --ios-card: rgba(255, 255, 255, 0.9);
   --ios-card-solid: #ffffff;
   --ios-fill: rgba(118, 118, 128, 0.1);
   --ios-fill-hover: rgba(118, 118, 128, 0.16);
-  --ios-border: rgba(0, 0, 0, 0.06);
-  --ios-border-strong: rgba(0, 113, 227, 0.35);
-  --ios-specular: rgba(255, 255, 255, 0.9);
+  --ios-border: rgba(0, 0, 0, 0.065);
+  --ios-border-strong: rgba(29, 29, 31, 0.28);
+  --ios-specular: rgba(255, 255, 255, 0.92);
   --ios-fg: #1d1d1f;
   --ios-fg-secondary: #6e6e73;
   --ios-fg-tertiary: #86868b;
-  --ios-accent: #0071e3;
-  --ios-accent-hover: #0077ed;
-  --ios-accent-soft: rgba(0, 113, 227, 0.1);
+  --ios-accent: #1d1d1f;
+  --ios-accent-gradient: linear-gradient(135deg, #2c2c2e 0%, #141416 100%);
+  --ios-accent-hover: #000000;
+  --ios-accent-soft: rgba(29, 29, 31, 0.08);
   --ios-accent-fg: #ffffff;
   --ios-green: #34c759;
   --ios-green-soft: rgba(52, 199, 89, 0.12);
   --ios-green-fg: #17853b;
-  --ios-glass: rgba(255, 255, 255, 0.76);
-  --ios-glass-border: rgba(255, 255, 255, 0.8);
-  --ios-mesh-1: rgba(0, 113, 227, 0.06);
-  --ios-mesh-2: rgba(175, 82, 222, 0.04);
-  --ios-mesh-3: rgba(50, 173, 230, 0.05);
+  --ios-glass: rgba(255, 255, 255, 0.78);
+  --ios-glass-border: rgba(255, 255, 255, 0.82);
+  --ios-mesh-1: rgba(0, 0, 0, 0.025);
+  --ios-mesh-2: rgba(118, 118, 128, 0.03);
+  --ios-mesh-3: rgba(0, 0, 0, 0.015);
+  --v-bg: var(--ios-bg);
+  --v-bg-elevated: var(--ios-card-solid);
+  --v-bg-muted: var(--ios-fill);
+  --v-bg-subtle: var(--ios-grouped-bg);
+  --v-border: var(--ios-border);
+  --v-border-strong: var(--ios-border-strong);
+  --v-fg: var(--ios-fg);
+  --v-fg-muted: var(--ios-fg-secondary);
+  --v-fg-faint: var(--ios-fg-tertiary);
+  --v-pill-bg: var(--ios-accent);
+  --v-pill-fg: #ffffff;
+  --v-pill-hover: var(--ios-accent-hover);
+  --v-sage-bg: var(--ios-accent-soft);
+  --v-sage-fg: var(--ios-fg);
+  --v-sage-border: rgba(29, 29, 31, 0.14);
+  --v-ok-bg: var(--ios-green-soft);
+  --v-ok-fg: var(--ios-green-fg);
+  --v-ok-border: rgba(52, 199, 89, 0.22);
+}
+
+:root[data-theme="dafeiyu"] {
+  color-scheme: light;
+  --ios-bg: #eef6ff;
+  --ios-grouped-bg: #e6f1ff;
+  --ios-card: rgba(255, 255, 255, 0.86);
+  --ios-card-solid: #ffffff;
+  --ios-fill: rgba(0, 108, 228, 0.085);
+  --ios-fill-hover: rgba(0, 108, 228, 0.14);
+  --ios-border: rgba(14, 124, 244, 0.13);
+  --ios-border-strong: rgba(0, 132, 255, 0.44);
+  --ios-specular: rgba(255, 255, 255, 0.96);
+  --ios-fg: #0f2137;
+  --ios-fg-secondary: #4e6785;
+  --ios-fg-tertiary: #7b93b0;
+  --ios-accent: #007aff;
+  --ios-accent-gradient: linear-gradient(135deg, #0072ff 0%, #00a6ff 100%);
+  --ios-accent-hover: #0062d6;
+  --ios-accent-soft: rgba(0, 122, 255, 0.11);
+  --ios-accent-fg: #ffffff;
+  --ios-green: #22c55e;
+  --ios-green-soft: rgba(34, 197, 94, 0.13);
+  --ios-green-fg: #15803d;
+  --ios-glass: rgba(246, 251, 255, 0.78);
+  --ios-glass-border: rgba(255, 255, 255, 0.88);
+  --ios-mesh-1: rgba(0, 140, 255, 0.16);
+  --ios-mesh-2: rgba(56, 189, 248, 0.15);
+  --ios-mesh-3: rgba(99, 102, 241, 0.09);
   --v-bg: var(--ios-bg);
   --v-bg-elevated: var(--ios-card-solid);
   --v-bg-muted: var(--ios-fill);
@@ -88,10 +90,10 @@
   --v-pill-hover: var(--ios-accent-hover);
   --v-sage-bg: var(--ios-accent-soft);
   --v-sage-fg: var(--ios-accent);
-  --v-sage-border: rgba(0, 113, 227, 0.18);
+  --v-sage-border: rgba(0, 122, 255, 0.2);
   --v-ok-bg: var(--ios-green-soft);
   --v-ok-fg: var(--ios-green-fg);
-  --v-ok-border: rgba(52, 199, 89, 0.22);
+  --v-ok-border: rgba(34, 197, 94, 0.24);
 }
 
 :root[data-theme="emerald"] {
@@ -301,15 +303,14 @@ body {
 }
 
 .v-pill-primary {
-  background: var(--ios-accent);
+  background: var(--ios-accent-gradient, var(--ios-accent));
   color: var(--ios-accent-fg);
-  box-shadow: 0 2px 10px -2px rgba(0, 122, 255, 0.35);
-  transition: background-color 0.16s ease, transform 0.12s ease,
-    opacity 0.16s ease;
+  box-shadow: 0 3px 12px -2px rgba(0, 122, 255, 0.25);
+  transition: filter 0.16s ease, transform 0.12s ease, opacity 0.16s ease;
 }
 
 .v-pill-primary:hover:not(:disabled) {
-  background: var(--ios-accent-hover);
+  filter: brightness(0.95);
 }
 
 .v-pill-primary:active:not(:disabled) {

@@ -11,6 +11,8 @@ export interface SiteBrandingConfig {
   brandName: string;
   logoUrl: string;
   defaultTheme: SiteThemePreset;
+  mascotUrl?: string;
+  mascotGreeting?: string;
 }
 
 export interface FixedQrCodeItem {
@@ -372,15 +374,23 @@ export function getSiteBrandingConfig(): SiteBrandingConfig {
   const rawLogoUrl = (stored.logoUrl ?? process.env.SITE_BRAND_LOGO ?? "")
     .trim()
     .slice(0, 300_000);
+  const rawMascotUrl = (stored.mascotUrl ?? "")
+    .trim()
+    .slice(0, 400_000);
+  const rawMascotGreeting = (stored.mascotGreeting ?? "")
+    .trim()
+    .slice(0, 120);
 
   return {
     brandName: rawBrandName,
     logoUrl: isSafeBrandLogoUrl(rawLogoUrl) ? rawLogoUrl : "",
     defaultTheme,
+    mascotUrl: isSafeBrandLogoUrl(rawMascotUrl) ? rawMascotUrl : "",
+    mascotGreeting: rawMascotGreeting,
   };
 }
 
-// 【功能】保存站点品牌名称、Logo 与默认主题预设到 SQLite
+// 【功能】保存站点品牌名称、Logo、看板娘形象与默认主题预设到 SQLite
 export function saveSiteBrandingConfig(
   patch: Partial<SiteBrandingConfig>
 ): SiteBrandingConfig {
@@ -394,6 +404,17 @@ export function saveSiteBrandingConfig(
       ? String(patch.logoUrl).trim().slice(0, 300_000)
       : current.logoUrl;
   const safeLogo = isSafeBrandLogoUrl(rawLogo) ? rawLogo : current.logoUrl;
+  const rawMascot =
+    patch.mascotUrl !== undefined
+      ? String(patch.mascotUrl).trim().slice(0, 400_000)
+      : current.mascotUrl || "";
+  const safeMascot = isSafeBrandLogoUrl(rawMascot)
+    ? rawMascot
+    : current.mascotUrl || "";
+  const mascotGreeting =
+    patch.mascotGreeting !== undefined
+      ? String(patch.mascotGreeting).trim().slice(0, 120)
+      : current.mascotGreeting || "";
   const defaultTheme =
     patch.defaultTheme !== undefined
       ? normalizeSiteThemePreset(patch.defaultTheme)
@@ -403,6 +424,8 @@ export function saveSiteBrandingConfig(
     brandName,
     logoUrl: safeLogo,
     defaultTheme,
+    mascotUrl: safeMascot,
+    mascotGreeting,
   };
 
   const db = getDb();
