@@ -195,7 +195,7 @@ function CryptoPayCheckoutContent() {
 
   const backHref =
     orderNo && session?.status === "paid"
-      ? `/?paidOrderNo=${encodeURIComponent(orderNo)}`
+      ? `/activate?orderNo=${encodeURIComponent(orderNo)}`
       : "/";
 
   const loadSession = useCallback(
@@ -530,7 +530,7 @@ function CryptoPayCheckoutContent() {
         error?: string;
       };
       if (data.alreadyPaid) {
-        router.push(`/?paidOrderNo=${encodeURIComponent(orderNo)}`);
+        router.push(`/activate?orderNo=${encodeURIComponent(orderNo)}`);
         return;
       }
       if (!res.ok && res.status !== 403 && res.status !== 404) {
@@ -549,7 +549,7 @@ function CryptoPayCheckoutContent() {
     if (!isSettledPaid || !orderNo) return;
     if (overpaidUsd > 0.01) return;
     const timer = window.setTimeout(() => {
-      router.push(`/?paidOrderNo=${encodeURIComponent(orderNo)}`);
+      router.push(`/activate?orderNo=${encodeURIComponent(orderNo)}`);
     }, 2200);
     return () => window.clearTimeout(timer);
   }, [isSettledPaid, overpaidUsd, orderNo, router]);
@@ -861,7 +861,7 @@ function CryptoPayCheckoutContent() {
               ) : null}
 
               <Link
-                href={`/?paidOrderNo=${encodeURIComponent(orderNo)}`}
+                href={`/activate?orderNo=${encodeURIComponent(orderNo)}`}
                 className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-950 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
               >
                 <span>前往填写凭证激活套餐</span>

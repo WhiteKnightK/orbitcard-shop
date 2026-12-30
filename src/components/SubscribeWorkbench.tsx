@@ -1488,16 +1488,12 @@ export function SubscribeWorkbench({
 
               <div className="flex items-center justify-center gap-1.5 text-xs text-[var(--ios-fg-tertiary)]">
                 <span>已有兑换卡密？</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBuyingPlan(null);
-                    setRedeemModalOpen(true);
-                  }}
+                <a
+                  href="/activate?mode=redeem"
                   className="font-medium text-[var(--ios-accent)] hover:underline"
                 >
-                  使用卡密直接核销
-                </button>
+                  前往宽屏激活台核销 →
+                </a>
               </div>
             </div>
           </div>

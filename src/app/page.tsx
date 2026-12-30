@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AssistantPanel } from "@/components/AssistantPanel";
 import { OrdersPanel } from "@/components/OrdersPanel";
 import { SubscribeWorkbench } from "@/components/SubscribeWorkbench";
@@ -126,6 +127,7 @@ function removeOrderNoLocally(orderNo: string) {
 
 // 【功能】对接真实后端 API 的主页面容器与订单轮询控制器
 export default function HomePage() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<NavTab>("subscribe");
   const [apiMode, setApiMode] = useState<"live" | "demo" | "fallback">("demo");
   const [plans, setPlans] = useState<PlanItem[]>(CATALOG_PLANS);
@@ -318,15 +320,15 @@ export default function HomePage() {
       document.documentElement.setAttribute("data-theme", cachedDefault);
 
       const sp = new URLSearchParams(window.location.search);
+      const tabParam = sp.get("tab")?.trim();
+      if (tabParam === "orders" || tabParam === "assistant" || tabParam === "subscribe") {
+        setActiveTab(tabParam);
+      }
       const paidNo = sp.get("paidOrderNo")?.trim();
       if (paidNo) {
         saveOrderNoLocally(paidNo);
-        setActiveOrderNo(paidNo);
-        void syncSingleOrder(paidNo, true);
-        sp.delete("paidOrderNo");
-        const cleanQs = sp.toString();
-        const cleanUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ""}${window.location.hash}`;
-        window.history.replaceState({}, "", cleanUrl);
+        router.replace(`/activate?orderNo=${encodeURIComponent(paidNo)}`);
+        return;
       }
     }
   }, []);
@@ -335,6 +337,21 @@ export default function HomePage() {
     if (!activeOrderNo) return null;
     return orders.find((o) => o.orderNo === activeOrderNo) ?? null;
   }, [orders, activeOrderNo]);
+
+  useEffect(() => {
+    if (!activeOrder) return;
+    if (
+      activeOrder.status === "awaiting_credential" ||
+      activeOrder.status === "queued" ||
+      activeOrder.status === "processing" ||
+      activeOrder.status === "awaiting_captcha"
+    ) {
+      const targetNo = activeOrder.orderNo;
+      setActiveOrderNo(null);
+      setActivePaymentSession(null);
+      router.push(`/activate?orderNo=${encodeURIComponent(targetNo)}`);
+    }
+  }, [activeOrder, router]);
 
   const pendingCount = useMemo(() => {
     return orders.filter(
@@ -600,12 +617,8 @@ export default function HomePage() {
 
         if (data.alreadyPaid && data.order) {
           upsertOrder(data.order);
-          setActiveOrderNo(data.order.orderNo);
-          setActiveTab("subscribe");
-          alert(
-            data.error ||
-              "检测到该订单已完成支付，系统已自动进入填写凭证激活步骤"
-          );
+          setActiveOrderNo(null);
+          router.push(`/activate?orderNo=${encodeURIComponent(data.order.orderNo)}`);
           return;
         }
 
@@ -666,8 +679,7 @@ export default function HomePage() {
         brandName={siteBranding.brandName}
         logoUrl={siteBranding.logoUrl}
         onOpenRedeem={() => {
-          setActiveTab("subscribe");
-          setRedeemModalTrigger((n) => n + 1);
+          router.push("/activate?mode=redeem");
         }}
       />
 
@@ -728,6 +740,11 @@ export default function HomePage() {
           <OrdersPanel
             orders={orders}
             onResumePayment={(orderNo) => {
+              const target = orders.find((o) => o.orderNo === orderNo);
+              if (target && target.status !== "pending_payment") {
+                router.push(`/activate?orderNo=${encodeURIComponent(orderNo)}`);
+                return;
+              }
               setActiveOrderNo(orderNo);
               setActiveTab("subscribe");
             }}

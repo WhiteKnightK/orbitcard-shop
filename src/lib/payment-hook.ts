@@ -209,7 +209,7 @@ export async function createEpayQrOrder(
     "http://localhost:3000"
   ).replace(/\/+$/, "");
   const notifyUrl = `${origin}/api/payment/webhook`;
-  const returnUrl = `${origin}/?paidOrderNo=${encodeURIComponent(order.orderNo)}`;
+  const returnUrl = `${origin}/activate?orderNo=${encodeURIComponent(order.orderNo)}`;
 
   const base = epay.apiUrl
     .replace(/\/+$/, "")
@@ -360,7 +360,7 @@ export async function createDirectPaymentSession(
       ""
     );
     const notifyUrl = `${origin}/api/payment/webhook`;
-    const returnUrl = `${origin}/?paidOrderNo=${encodeURIComponent(order.orderNo)}`;
+    const returnUrl = `${origin}/activate?orderNo=${encodeURIComponent(order.orderNo)}`;
 
     return {
       provider: "epay",
