@@ -129,6 +129,10 @@
      EPAY_PID=<第5步提取或留空>
      EPAY_KEY=<第5步提取或留空>
      EPAY_CHANNELS=<alipay 或 wxpay 或 alipay,wxpay>
+     # 可选：若用户希望同时开启 8 链 USDT/USDC 扫码收款，按 https://github.com/WhiteKnightK/evm-crypto-hook 的 TUTORIAL.md 同机部署本机 127.0.0.1:3210 网关后填入以下三项：
+     CRYPTO_PAY_API_URL=http://127.0.0.1:3210
+     CRYPTO_PAY_API_KEY=<与evm-crypto-hook一致的API_KEY>
+     CRYPTO_PAY_WEBHOOK_SECRET=<与evm-crypto-hook一致的WEBHOOK_SECRET>
      ```
    - **关键检查**：`ALLOW_MOCK_PAYMENT` 必须为 `false`；`SITE_BASE_URL` 必须为 `https://<公网域名>`（严禁填 `localhost`，否则支付异步回调无法送达）。
 5. **生产构建与 `systemd` 守护服务**：
