@@ -272,17 +272,17 @@ const PLAN_CARD_COPY: Record<
   },
 };
 
-// 【功能】为每款商品渲染 iOS App Store 风格的高质感圆角矩形应用图标（Squircle）
+// 【功能】为每款商品渲染 iOS App Store 圆角图标容器与各模型官方原版矢量图标
 function renderIosAppIcon(plan: PlanItem) {
   if (plan.serviceCode === "chatgpt" && plan.category === "credits") {
     return (
-      <div
-        style={{
-          background: "linear-gradient(145deg, #ff9f0a 0%, #ff5e3a 100%)",
-        }}
-        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] text-white shadow-sm ring-1 ring-black/6"
-      >
-        <Zap className="h-6 w-6 fill-white/90 stroke-[1.8]" />
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] bg-white shadow-xs ring-1 ring-black/8">
+        <img
+          src="/brand/models/openai-green.svg"
+          alt="OpenAI"
+          className="h-7 w-7 select-none"
+          draggable={false}
+        />
       </div>
     );
   }
@@ -290,39 +290,23 @@ function renderIosAppIcon(plan: PlanItem) {
   if (plan.serviceCode === "chatgpt") {
     const isPro = plan.type.startsWith("gpt-pro");
     const bg = isPro
-      ? "linear-gradient(145deg, #2c2c2e 0%, #111113 100%)"
-      : "linear-gradient(145deg, #10a37f 0%, #0b7a5f 100%)";
-    const strokeColor = isPro ? "#f5d78e" : "#ffffff";
+      ? "linear-gradient(145deg, #262629 0%, #0f0f11 100%)"
+      : "linear-gradient(145deg, #10a37f 0%, #0c8768 100%)";
     return (
       <div
         style={{ background: bg }}
-        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] shadow-sm ring-1 ring-black/8"
+        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] shadow-xs ring-1 ring-black/8"
       >
-        <svg viewBox="0 0 24 24" fill="none" className="h-6.5 w-6.5">
-          <g
-            stroke={strokeColor}
-            strokeWidth="1.65"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="12" cy="12" r="2.6" />
-            <ellipse cx="12" cy="12" rx="7.6" ry="3.6" />
-            <ellipse
-              cx="12"
-              cy="12"
-              rx="7.6"
-              ry="3.6"
-              transform="rotate(60 12 12)"
-            />
-            <ellipse
-              cx="12"
-              cy="12"
-              rx="7.6"
-              ry="3.6"
-              transform="rotate(120 12 12)"
-            />
-          </g>
-        </svg>
+        <img
+          src={
+            isPro
+              ? "/brand/models/openai-gold.svg"
+              : "/brand/models/openai-white.svg"
+          }
+          alt="OpenAI"
+          className="h-6.5 w-6.5 select-none"
+          draggable={false}
+        />
       </div>
     );
   }
@@ -331,51 +315,28 @@ function renderIosAppIcon(plan: PlanItem) {
     return (
       <div
         style={{
-          background: "linear-gradient(145deg, #26272b 0%, #0d0d0f 100%)",
+          background: "linear-gradient(145deg, #1c1d20 0%, #09090b 100%)",
         }}
-        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] text-white shadow-sm ring-1 ring-black/10"
+        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] shadow-xs ring-1 ring-black/12"
       >
-        <svg viewBox="0 0 24 24" fill="none" className="h-6 w-6">
-          <circle
-            cx="12"
-            cy="12"
-            r="6.8"
-            stroke="white"
-            strokeWidth="1.9"
-            strokeOpacity="0.92"
-          />
-          <path
-            d="M6.2 17.8L17.8 6.2"
-            stroke="white"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-        </svg>
+        <img
+          src="/brand/models/grok-white.svg"
+          alt="Grok"
+          className="h-7 w-7 select-none"
+          draggable={false}
+        />
       </div>
     );
   }
 
-  const gradId = `gemini_${plan.type}`;
   return (
-    <div
-      style={{
-        background: "linear-gradient(145deg, #ffffff 0%, #eef3ff 100%)",
-      }}
-      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] shadow-sm ring-1 ring-black/8"
-    >
-      <svg viewBox="0 0 24 24" fill="none" className="h-6.5 w-6.5">
-        <defs>
-          <linearGradient id={gradId} x1="3" y1="3" x2="21" y2="21">
-            <stop offset="0%" stopColor="#1a73e8" />
-            <stop offset="52%" stopColor="#8e54e9" />
-            <stop offset="100%" stopColor="#eb4d88" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M12 2.5C12.4 7.8 16.2 11.6 21.5 12C16.2 12.4 12.4 16.2 12 21.5C11.6 16.2 7.8 12.4 2.5 12C7.8 11.6 11.6 7.8 12 2.5Z"
-          fill={`url(#${gradId})`}
-        />
-      </svg>
+    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[13px] bg-white shadow-xs ring-1 ring-black/8">
+      <img
+        src="/brand/models/gemini-color.svg"
+        alt="Gemini"
+        className="h-7 w-7 select-none"
+        draggable={false}
+      />
     </div>
   );
 }
