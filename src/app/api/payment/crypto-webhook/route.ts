@@ -7,7 +7,10 @@ import {
   getStoredOrder,
   updateStoredOrder,
 } from "@/lib/order-store";
-import { notifyPaymentReceived } from "@/lib/pushplus";
+import {
+  notifyHotWalletLowGas,
+  notifyPaymentReceived,
+} from "@/lib/pushplus";
 
 // 【功能】接收 evm-crypto-hook 链上确认到账 HMAC-SHA256 签名回调并原子触发订单履约
 export async function POST(request: NextRequest) {
@@ -34,6 +37,28 @@ export async function POST(request: NextRequest) {
       payload = JSON.parse(rawBody) as Record<string, unknown>;
     } catch {
       return NextResponse.json({ error: "Malformed JSON" }, { status: 400 });
+    }
+
+    if (payload.event === "hot_gas.low") {
+      notifyHotWalletLowGas({
+        hotWalletAddress: String(payload.hot_wallet_address || ""),
+        targetNetwork: String(payload.target_network || ""),
+        tokenSymbol: String(payload.token_symbol || "USDC"),
+        amountUsd: String(payload.amount_usd || "0.00"),
+        orderNo:
+          typeof payload.merchant_order_no === "string"
+            ? payload.merchant_order_no
+            : undefined,
+        hasBaseEth:
+          typeof payload.has_base_eth === "string"
+            ? payload.has_base_eth
+            : undefined,
+        neededBaseEth:
+          typeof payload.needed_base_eth === "string"
+            ? payload.needed_base_eth
+            : undefined,
+      });
+      return NextResponse.json({ ok: true, alerted: true });
     }
 
     if (payload.event !== "order.paid" || payload.status !== "paid") {

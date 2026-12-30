@@ -190,6 +190,31 @@ export function notifySupportAdminReply(params: {
   void sendPushPlusMessage(title, lines.join("\n"));
 }
 
+// 【功能】触发“Base 归集主热钱包缺原生 ETH Gas”PushPlus 推送告警
+export function notifyHotWalletLowGas(params: {
+  hotWalletAddress: string;
+  targetNetwork: string;
+  tokenSymbol: string;
+  amountUsd: string;
+  orderNo?: string;
+  hasBaseEth?: string;
+  neededBaseEth?: string;
+}): void {
+  const title = `[AI代充] Base 主热钱包缺 ETH Gas 待补充`;
+  const lines = [
+    `### ⚠️ Base 主热钱包需补充少量原生 ETH`,
+    `- **只需补充网络**：**Base (Chain 8453 · 原生 ETH)**`,
+    `- **热钱包地址**：\`${params.hotWalletAddress}\``,
+    ...(params.orderNo ? [`- **待归集订单**：\`${params.orderNo}\``] : []),
+    `- **待归集资产**：$${params.amountUsd} ${params.tokenSymbol} (${params.targetNetwork})`,
+    ...(params.hasBaseEth
+      ? [`- **当前 Base ETH**：\`${params.hasBaseEth} ETH\`（需约 \`${params.neededBaseEth || "0.0005"} ETH\`）`]
+      : []),
+    `- **说明**：无需在其他链存 Gas！只需往 **Base 链**上述热钱包地址转入少量 ETH（如 $5~$10），系统将按需自动跨链补 Gas 到目标子钱包并完成全链归集（不影响买家订单实时开通）。`,
+  ];
+  void sendPushPlusMessage(title, lines.join("\n"));
+}
+
 // 【功能】触发“订单履约失败 / 上游异常”PushPlus 告警推送
 export function notifyOrderFailure(params: {
   orderNo: string;

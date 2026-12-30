@@ -29,12 +29,9 @@ import {
   CircleAlert,
   Clock,
   Copy,
-  ExternalLink,
   Loader2,
-  QrCode,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
   Wallet,
 } from "lucide-react";
 import { CryptoWalletProvider } from "@/components/CryptoWalletProvider";
@@ -78,6 +75,14 @@ interface CryptoDepositItem {
   created_at: number;
 }
 
+interface BelowThresholdItem {
+  chain_id: number;
+  network: string;
+  token_symbol: string;
+  accumulated_usd: string;
+  min_sweep_usd: string;
+}
+
 interface CryptoSettlementPayload {
   outcome: string;
   enough: boolean;
@@ -91,6 +96,7 @@ interface CryptoSettlementPayload {
   confirmed_count: number;
   confirming_count: number;
   risk_blocked_count: number;
+  below_threshold?: BelowThresholdItem[];
 }
 
 interface CryptoCheckoutPayload {
@@ -110,11 +116,6 @@ interface CryptoCheckoutPayload {
   status: string;
   confirmations: number;
   requiredConfirmations: number;
-  detectedChainId?: number;
-  detectedNetwork?: string;
-  detectedToken?: string;
-  txHash?: string;
-  explorerUrl?: string;
   expiresAt: number;
   networks: CryptoNetworkItem[];
   settlement?: CryptoSettlementPayload;
@@ -142,44 +143,45 @@ const NETWORK_ICONS: Record<string, string> = {
 };
 
 const PENDING_TX_STORAGE_KEY = "orbitcard.crypto_pending_txs_v2";
+const MIN_VISIBLE_DEPOSIT_USD = 0.01;
 
-// 【功能】根据网络标识返回官方矢量图标路径
-function getNetworkIcon(id: string): string {
+// 【功能】获取指定链 ID 对应的官方图标路径
+function networkIcon(id: string): string {
   return NETWORK_ICONS[(id || "").toLowerCase()] ?? "/brand/payout/ethereum.svg";
 }
 
-// 【功能】根据代币符号返回官方矢量图标路径
-function getTokenIcon(symbol: string): string {
-  return (symbol || "").toUpperCase().startsWith("USDC")
-    ? "/brand/payout/usdc.svg"
-    : "/brand/payout/usdt.svg";
+// 【功能】获取指定代币符号对应的官方图标路径
+function tokenIcon(symbol: string): string {
+  return (symbol || "").toUpperCase().startsWith("USDT")
+    ? "/brand/payout/usdt.svg"
+    : "/brand/payout/usdc.svg";
 }
 
-// 【功能】缩短十六进制地址或交易哈希用于界面展示
+// 【功能】缩短链上地址或交易哈希用于界面展示
 function shortHex(hex: string): string {
   const s = (hex || "").trim();
   if (s.length <= 14) return s;
   return `${s.slice(0, 6)}…${s.slice(-4)}`;
 }
 
-// 【功能】渲染多钱包叠层徽标（MetaMask + OKX + Binance）
+// 【功能】渲染三钱包叠层徽标（MetaMask + OKX + Binance）
 function WalletProviderStack() {
   return (
     <span className="flex shrink-0 items-center">
-      <span className="relative z-30 flex size-[26px] items-center justify-center overflow-hidden rounded-full bg-[#fffaf5] ring-2 ring-white transition-transform duration-300 group-hover/wallet:-translate-x-0.5">
-        <img src="/brand/wallets/metamask-fox.svg" width={17} height={16} alt="" />
+      <span className="relative z-30 flex size-[22px] items-center justify-center overflow-hidden rounded-full bg-[#fffaf5] ring-1 ring-zinc-200">
+        <img src="/brand/wallets/metamask-fox.svg" width={14} height={13} alt="" />
       </span>
-      <span className="relative z-20 -ml-2.5 flex size-[26px] overflow-hidden rounded-full ring-2 ring-white transition-transform duration-300 group-hover/wallet:-translate-y-0.5">
-        <img src="/brand/wallets/okx.svg" width={26} height={26} alt="" />
+      <span className="relative z-20 -ml-2 flex size-[22px] overflow-hidden rounded-full ring-1 ring-white">
+        <img src="/brand/wallets/okx.svg" width={22} height={22} alt="" />
       </span>
-      <span className="relative z-10 -ml-2.5 flex size-[26px] overflow-hidden rounded-full ring-2 ring-white transition-transform duration-300 group-hover/wallet:translate-x-0.5">
-        <img src="/brand/wallets/binance.svg" width={26} height={26} alt="" />
+      <span className="relative z-10 -ml-2 flex size-[22px] overflow-hidden rounded-full ring-1 ring-white">
+        <img src="/brand/wallets/binance.svg" width={22} height={22} alt="" />
       </span>
     </span>
   );
 }
 
-// 【功能】将钱包错误对象转换为清晰易读的用户提示
+// 【功能】将钱包错误对象转换为面向普通用户的简洁中文提示
 function formatWalletError(err: unknown): string {
   const raw =
     err && typeof err === "object" && "shortMessage" in err
@@ -194,15 +196,15 @@ function formatWalletError(err: unknown): string {
     lower.includes("cancelled") ||
     lower.includes("canceled")
   ) {
-    return "您已取消钱包签名请求";
+    return "已取消钱包请求";
   }
   if (lower.includes("insufficient funds") || lower.includes("exceeds balance")) {
-    return "当前钱包代币余额或链上原生 Gas 手续费不足";
+    return "当前钱包代币余额或链上 Gas 手续费不足";
   }
-  return raw || "钱包调用失败，请检查当前网络与余额后重试";
+  return raw || "钱包调用未完成，请检查当前网络与余额";
 }
 
-// 【功能】渲染集成 Reown AppKit 钱包连接器、8 链分笔累计扫描与结算差额/超付核对的收银台主面板
+// 【功能】渲染原版左右分栏加密货币收银台（专属地址二维码 + Web3 钱包连接器 + 8 链检测表 + 归集满额校验）
 function CryptoPayCheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -219,32 +221,43 @@ function CryptoPayCheckoutContent() {
   const [loading, setLoading] = useState<boolean>(true);
   const [fatalError, setFatalError] = useState<string | null>(null);
 
-  const [payTab, setPayTab] = useState<"wallet" | "address">("wallet");
-  const [showQrCode, setShowQrCode] = useState<boolean>(false);
-  const [copiedAddr, setCopiedAddr] = useState<boolean>(false);
-  const [showChainBreakdown, setShowChainBreakdown] = useState<boolean>(false);
+  const [copied, setCopied] = useState<boolean>(false);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [confirming, setConfirming] = useState<boolean>(false);
+  const [showBreakdown, setShowBreakdown] = useState<boolean>(false);
+  const [walletDrawerOpen, setWalletDrawerOpen] = useState<boolean>(false);
 
   const [selectedToken, setSelectedToken] = useState<"USDC" | "USDT">("USDT");
   const [selectedChainId, setSelectedChainId] = useState<number | null>(null);
-  const [transferAmountInput, setTransferAmountInput] = useState<string>("");
+  const [walletAmount, setWalletAmount] = useState<string>("");
   const [userEditedAmount, setUserEditedAmount] = useState<boolean>(false);
   const [tokenBalance, setTokenBalance] = useState<string | null>(null);
-
   const [walletBusy, setWalletBusy] = useState<boolean>(false);
-  const [refreshingScan, setRefreshingScan] = useState<boolean>(false);
-  const [confirmingSettle, setConfirmingSettle] = useState<boolean>(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [settleNotice, setSettleNotice] = useState<string | null>(null);
 
-  const [shortfallDialog, setShortfallDialog] = useState<{
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmNotice, setConfirmNotice] = useState<string | null>(null);
+
+  const [belowModal, setBelowModal] = useState<
+    Array<{
+      network: string;
+      name: string;
+      token_symbol: string;
+      accumulated_usd: string;
+      min_sweep_usd: string;
+      shortfall_usd: string;
+    }> | null
+  >(null);
+  const [shortfallModal, setShortfallModal] = useState<{
     confirmedUsd: string;
     baseUsd: string;
     shortfallUsd: string;
   } | null>(null);
-  const [confirmingDialogOpen, setConfirmingDialogOpen] = useState<boolean>(false);
+  const [unconfirmedDialogOpen, setUnconfirmedDialogOpen] =
+    useState<boolean>(false);
 
   const pollInFlightRef = useRef<boolean>(false);
-  const lastAutoScanAtRef = useRef<number>(0);
+  const lastChainScanAtRef = useRef<number>(0);
+  const lastUserActivityAtRef = useRef<number>(Date.now());
   const replayedPendingRef = useRef<boolean>(false);
 
   const backHref = orderNo ? `/?paidOrderNo=${encodeURIComponent(orderNo)}` : "/";
@@ -286,9 +299,9 @@ function CryptoPayCheckoutContent() {
       }
       pollInFlightRef.current = true;
       if (!silent) setLoading(true);
-      if (scanMode === "force") setRefreshingScan(true);
+      if (scanMode === "force") setRefreshing(true);
       if (scanMode === "auto" || scanMode === "force") {
-        lastAutoScanAtRef.current = Date.now();
+        lastChainScanAtRef.current = Date.now();
       }
       try {
         const qs =
@@ -313,7 +326,7 @@ function CryptoPayCheckoutContent() {
         );
         const data = (await res.json()) as CryptoCheckoutPayload;
         if (!res.ok) {
-          throw new Error(data.error || "加载加密货币支付会话失败");
+          throw new Error(data.error || "加载充值地址失败");
         }
         setSession(data);
         setFatalError(null);
@@ -321,14 +334,14 @@ function CryptoPayCheckoutContent() {
       } catch (err) {
         if (!silent) {
           setFatalError(
-            err instanceof Error ? err.message : "加载加密支付会话失败"
+            err instanceof Error ? err.message : "加载充值地址失败"
           );
         }
         return null;
       } finally {
         pollInFlightRef.current = false;
         if (!silent) setLoading(false);
-        if (scanMode === "force") setRefreshingScan(false);
+        if (scanMode === "force") setRefreshing(false);
       }
     },
     [orderNo]
@@ -336,13 +349,14 @@ function CryptoPayCheckoutContent() {
 
   useEffect(() => {
     if (!orderNo) {
-      setFatalError("缺少订单号参数，请返回商品页重新发起订单");
+      setFatalError("缺少订单号参数，请返回商品页重新下单");
       setLoading(false);
       return;
     }
+    lastUserActivityAtRef.current = Date.now();
     void (async () => {
-      const initData = await loadSession("POST", "none", false);
-      if (initData && initData.status !== "paid") {
+      const init = await loadSession("POST", "none", false);
+      if (init && init.status !== "paid") {
         void loadSession("GET", "auto", true);
       }
     })();
@@ -358,8 +372,7 @@ function CryptoPayCheckoutContent() {
         string,
         Array<{ chainId: number; txHash: string }>
       >;
-      const savedList = map[orderNo] || [];
-      for (const item of savedList) {
+      for (const item of map[orderNo] || []) {
         if (item?.chainId && item?.txHash) {
           void submitTxToBackend(item.chainId, item.txHash);
         }
@@ -369,48 +382,82 @@ function CryptoPayCheckoutContent() {
     }
   }, [session, orderNo, submitTxToBackend]);
 
-  const isOrderSettledPaid = Boolean(
+  const isSettledPaid = Boolean(
     session &&
       (session.status === "paid" ||
         (session.order && session.order.status !== "pending_payment"))
   );
 
   useEffect(() => {
-    if (!orderNo || !session || isOrderSettledPaid) return;
+    if (!orderNo || !session || isSettledPaid) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       const now = Date.now();
-      const shouldScan = now - lastAutoScanAtRef.current >= 9_000;
+      const activeWindow = now - lastUserActivityAtRef.current <= 180_000;
+      const intervalMs = activeWindow ? 10_000 : 24_000;
+      const shouldScan = now - lastChainScanAtRef.current >= intervalMs;
       void loadSession("GET", shouldScan ? "auto" : "none", true);
     }, 3_000);
     return () => window.clearInterval(timer);
-  }, [orderNo, session, isOrderSettledPaid, loadSession]);
+  }, [orderNo, session, isSettledPaid, loadSession]);
+
+  useEffect(() => {
+    if (account.isConnected) {
+      setWalletDrawerOpen(true);
+    }
+  }, [account.isConnected]);
 
   const networks = useMemo(() => session?.networks ?? [], [session?.networks]);
+  const deposits = useMemo(() => session?.deposits ?? [], [session?.deposits]);
 
-  const availableNetworksForToken = useMemo(() => {
-    const filtered = networks.filter((n) =>
-      n.tokens.some((t) => t.symbol.toUpperCase() === selectedToken)
-    );
-    return filtered.sort((a, b) =>
-      a.chain_id === 8453
-        ? -1
-        : b.chain_id === 8453
-        ? 1
-        : a.chain_id === 42161
-        ? -1
-        : b.chain_id === 42161
-        ? 1
-        : a.chain_id - b.chain_id
-    );
-  }, [networks, selectedToken]);
+  const baseUsd = Number(session?.baseAmountUsd || "0");
+  const totalConfirmedUsd = Number(session?.confirmedTotalUsd || "0");
+  const totalDetectedUsd = Number(session?.detectedTotalUsd || "0");
+  const shortfallUsd = Math.max(0, Number(session?.shortfallUsd ?? baseUsd));
+  const overpaidUsd = Math.max(
+    0,
+    Number(
+      session?.overpaidUsd ||
+        session?.order?.cryptoOverpaidUsd ||
+        Math.max(0, totalConfirmedUsd - baseUsd).toFixed(2)
+    )
+  );
+
+  const recommendedPayStr = useMemo(() => {
+    if (!session) return "";
+    if (session.mode === "single_wallet") {
+      return session.payAmountUsd || session.baseAmountUsd;
+    }
+    const rem = Math.max(0, baseUsd - totalDetectedUsd);
+    if (rem > 0.01) return rem.toFixed(2);
+    if (shortfallUsd > 0.01) return shortfallUsd.toFixed(2);
+    return baseUsd.toFixed(2);
+  }, [session, baseUsd, totalDetectedUsd, shortfallUsd]);
+
+  useEffect(() => {
+    if (!userEditedAmount && recommendedPayStr) {
+      setWalletAmount(recommendedPayStr);
+    }
+  }, [recommendedPayStr, userEditedAmount]);
+
+  const availableNetworksForToken = useMemo(
+    () =>
+      networks
+        .filter((n) =>
+          n.tokens.some((t) => t.symbol.toUpperCase() === selectedToken)
+        )
+        .sort((a, b) =>
+          a.chain_id === 8453 ? -1 : b.chain_id === 8453 ? 1 : a.chain_id - b.chain_id
+        ),
+    [networks, selectedToken]
+  );
 
   useEffect(() => {
     if (availableNetworksForToken.length === 0) return;
     if (
       account.chainId &&
-      availableNetworksForToken.some((n) => n.chain_id === account.chainId) &&
-      selectedChainId === null
+      selectedChainId === null &&
+      availableNetworksForToken.some((n) => n.chain_id === account.chainId)
     ) {
       setSelectedChainId(account.chainId);
       return;
@@ -419,14 +466,11 @@ function CryptoPayCheckoutContent() {
       selectedChainId === null ||
       !availableNetworksForToken.some((n) => n.chain_id === selectedChainId)
     ) {
-      const preferred =
-        availableNetworksForToken.find((n) => n.chain_id === 8453) ??
-        availableNetworksForToken[0];
-      setSelectedChainId(preferred.chain_id);
+      setSelectedChainId(availableNetworksForToken[0].chain_id);
     }
   }, [availableNetworksForToken, selectedChainId, account.chainId]);
 
-  const activeNetwork = useMemo(
+  const activeNet = useMemo(
     () =>
       availableNetworksForToken.find((n) => n.chain_id === selectedChainId) ??
       availableNetworksForToken[0] ??
@@ -434,99 +478,106 @@ function CryptoPayCheckoutContent() {
     [availableNetworksForToken, selectedChainId]
   );
 
-  const activeTokenSpec = useMemo(
+  const activeTok = useMemo(
     () =>
-      activeNetwork?.tokens.find(
-        (t) => t.symbol.toUpperCase() === selectedToken
-      ) ?? null,
-    [activeNetwork, selectedToken]
+      activeNet?.tokens.find((t) => t.symbol.toUpperCase() === selectedToken) ??
+      null,
+    [activeNet, selectedToken]
   );
-
-  const baseUsdNum = Number(session?.baseAmountUsd || "0");
-  const confirmedUsdNum = Number(session?.confirmedTotalUsd || "0");
-  const unconfirmedUsdNum = Number(session?.unconfirmedTotalUsd || "0");
-  const detectedUsdNum = Number(session?.detectedTotalUsd || "0");
-  const shortfallUsdNum = Math.max(0, Number(session?.shortfallUsd ?? baseUsdNum));
-  const overpaidUsdNum = Math.max(
-    0,
-    Number(
-      session?.overpaidUsd ||
-        session?.order?.cryptoOverpaidUsd ||
-        Math.max(0, confirmedUsdNum - baseUsdNum).toFixed(2)
-    )
-  );
-
-  const recommendedPayUsd = useMemo(() => {
-    if (!session) return "";
-    if (session.mode === "single_wallet") {
-      return session.payAmountUsd || session.baseAmountUsd;
-    }
-    const remaining = Math.max(0, baseUsdNum - detectedUsdNum);
-    if (remaining > 0.01) {
-      return remaining.toFixed(2);
-    }
-    if (shortfallUsdNum > 0.01) {
-      return shortfallUsdNum.toFixed(2);
-    }
-    return baseUsdNum.toFixed(2);
-  }, [session, baseUsdNum, detectedUsdNum, shortfallUsdNum]);
-
-  useEffect(() => {
-    if (!userEditedAmount && recommendedPayUsd) {
-      setTransferAmountInput(recommendedPayUsd);
-    }
-  }, [recommendedPayUsd, userEditedAmount]);
 
   useEffect(() => {
     let cancelled = false;
-    async function loadTokenBalance() {
-      if (!account.address || !activeNetwork || !activeTokenSpec) {
+    async function readBal() {
+      if (!account.address || !activeNet || !activeTok) {
         setTokenBalance(null);
         return;
       }
       try {
-        const publicClient = getPublicClient(wagmiConfig, {
-          chainId: activeNetwork.chain_id as 1 | 10 | 56 | 137 | 8453 | 42161 | 43114 | 59144,
+        const client = getPublicClient(wagmiConfig, {
+          chainId: activeNet.chain_id as 1 | 10 | 56 | 137 | 8453 | 42161 | 43114 | 59144,
         });
-        if (!publicClient) {
-          setTokenBalance(null);
-          return;
-        }
-        const rawBal = await publicClient.readContract({
-          address: getAddress(activeTokenSpec.address),
+        if (!client) return;
+        const raw = await client.readContract({
+          address: getAddress(activeTok.address),
           abi: erc20Abi,
           functionName: "balanceOf",
           args: [getAddress(account.address)],
         });
         if (!cancelled) {
-          const formatted = Number(formatUnits(rawBal, activeTokenSpec.decimals));
-          setTokenBalance(
-            Number.isFinite(formatted) ? formatted.toFixed(2) : "0.00"
-          );
+          const val = Number(formatUnits(raw, activeTok.decimals));
+          setTokenBalance(Number.isFinite(val) ? val.toFixed(2) : "0.00");
         }
       } catch {
         if (!cancelled) setTokenBalance(null);
       }
     }
-    void loadTokenBalance();
+    void readBal();
     return () => {
       cancelled = true;
     };
-  }, [account.address, activeNetwork, activeTokenSpec, session?.detectedTotalUsd]);
+  }, [account.address, activeNet, activeTok, session?.detectedTotalUsd]);
 
-  const deposits = useMemo(() => session?.deposits ?? [], [session?.deposits]);
-  const confirmingDeposits = useMemo(
+  const allChainsBreakdown = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        chainId: number;
+        network: string;
+        name: string;
+        minSweep: number;
+        detectedUsd: number;
+        countedUsd: number;
+        hasSubThreshold: boolean;
+      }
+    >();
+    for (const n of networks) {
+      map.set(n.chain_id, {
+        chainId: n.chain_id,
+        network: n.id,
+        name: n.name,
+        minSweep: Number(n.min_sweep_usd || "0"),
+        detectedUsd: 0,
+        countedUsd: 0,
+        hasSubThreshold: false,
+      });
+    }
+    const bucketSums = new Map<string, { chainId: number; sum: number; confirmed: number }>();
+    for (const d of deposits) {
+      if (d.risk_status !== "allow" || d.status === "failed") continue;
+      const amt = Number(d.amount_usd) || 0;
+      const key = `${d.chain_id}:${d.token_symbol.toUpperCase()}`;
+      const b = bucketSums.get(key) ?? { chainId: d.chain_id, sum: 0, confirmed: 0 };
+      b.sum += amt;
+      if (d.status === "confirmed" || d.status === "settled") {
+        b.confirmed += amt;
+      }
+      bucketSums.set(key, b);
+    }
+    for (const b of bucketSums.values()) {
+      const row = map.get(b.chainId);
+      if (!row) continue;
+      row.detectedUsd += b.sum;
+      if (b.confirmed >= row.minSweep) {
+        row.countedUsd += b.confirmed;
+      } else if (b.sum > 0) {
+        row.hasSubThreshold = true;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.detectedUsd > 0 !== b.detectedUsd > 0) return a.detectedUsd > 0 ? -1 : 1;
+      return a.chainId === 8453 ? -1 : b.chainId === 8453 ? 1 : a.chainId - b.chainId;
+    });
+  }, [networks, deposits]);
+
+  const liveDetectedDeposits = useMemo(
     () => deposits.filter((d) => d.status === "detected"),
     [deposits]
   );
   const confirmedDeposits = useMemo(
-    () =>
-      deposits.filter(
-        (d) => d.status === "confirmed" || d.status === "settled"
-      ),
+    () => deposits.filter((d) => d.status === "confirmed" || d.status === "settled"),
     [deposits]
   );
-  const hasRiskBlocked = useMemo(
+  const hasRiskDeposit = useMemo(
     () =>
       deposits.some(
         (d) => d.risk_status !== "allow" || d.status === "risk_blocked"
@@ -534,95 +585,63 @@ function CryptoPayCheckoutContent() {
     [deposits]
   );
 
-  const perChainBreakdown = useMemo(() => {
-    const map = new Map<
-      number,
-      {
-        chainId: number;
-        id: string;
-        name: string;
-        detected: number;
-        confirmed: number;
-      }
-    >();
-    for (const net of networks) {
-      map.set(net.chain_id, {
-        chainId: net.chain_id,
-        id: net.id,
-        name: net.name,
-        detected: 0,
-        confirmed: 0,
-      });
+  async function copyAddress() {
+    if (!session?.depositAddress) return;
+    lastUserActivityAtRef.current = Date.now();
+    try {
+      await navigator.clipboard.writeText(session.depositAddress);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      return;
     }
-    for (const dep of deposits) {
-      if (dep.risk_status !== "allow" || dep.status === "failed") continue;
-      const amt = Number(dep.amount_usd) || 0;
-      const cur = map.get(dep.chain_id) ?? {
-        chainId: dep.chain_id,
-        id: dep.network,
-        name: dep.network,
-        detected: 0,
-        confirmed: 0,
-      };
-      cur.detected += amt;
-      if (dep.status === "confirmed" || dep.status === "settled") {
-        cur.confirmed += amt;
-      }
-      map.set(dep.chain_id, cur);
-    }
-    return Array.from(map.values()).sort((a, b) => {
-      if (a.detected > 0 !== b.detected > 0) return a.detected > 0 ? -1 : 1;
-      return a.chainId === 8453 ? -1 : b.chainId === 8453 ? 1 : a.chainId - b.chainId;
-    });
-  }, [networks, deposits]);
+  }
 
-  const handleOpenWalletModal = () => {
+  async function handleManualRefresh() {
+    lastUserActivityAtRef.current = Date.now();
     setActionError(null);
+    await loadSession("GET", "force", true);
+  }
+
+  function handleOpenWallet() {
+    lastUserActivityAtRef.current = Date.now();
+    setActionError(null);
+    setWalletDrawerOpen(true);
     void openAppKit({
       view: account.isConnected ? "Account" : "Connect",
     }).catch((err) => {
       setActionError(formatWalletError(err));
     });
-  };
+  }
 
-  const handleDisconnectWallet = async () => {
+  async function handleWalletTransfer() {
+    if (!session || !activeNet || !activeTok) return;
+    lastUserActivityAtRef.current = Date.now();
     setActionError(null);
-    try {
-      await disconnectAppKit({ namespace: "eip155" });
-    } catch {
-      return;
-    }
-  };
-
-  const handleWalletPay = async () => {
-    if (!session || !activeNetwork || !activeTokenSpec) return;
-    setActionError(null);
-    setSettleNotice(null);
+    setConfirmNotice(null);
 
     if (!account.isConnected || !account.address) {
-      handleOpenWalletModal();
+      handleOpenWallet();
       return;
     }
-
-    const cleanAmount = transferAmountInput.trim();
-    if (!/^\d+(\.\d{1,4})?$/.test(cleanAmount) || Number(cleanAmount) <= 0) {
-      setActionError("请输入有效的美元稳定币支付金额（例如 15.94）");
+    const cleanAmt = walletAmount.trim();
+    if (!/^\d+(\.\d{1,4})?$/.test(cleanAmt) || Number(cleanAmt) <= 0) {
+      setActionError("请输入有效的转账金额");
       return;
     }
 
     setWalletBusy(true);
     try {
-      if (account.chainId !== activeNetwork.chain_id) {
-        await switchChainAsync({ chainId: activeNetwork.chain_id });
+      if (account.chainId !== activeNet.chain_id) {
+        await switchChainAsync({ chainId: activeNet.chain_id });
       }
-
-      const atomicAmount = parseUnits(cleanAmount, activeTokenSpec.decimals);
+      const atomic = parseUnits(cleanAmt, activeTok.decimals);
       const txHash = await writeContractAsync({
-        chainId: activeNetwork.chain_id,
-        address: getAddress(activeTokenSpec.address),
+        chainId: activeNet.chain_id,
+        address: getAddress(activeTok.address),
         abi: erc20Abi,
         functionName: "transfer",
-        args: [getAddress(session.depositAddress), atomicAmount],
+        args: [getAddress(session.depositAddress), atomic],
       });
 
       try {
@@ -634,40 +653,29 @@ function CryptoPayCheckoutContent() {
             >)
           : {};
         const list = map[orderNo] || [];
-        list.push({ chainId: activeNetwork.chain_id, txHash });
+        list.push({ chainId: activeNet.chain_id, txHash });
         map[orderNo] = list.slice(-10);
         window.localStorage.setItem(PENDING_TX_STORAGE_KEY, JSON.stringify(map));
       } catch {
         void 0;
       }
 
-      setSettleNotice("交易已广播至区块链，正在自动拉取回执并累计到账金额…");
-      await submitTxToBackend(activeNetwork.chain_id, txHash);
+      setConfirmNotice("钱包转账已广播，正在自动确认区块并累计金额…");
+      await submitTxToBackend(activeNet.chain_id, txHash);
       void loadSession("GET", "force", true);
     } catch (err) {
       setActionError(formatWalletError(err));
     } finally {
       setWalletBusy(false);
     }
-  };
+  }
 
-  const handleCopyDepositAddress = async () => {
-    if (!session?.depositAddress) return;
-    try {
-      await navigator.clipboard.writeText(session.depositAddress);
-      setCopiedAddr(true);
-      window.setTimeout(() => setCopiedAddr(false), 1800);
-    } catch {
-      return;
-    }
-  };
-
-  const executeConfirmSettlement = async () => {
+  async function executeConfirmPayment() {
     if (!orderNo) return;
-    setConfirmingDialogOpen(false);
-    setConfirmingSettle(true);
+    setUnconfirmedDialogOpen(false);
+    setConfirming(true);
+    setConfirmNotice(null);
     setActionError(null);
-    setSettleNotice(null);
     try {
       const res = await fetch(
         `/api/orders/${encodeURIComponent(orderNo)}/crypto`,
@@ -680,61 +688,82 @@ function CryptoPayCheckoutContent() {
       );
       const data = (await res.json()) as CryptoCheckoutPayload;
       if (!res.ok) {
-        throw new Error(data.error || "确认结算失败，请稍后重试");
+        throw new Error(data.error || "确认入账失败");
       }
       setSession(data);
       const st = data.settlement;
       if (data.status === "paid" || st?.enough) {
-        setShortfallDialog(null);
+        setShortfallModal(null);
+        setBelowModal(null);
         return;
       }
-      if (st?.outcome === "underpaid") {
-        setShortfallDialog({
+
+      const below = (st?.below_threshold ?? []).filter(
+        (b) => (Number(b.accumulated_usd) || 0) >= MIN_VISIBLE_DEPOSIT_USD
+      );
+      if (below.length > 0 && Number(st?.confirmed_total_usd || "0") === 0) {
+        setBelowModal(
+          below.map((b) => {
+            const acc = Number(b.accumulated_usd || 0);
+            const min = Number(b.min_sweep_usd || 0);
+            const netName =
+              networks.find((n) => n.id === b.network)?.name ?? b.network;
+            return {
+              network: b.network,
+              name: netName,
+              token_symbol: b.token_symbol,
+              accumulated_usd: acc.toFixed(2),
+              min_sweep_usd: min.toFixed(2),
+              shortfall_usd: Math.max(0, min - acc).toFixed(2),
+            };
+          })
+        );
+        return;
+      }
+
+      if (st?.outcome === "confirming") {
+        setUnconfirmedDialogOpen(true);
+      } else if (st?.outcome === "underpaid") {
+        setShortfallModal({
           confirmedUsd: st.confirmed_total_usd || data.confirmedTotalUsd || "0.00",
           baseUsd: st.base_amount_usd || data.baseAmountUsd,
           shortfallUsd: st.shortfall_usd || data.shortfallUsd || "0.00",
         });
-      } else if (st?.outcome === "confirming") {
-        setConfirmingDialogOpen(true);
       } else if (st?.outcome === "risk_blocked") {
-        setActionError("检测到转入地址触发安全风控拦截，请联系在线客服核查处理。");
+        setActionError("检测到转入地址触发安全风控，请联系客服处理。");
       } else {
-        setSettleNotice(
-          "暂未在 8 条链上检测到新的到账记录；若刚从钱包或交易所发出，请等待数秒上链后再点刷新。"
+        setConfirmNotice(
+          "暂未检测到待入账的转账，链上发出后请稍等片刻再刷新查看。"
         );
       }
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "确认结算失败，请稍后重试"
-      );
+      setActionError(err instanceof Error ? err.message : "确认入账失败");
     } finally {
-      setConfirmingSettle(false);
+      setConfirming(false);
     }
-  };
+  }
 
-  const handleConfirmButtonClick = async () => {
-    if (confirmingDeposits.length > 0 && confirmedUsdNum + 0.01 < baseUsdNum) {
-      setConfirmingDialogOpen(true);
+  async function handleConfirmPayment() {
+    if (liveDetectedDeposits.length > 0 && totalConfirmedUsd + 0.01 < baseUsd) {
+      setUnconfirmedDialogOpen(true);
       return;
     }
-    await executeConfirmSettlement();
-  };
+    await executeConfirmPayment();
+  }
 
   useEffect(() => {
-    if (!isOrderSettledPaid || !orderNo) return;
-    if (overpaidUsdNum > 0.01) {
-      return;
-    }
+    if (!isSettledPaid || !orderNo) return;
+    if (overpaidUsd > 0.01) return;
     const timer = window.setTimeout(() => {
       router.push(`/?paidOrderNo=${encodeURIComponent(orderNo)}`);
     }, 2200);
     return () => window.clearTimeout(timer);
-  }, [isOrderSettledPaid, overpaidUsdNum, orderNo, router]);
+  }, [isSettledPaid, overpaidUsd, orderNo, router]);
 
   if (loading) {
     return (
       <div className="flex min-h-svh items-center justify-center bg-white">
-        <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
+        <Loader2 className="size-6 animate-spin text-zinc-400" />
       </div>
     );
   }
@@ -742,157 +771,144 @@ function CryptoPayCheckoutContent() {
   if (fatalError || !session) {
     return (
       <div className="flex min-h-svh flex-col items-center justify-center gap-4 bg-white px-4 text-center">
-        <div className="max-w-md rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">
-          {fatalError || "无法加载加密货币收银台"}
+        <div className="max-w-md rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {fatalError || "加密货币收银台暂不可用"}
         </div>
         <Link
           href={backHref}
           className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-zinc-800"
         >
-          <ArrowLeft className="h-4 w-4" />
+          <ArrowLeft className="size-4" />
           <span>返回商品工作台</span>
         </Link>
       </div>
     );
   }
 
-  const displayOrderUsd =
-    session.mode === "hd_xpub" ? session.baseAmountUsd : session.payAmountUsd;
-  const settledPaidUsd =
-    session.paidAmountUsd ||
-    session.order?.cryptoPaidUsd ||
-    (confirmedUsdNum > 0 ? confirmedUsdNum.toFixed(2) : displayOrderUsd);
-
-  const networksInfoCard = (
-    <div className="space-y-4 rounded-xl bg-white/[0.04] p-4 ring-1 ring-white/[0.08] max-lg:bg-zinc-900 max-lg:text-zinc-100">
-      <div className="space-y-2.5">
-        <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-          <span className="flex items-center -space-x-1">
-            <img
-              src="/brand/payout/usdc.svg"
-              width={16}
-              height={16}
-              alt=""
-              className="size-4 rounded-full ring-1 ring-[#111]"
-            />
-            <img
-              src="/brand/payout/usdt.svg"
-              width={16}
-              height={16}
-              alt=""
-              className="size-4 rounded-full ring-1 ring-[#111]"
-            />
-          </span>
-          <span>USDC / USDT 8 链通用自动扫描</span>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {networks.map((item) => (
-            <span
-              key={item.id}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.07] px-2.5 py-1 text-[11px] text-zinc-200 ring-1 ring-white/[0.06]"
-            >
-              <img
-                src={getNetworkIcon(item.id)}
-                width={14}
-                height={14}
-                alt=""
-                className="size-3.5 shrink-0 rounded-full object-contain"
-              />
-              <span>{item.name}</span>
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <div className="h-px bg-white/[0.07]" />
-
-      <ul className="space-y-2.5 text-xs leading-5 text-zinc-400">
-        <li className="flex items-start gap-2">
-          <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
-          <span>
-            支持直接通过{" "}
-            <strong className="font-medium text-zinc-200">
-              Web3 钱包连接器（MetaMask / OKX / Binance / Rabby / WalletConnect）
-            </strong>{" "}
-            一键转账，也支持跨多条区块链分多笔转入同一专属地址，全部自动合并累计。
-          </span>
-        </li>
-        <li className="flex items-start gap-2">
-          <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
-          <span>
-            <strong className="font-medium text-zinc-200">
-              无需强制单笔全额匹配
-            </strong>
-            ：在点击「确认结算」归集时才检查累计金额——
-            <strong className="font-medium text-zinc-200">
-              少了会保留已入账资金并提示补齐差额；多了会立即解锁订单并提示您联系管理员退回多付部分
-            </strong>
-            。
-          </span>
-        </li>
-        <li className="flex items-start gap-2">
-          <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
-          <span>
-            直接调用官方稳定币合约标准转账，零无限额度授权风险，本站永不接触您的私钥。
-          </span>
-        </li>
-      </ul>
-    </div>
+  const shownAmount = Number(
+    isSettledPaid
+      ? session.paidAmountUsd ||
+          session.order?.cryptoPaidUsd ||
+          (totalConfirmedUsd > 0 ? totalConfirmedUsd : session.baseAmountUsd)
+      : session.mode === "hd_xpub"
+      ? session.baseAmountUsd
+      : session.payAmountUsd
   );
+
+  const networksCard =
+    networks.length > 0 ? (
+      <div className="space-y-4 rounded-xl bg-white/[0.04] p-4 ring-1 ring-white/[0.08] max-lg:bg-zinc-900 max-lg:text-zinc-100">
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
+            <span className="flex items-center -space-x-1">
+              <img
+                src="/brand/payout/usdc.svg"
+                width={16}
+                height={16}
+                alt=""
+                className="size-4 rounded-full ring-1 ring-[#111]"
+              />
+              <img
+                src="/brand/payout/usdt.svg"
+                width={16}
+                height={16}
+                alt=""
+                className="size-4 rounded-full ring-1 ring-[#111]"
+              />
+            </span>
+            <span>USDC / USDT 支持网络</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {networks.map((item) => (
+              <span
+                key={item.id}
+                className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.07] px-2.5 py-1 text-[11px] text-zinc-200 ring-1 ring-white/[0.06]"
+              >
+                <img
+                  src={networkIcon(item.id)}
+                  width={14}
+                  height={14}
+                  alt=""
+                  className="size-3.5 shrink-0 rounded-full object-contain"
+                />
+                <span>{item.name}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="h-px bg-white/[0.07]" />
+
+        <ul className="space-y-2.5 text-xs leading-5 text-zinc-400">
+          <li className="flex items-start gap-2">
+            <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+            <span>
+              全部支持链共用同一个以太坊收款地址，无需选择网络或代币；既可连接钱包直转，也可从以上任意网络转入 USDC / USDT（含多链分笔转入），系统均可自动扫描识别。
+            </span>
+          </li>
+          <li className="flex items-start gap-2">
+            <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+            <span>
+              单笔转多少都可扫描入库（交易所扣手续费也不受影响）；全部转完后点击「确认入账」归集结算：满订单金额立即开通（多付部分可联系管理员退回），未满订单金额会提示补齐差额。
+            </span>
+          </li>
+          <li className="flex items-start gap-2">
+            <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+            <span>
+              该收款地址为本订单专属绑定。转入该地址的支持网络 USDC / USDT 均以链上记录为准，即便关闭页面或遇到网络延迟，资金也绝不会丢失。
+            </span>
+          </li>
+        </ul>
+      </div>
+    ) : null;
 
   return (
     <div className="min-h-svh bg-white lg:grid lg:grid-cols-2">
-      <section className="flex flex-col bg-[#111] px-4 py-5 text-zinc-100 sm:px-6 sm:py-6 lg:items-end lg:px-16 lg:py-20">
+      <section className="flex flex-col bg-[#111] px-4 py-4 pt-[max(1rem,env(safe-area-inset-top))] text-zinc-100 sm:px-6 sm:py-6 lg:items-end lg:px-16 lg:py-24">
         <div className="flex w-full max-w-md flex-1 flex-col max-lg:mx-auto">
           <Link
             href={backHref}
             className="inline-flex min-h-9 w-fit items-center gap-1.5 text-xs text-zinc-400 transition-colors hover:text-zinc-100"
           >
             <ArrowLeft className="size-4" />
-            <span>返回订阅工作台</span>
+            <span>返回订单</span>
           </Link>
 
-          <div className="mt-3 flex items-center gap-3.5 sm:mt-6 sm:gap-4">
-            <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] ring-1 ring-white/10 lg:size-14">
-              <Wallet className="size-6 text-emerald-400 lg:size-7" />
+          <div className="mt-2 flex items-center gap-3 sm:mt-6 sm:gap-4">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] ring-1 ring-white/10 lg:size-14">
+              <Wallet className="size-6 text-white lg:size-7" />
             </span>
             <div className="min-w-0">
-              <p className="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl lg:text-4xl">
-                {displayOrderUsd} USD
+              <p className="min-w-0 break-words text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl lg:text-4xl">
+                {shownAmount.toFixed(2)} USD
               </p>
-              <p className="mt-0.5 truncate text-xs text-zinc-400">
+              <p className="mt-0.5 text-xs text-zinc-400 lg:hidden">
                 {session.order?.planName
-                  ? `${session.order.planName}（${session.order.paymentRegion} 区 · ¥${session.order.amountCny.toFixed(
-                      2
-                    )}）`
-                  : `订单 ${session.orderNo}`}
+                  ? `${session.order.planName} · ¥${session.order.amountCny.toFixed(2)}`
+                  : session.orderNo}
               </p>
             </div>
           </div>
 
-          <p className="mt-3 hidden font-mono text-xs text-zinc-500 lg:block">
-            订单号：{session.orderNo}
+          <p className="mt-3 hidden text-sm text-zinc-400 lg:block">
+            {session.order?.planName
+              ? `${session.order.planName}（${session.order.paymentRegion} 区 · ¥${session.order.amountCny.toFixed(
+                  2
+                )}）`
+              : `订单 ${session.orderNo}`}
           </p>
 
-          {detectedUsdNum > 0 && !isOrderSettledPaid && (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
-                <span className="size-1.5 rounded-full bg-emerald-400" />
-                <span>链上已检测 ${detectedUsdNum.toFixed(2)} USD</span>
+          {!isSettledPaid && totalDetectedUsd > 0 ? (
+            <p className="mt-2 inline-flex w-fit items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/20">
+              <span className="size-1.5 rounded-full bg-emerald-400" />
+              <span>
+                链上已检测到待入账 ${totalDetectedUsd.toFixed(2)} USD
+                {shortfallUsd > 0.01 ? `（还差 $${shortfallUsd.toFixed(2)}）` : ""}
               </span>
-              {shortfallUsdNum > 0.01 ? (
-                <span className="inline-flex items-center rounded-full bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-500/20">
-                  待补差额 ${shortfallUsdNum.toFixed(2)} USD
-                </span>
-              ) : overpaidUsdNum > 0.01 ? (
-                <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 ring-1 ring-emerald-400/30">
-                  已超额 +${overpaidUsdNum.toFixed(2)} USD（可退差）
-                </span>
-              ) : null}
-            </div>
-          )}
+            </p>
+          ) : null}
 
-          <div className="mt-6 hidden items-center gap-3 rounded-xl bg-white/[0.06] px-4 py-3.5 ring-1 ring-white/10 lg:mt-7 lg:flex">
+          <div className="mt-6 hidden items-center gap-3 rounded-xl bg-white/[0.06] px-4 py-3.5 ring-1 ring-white/10 lg:mt-8 lg:flex">
             <span className="relative flex size-7 shrink-0">
               <img
                 src="/brand/payout/usdc.svg"
@@ -909,83 +925,78 @@ function CryptoPayCheckoutContent() {
                 className="absolute right-0 bottom-0 size-5 rounded-full ring-2 ring-[#111]"
               />
             </span>
-            <span className="flex-1 text-sm font-medium">
-              Web3 钱包连接器 & 多链累计结算
-            </span>
-            <CheckCircle2 className="size-5 text-emerald-400" />
+            <span className="flex-1 text-sm font-medium">加密货币支付</span>
+            <CheckCircle2 className="size-5 text-white" />
           </div>
 
-          <div className="mt-6 hidden lg:block">{networksInfoCard}</div>
+          {networksCard ? (
+            <div className="mt-6 hidden lg:block">{networksCard}</div>
+          ) : null}
 
           <p className="mt-auto hidden pt-10 text-xs leading-5 text-zinc-500 lg:block">
-            从您自己的加密钱包签名转账或跨链分笔汇入，本站不保管任何用户私钥。
+            从你自己的钱包连接或扫码转账，本站不接触你的私钥。
           </p>
         </div>
       </section>
 
-      <section className="flex px-4 py-6 sm:px-6 sm:py-8 lg:px-16 lg:py-20">
+      <section className="flex px-4 py-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8 lg:px-16 lg:py-24">
         <div className="mx-auto w-full max-w-md lg:mx-0">
-          {isOrderSettledPaid ? (
-            <div className="flex flex-col gap-5 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs">
+          <p className="hidden text-xs font-medium text-zinc-500 lg:block">
+            加密货币支付
+          </p>
+          <h1 className="mb-4 text-lg font-semibold tracking-tight text-zinc-900 lg:mt-8 lg:mb-6 lg:text-xl">
+            支付详情
+          </h1>
+
+          {isSettledPaid ? (
+            <div className="flex flex-col gap-6">
               <div className="flex items-start gap-3">
-                <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-                  <Check className="size-5 stroke-[2.5]" />
+                <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white">
+                  <Check className="size-4 stroke-[2.5]" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-lg font-semibold tracking-tight text-zinc-950">
-                    加密货币结算完成 · 订单已解锁
+                  <h2 className="text-[17px] font-semibold tracking-tight text-zinc-950">
+                    充值已到账 · 订单已解锁
                   </h2>
-                  <p className="mt-0.5 text-xs leading-5 text-zinc-500">
-                    链上收款金额已核验通过，您现在可以立即填写账号凭证全自动开通套餐。
+                  <p className="mt-0.5 text-[13px] leading-5 text-zinc-500">
+                    已按实际链上到账金额完成归集结算，现在可立即填写账号凭证激活套餐。
                   </p>
                 </div>
               </div>
 
-              <div className="border-y border-zinc-200/80 py-4">
-                <div className="flex items-center justify-between text-xs text-zinc-500">
-                  <span>累计确认实收总额</span>
+              <div className="border-y border-zinc-200/80 py-5">
+                <div className="flex items-center justify-between gap-2 text-xs text-zinc-500">
+                  <span>本次入账金额</span>
                   <span>订单应付 ${session.baseAmountUsd} USD</span>
                 </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <span className="text-3xl font-semibold tracking-tight tabular-nums text-zinc-950">
-                    +${Number(settledPaidUsd).toFixed(2)}
+                <div className="mt-2 flex items-baseline gap-1.5">
+                  <span className="text-[34px] leading-none font-semibold tracking-tight tabular-nums text-zinc-950">
+                    +${shownAmount.toFixed(2)}
                   </span>
                   <span className="text-sm font-medium text-zinc-400">USD</span>
                 </div>
               </div>
 
-              {overpaidUsdNum > 0.01 && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs leading-5 text-amber-950">
-                  <div className="flex items-center gap-1.5 font-semibold text-amber-900">
-                    <CircleAlert className="size-4 shrink-0 text-amber-600" />
-                    <span>多付金额退差提示（多付 +${overpaidUsdNum.toFixed(2)} USD）</span>
-                  </div>
+              {overpaidUsd > 0.01 ? (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-950">
+                  <p className="font-semibold text-amber-900">
+                    多付退差提示：您本次多付了 +${overpaidUsd.toFixed(2)} USD
+                  </p>
                   <p className="mt-1 text-amber-900/90">
-                    系统检测到您累计实付{" "}
-                    <strong className="font-semibold">
-                      ${Number(settledPaidUsd).toFixed(2)} USD
-                    </strong>
-                    ，超出本单应付金额{" "}
-                    <strong className="font-semibold">
-                      ${session.baseAmountUsd} USD
-                    </strong>{" "}
-                    共{" "}
-                    <strong className="font-semibold">
-                      +${overpaidUsdNum.toFixed(2)} USD
-                    </strong>
-                    。您的套餐已正常解锁开通，多付部分请凭订单号{" "}
+                    订单已为您正常开通！多付的 ${overpaidUsd.toFixed(2)} USD 请凭订单号{" "}
                     <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">
                       {session.orderNo}
                     </code>{" "}
-                    联系首页右下角在线客服或 Telegram 管理员退回差额。
+                    联系站内在线客服或 Telegram 管理员退回。
                   </p>
                 </div>
-              )}
+              ) : null}
 
-              {confirmedDeposits.length > 0 && (
-                <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80 px-3.5">
+              {confirmedDeposits.length > 0 ? (
+                <div className="divide-y divide-zinc-100">
                   {confirmedDeposits.map((dep) => {
                     const netMeta = networks.find((n) => n.id === dep.network);
+                    const chainName = netMeta?.name ?? dep.network;
                     const txUrl =
                       dep.explorer_url ||
                       (dep.tx_hash.startsWith("0x") && netMeta?.explorer_tx_url
@@ -994,43 +1005,68 @@ function CryptoPayCheckoutContent() {
                     return (
                       <div
                         key={dep.id}
-                        className="flex items-center justify-between gap-2 py-2.5 text-xs"
+                        className="flex items-center justify-between gap-3 py-3 first:pt-0"
                       >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <img
-                            src={getNetworkIcon(dep.network)}
-                            width={15}
-                            height={15}
-                            alt=""
-                            className="size-4 shrink-0 rounded-full object-contain"
-                          />
-                          <span className="truncate font-medium text-zinc-900">
-                            {netMeta?.name || dep.network}
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-white ring-1 ring-zinc-200/80">
+                            <img
+                              src={tokenIcon(dep.token_symbol)}
+                              width={20}
+                              height={20}
+                              alt=""
+                              className="size-5 rounded-full object-contain"
+                            />
+                            <img
+                              src={networkIcon(dep.network)}
+                              width={14}
+                              height={14}
+                              alt=""
+                              className="absolute -right-0.5 -bottom-0.5 size-3.5 rounded-full bg-white object-contain ring-2 ring-white"
+                            />
                           </span>
-                          {txUrl ? (
-                            <a
-                              href={txUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 font-mono text-[11px] text-zinc-400 hover:text-zinc-800"
-                            >
-                              <span>{shortHex(dep.tx_hash)}</span>
-                              <ArrowUpRight className="size-3" />
-                            </a>
-                          ) : null}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[13px]">
+                              <span className="truncate font-medium text-zinc-900">
+                                {chainName}
+                              </span>
+                              <span className="shrink-0 text-xs text-zinc-400">
+                                · {dep.token_symbol}
+                              </span>
+                            </div>
+                            {txUrl ? (
+                              <a
+                                href={txUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-0.5 inline-flex items-center gap-0.5 font-mono text-[11px] text-zinc-400 hover:text-zinc-800"
+                              >
+                                <span>{shortHex(dep.tx_hash)}</span>
+                                <ArrowUpRight className="size-3" />
+                              </a>
+                            ) : (
+                              <p className="mt-0.5 text-[11px] text-zinc-400">
+                                链上已确认
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        <span className="shrink-0 font-mono font-semibold tabular-nums text-zinc-950">
-                          +${Number(dep.amount_usd).toFixed(2)} {dep.token_symbol}
-                        </span>
+                        <div className="shrink-0 text-right">
+                          <p className="text-[13px] font-semibold tabular-nums text-zinc-950">
+                            +${Number(dep.amount_usd).toFixed(2)}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-zinc-400">
+                            {dep.token_symbol}
+                          </p>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
-              )}
+              ) : null}
 
               <Link
                 href={`/?paidOrderNo=${encodeURIComponent(orderNo)}`}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-sm font-semibold text-white transition hover:bg-zinc-800"
+                className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-950 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
               >
                 <span>前往填写凭证激活套餐</span>
                 <ArrowRight className="size-4" />
@@ -1038,377 +1074,203 @@ function CryptoPayCheckoutContent() {
             </div>
           ) : (
             <div className="flex flex-col gap-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-medium text-zinc-500">
-                    加密货币收银台
-                  </p>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
-                    <ShieldCheck className="size-3" />
-                    <span>多链累计 · 自由补差</span>
+              <div className="flex flex-col items-center gap-3 pt-1 pb-2">
+                <div className="inline-flex items-center gap-1.5 text-xs text-zinc-500">
+                  <span className="flex items-center -space-x-1">
+                    <img
+                      src="/brand/payout/usdc.svg"
+                      width={14}
+                      height={14}
+                      alt="USDC"
+                      className="size-3.5 rounded-full ring-1 ring-white"
+                    />
+                    <img
+                      src="/brand/payout/usdt.svg"
+                      width={14}
+                      height={14}
+                      alt="USDT"
+                      className="size-3.5 rounded-full ring-1 ring-white"
+                    />
+                  </span>
+                  <span>
+                    您的专属收款地址 · USDC / USDT {networks.length || 8} 条链通用
                   </span>
                 </div>
-                <h1 className="mt-1 text-xl font-semibold tracking-tight text-zinc-900">
-                  连接钱包或跨多链转入
-                </h1>
-              </div>
-
-              <div className="grid grid-cols-2 rounded-xl bg-zinc-100 p-1 text-xs font-medium">
+                <QRCodeSVG value={session.depositAddress} size={176} level="M" />
                 <button
                   type="button"
-                  onClick={() => setPayTab("wallet")}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
-                    payTab === "wallet"
-                      ? "bg-white font-semibold text-zinc-950 shadow-2xs"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
+                  onClick={() => void copyAddress()}
+                  className="inline-flex max-w-full items-center gap-1.5 font-mono text-xs text-zinc-500 transition-colors hover:text-zinc-950"
                 >
-                  <Wallet className="size-3.5" />
-                  <span>Web3 钱包连接器</span>
+                  <span className="truncate">{session.depositAddress}</span>
+                  {copied ? (
+                    <Check className="size-3.5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Copy className="size-3.5 shrink-0" />
+                  )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPayTab("address")}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
-                    payTab === "address"
-                      ? "bg-white font-semibold text-zinc-950 shadow-2xs"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  <Copy className="size-3.5" />
-                  <span>专属地址 / 多链转入</span>
-                </button>
+                <p className="text-center text-xs text-zinc-500">
+                  请向该地址转入约 $
+                  {recommendedPayStr || Number(session.baseAmountUsd).toFixed(2)}{" "}
+                  USDC / USDT（支持多链分笔累计）
+                </p>
               </div>
 
-              {payTab === "wallet" ? (
-                <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-zinc-50/40 p-4">
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5">
-                    {account.isConnected && account.address ? (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <WalletProviderStack />
+                    <div className="min-w-0 text-xs">
+                      {account.isConnected && account.address ? (
+                        <span className="font-mono font-semibold text-zinc-900">
+                          {shortHex(account.address)}
+                          {tokenBalance !== null && activeTok
+                            ? ` · ${tokenBalance} ${activeTok.symbol}`
+                            : ""}
+                        </span>
+                      ) : (
+                        <span className="font-medium text-zinc-700">
+                          或使用钱包连接器直接付款
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {account.isConnected ? (
                       <>
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
-                            <Wallet className="size-3.5" />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-xs font-semibold text-zinc-900">
-                                {shortHex(account.address)}
-                              </span>
-                              {account.connector?.name ? (
-                                <span className="truncate rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
-                                  {account.connector.name}
-                                </span>
-                              ) : null}
-                            </div>
-                            {tokenBalance !== null && activeTokenSpec ? (
-                              <p className="text-[11px] text-zinc-500">
-                                当前链余额：{tokenBalance} {activeTokenSpec.symbol}
-                              </p>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={handleOpenWalletModal}
-                            className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
-                          >
-                            切换
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDisconnectWallet()}
-                            className="rounded-lg px-2 py-1 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
-                          >
-                            断开
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex items-center gap-2.5">
-                          <WalletProviderStack />
-                          <div>
-                            <div className="text-xs font-semibold text-zinc-900">
-                              未连接 Web3 钱包
-                            </div>
-                            <div className="text-[11px] text-zinc-500">
-                              MetaMask · OKX · Binance · WalletConnect
-                            </div>
-                          </div>
-                        </div>
                         <button
                           type="button"
-                          onClick={handleOpenWalletModal}
-                          disabled={modalOpen}
-                          className="group/wallet shrink-0 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60"
+                          onClick={() => setWalletDrawerOpen((v) => !v)}
+                          className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
                         >
-                          {modalOpen ? "打开中…" : "连接钱包"}
+                          {walletDrawerOpen ? "收起" : "展开"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void disconnectAppKit({ namespace: "eip155" }).catch(
+                              () => undefined
+                            )
+                          }
+                          className="rounded-lg px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-700"
+                        >
+                          断开
                         </button>
                       </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleOpenWallet}
+                        disabled={modalOpen}
+                        className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
+                      >
+                        {modalOpen ? "连接中…" : "连接钱包"}
+                      </button>
                     )}
                   </div>
+                </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-zinc-700">
-                        选择稳定币
-                      </label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {(["USDT", "USDC"] as const).map((sym) => {
-                          const active = selectedToken === sym;
-                          return (
-                            <button
-                              key={sym}
-                              type="button"
-                              onClick={() => setSelectedToken(sym)}
-                              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-semibold transition ${
-                                active
-                                  ? "border-zinc-900 bg-zinc-900 text-white"
-                                  : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                              }`}
-                            >
-                              <img
-                                src={getTokenIcon(sym)}
-                                width={15}
-                                height={15}
-                                alt=""
-                                className="size-3.5 rounded-full"
-                              />
-                              <span>{sym}</span>
-                            </button>
-                          );
-                        })}
+                {walletDrawerOpen && (
+                  <div className="mt-3 space-y-2.5 border-t border-zinc-200/80 pt-3">
+                    <div className="grid grid-cols-12 gap-2">
+                      <div className="col-span-4 grid grid-cols-2 gap-1">
+                        {(["USDT", "USDC"] as const).map((sym) => (
+                          <button
+                            key={sym}
+                            type="button"
+                            onClick={() => setSelectedToken(sym)}
+                            className={`rounded-lg border py-1.5 text-[11px] font-semibold ${
+                              selectedToken === sym
+                                ? "border-zinc-900 bg-zinc-900 text-white"
+                                : "border-zinc-200 bg-white text-zinc-700"
+                            }`}
+                          >
+                            {sym}
+                          </button>
+                        ))}
                       </div>
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-zinc-700">
-                        选择付款网络
-                      </label>
-                      <div className="relative">
+                      <div className="relative col-span-4">
                         <select
-                          value={activeNetwork?.chain_id ?? ""}
+                          value={activeNet?.chain_id ?? ""}
                           onChange={(e) =>
                             setSelectedChainId(Number(e.target.value))
                           }
-                          className="h-[34px] w-full appearance-none rounded-xl border border-zinc-200 bg-white pr-7 pl-3 text-xs font-medium text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                          className="h-full w-full appearance-none rounded-lg border border-zinc-200 bg-white pr-6 pl-2 text-[11px] font-medium text-zinc-900 focus:outline-none"
                         >
-                          {availableNetworksForToken.map((net) => (
-                            <option key={net.chain_id} value={net.chain_id}>
-                              {net.name}
+                          {availableNetworksForToken.map((n) => (
+                            <option key={n.chain_id} value={n.chain_id}>
+                              {n.name}
                             </option>
                           ))}
                         </select>
-                        <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-zinc-400" />
+                        <ChevronDown className="pointer-events-none absolute top-1/2 right-1.5 size-3 -translate-y-1/2 text-zinc-400" />
+                      </div>
+                      <div className="relative col-span-4">
+                        <span className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-[11px] text-zinc-400">
+                          $
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={walletAmount}
+                          onChange={(e) => {
+                            setWalletAmount(e.target.value);
+                            setUserEditedAmount(true);
+                          }}
+                          className="h-full w-full rounded-lg border border-zinc-200 bg-white pr-2 pl-4 font-mono text-xs font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                        />
                       </div>
                     </div>
-                  </div>
 
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-xs">
-                      <label className="font-medium text-zinc-700">
-                        本次钱包转出金额（可分多笔/多链凑齐）
-                      </label>
-                      {recommendedPayUsd &&
-                        transferAmountInput !== recommendedPayUsd && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTransferAmountInput(recommendedPayUsd);
-                              setUserEditedAmount(false);
-                            }}
-                            className="text-[11px] font-medium text-emerald-700 hover:underline"
-                          >
-                            填入待付额 ${recommendedPayUsd}
-                          </button>
-                        )}
-                    </div>
-                    <div className="relative flex items-center">
-                      <span className="pointer-events-none absolute left-3.5 text-sm font-semibold text-zinc-400">
-                        $
-                      </span>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        readOnly={session.mode === "single_wallet"}
-                        value={transferAmountInput}
-                        onChange={(e) => {
-                          setTransferAmountInput(e.target.value);
-                          setUserEditedAmount(true);
-                        }}
-                        placeholder={recommendedPayUsd || session.baseAmountUsd}
-                        className="h-11 w-full rounded-xl border border-zinc-200 bg-white pr-16 pl-8 font-mono text-base font-semibold tabular-nums text-zinc-950 focus:border-zinc-900 focus:outline-none"
-                      />
-                      <span className="pointer-events-none absolute right-3.5 text-xs font-semibold text-zinc-500">
-                        {selectedToken}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={walletBusy || isSwitchingChain || isWritingContract}
-                    onClick={() => void handleWalletPay()}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-zinc-950 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60"
-                  >
-                    {walletBusy || isSwitchingChain || isWritingContract ? (
-                      <>
-                        <Loader2 className="size-4 animate-spin" />
-                        <span>
-                          {isSwitchingChain
-                            ? `正在切换至 ${activeNetwork?.name ?? "目标网络"}…`
-                            : "请在钱包弹窗中确认转账…"}
-                        </span>
-                      </>
-                    ) : !account.isConnected ? (
-                      <>
-                        <Wallet className="size-4" />
-                        <span>连接 Web3 钱包一键支付</span>
-                      </>
-                    ) : account.chainId !== activeNetwork?.chain_id ? (
-                      <span>
-                        切换至 {activeNetwork?.name} 并支付 $
-                        {transferAmountInput || recommendedPayUsd} {selectedToken}
-                      </span>
-                    ) : (
-                      <span>
-                        使用钱包支付 ${transferAmountInput || recommendedPayUsd}{" "}
-                        {selectedToken}
-                      </span>
-                    )}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3.5 rounded-2xl border border-zinc-200/90 bg-zinc-50/40 p-4">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-zinc-700">
-                      本单专属 EVM 收款地址（{networks.length || 8} 条链通用）
-                    </span>
                     <button
                       type="button"
-                      onClick={() => setShowQrCode((v) => !v)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 hover:text-zinc-950"
+                      disabled={walletBusy || isSwitchingChain || isWritingContract}
+                      onClick={() => void handleWalletTransfer()}
+                      className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
                     >
-                      <QrCode className="size-3.5" />
-                      <span>{showQrCode ? "收起二维码" : "展开地址二维码"}</span>
-                    </button>
-                  </div>
-
-                  {showQrCode && (
-                    <div className="flex justify-center rounded-xl border border-zinc-200 bg-white py-3.5">
-                      <QRCodeSVG
-                        value={session.depositAddress}
-                        size={164}
-                        level="M"
-                      />
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5">
-                    <span className="truncate font-mono text-xs text-zinc-800">
-                      {session.depositAddress}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyDepositAddress()}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-zinc-800"
-                    >
-                      {copiedAddr ? (
+                      {walletBusy || isSwitchingChain || isWritingContract ? (
                         <>
-                          <Check className="size-3 text-emerald-400" />
-                          <span>已复制</span>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          <span>等待钱包确认…</span>
                         </>
+                      ) : !account.isConnected ? (
+                        <span>选择钱包并继续</span>
                       ) : (
-                        <>
-                          <Copy className="size-3" />
-                          <span>复制地址</span>
-                        </>
+                        <span>
+                          通过 {activeNet?.name} 转入 ${walletAmount || recommendedPayStr}{" "}
+                          {selectedToken}
+                        </span>
                       )}
                     </button>
                   </div>
+                )}
+              </div>
 
-                  <p className="text-xs leading-5 text-zinc-500">
-                    可从币安 / 欧易 OKX / 任意手机钱包通过{" "}
-                    <strong className="font-medium text-zinc-800">
-                      Base、Arbitrum、BNB Chain、Polygon、OP、Avalanche、Linea、Ethereum
-                    </strong>{" "}
-                    任意一条或多条链向该地址转入{" "}
-                    <strong className="font-medium text-zinc-800">
-                      USDT 或 USDC
-                    </strong>
-                    （应凑满{" "}
-                    <strong className="font-medium text-zinc-900">
-                      ${recommendedPayUsd || displayOrderUsd} USD
-                    </strong>
-                    ，扣提币手续费或分多链转入均可自动识别累计）。
-                  </p>
-                </div>
-              )}
-
-              {hasRiskBlocked && (
+              {hasRiskDeposit ? (
                 <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
                   <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                  <span>
-                    检测到部分转入地址触发安全风控，请联系站内在线客服协助核查。
-                  </span>
+                  <span>检测到转入地址触发安全风控，请联系客服协助处理。</span>
                 </div>
-              )}
+              ) : null}
 
-              {confirmedUsdNum > 0 && shortfallUsdNum > 0.01 && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 text-xs leading-5 text-amber-950">
-                  <div className="flex items-center justify-between font-semibold text-amber-900">
-                    <span>已确认入账 ${confirmedUsdNum.toFixed(2)} USD</span>
-                    <span>还差 ${shortfallUsdNum.toFixed(2)} USD</span>
-                  </div>
-                  <p className="mt-0.5 text-amber-800/90">
-                    当前金额尚不足订单应付 ${session.baseAmountUsd}{" "}
-                    USD；已转入部分已安全保留，请继续通过任意链补转差额{" "}
-                    <strong className="font-semibold">
-                      ${shortfallUsdNum.toFixed(2)} USD
-                    </strong>
-                    。
-                  </p>
-                </div>
-              )}
-
-              {confirmedUsdNum > 0 && overpaidUsdNum > 0.01 && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-3 text-xs leading-5 text-emerald-950">
-                  <div className="font-semibold text-emerald-900">
-                    已检测足额并超付 +${overpaidUsdNum.toFixed(2)} USD
-                  </div>
-                  <p className="mt-0.5 text-emerald-800/90">
-                    点击下方「确认结算」即可立即开通订单；多付的 $
-                    {overpaidUsdNum.toFixed(2)} USD 结算后可联系管理员退回。
-                  </p>
-                </div>
-              )}
-
-              <div className="rounded-xl border border-zinc-200 bg-white">
-                <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+              <div className="rounded-xl border border-zinc-200 text-sm">
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
                   <button
                     type="button"
-                    onClick={() => setShowChainBreakdown((v) => !v)}
-                    className="flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-950"
+                    onClick={() => setShowBreakdown((v) => !v)}
+                    className="flex items-center gap-1.5 text-zinc-500 hover:text-zinc-900"
                   >
-                    <span>链上实时累计检测</span>
-                    <CircleAlert className="size-3.5 text-zinc-400" />
-                    <ChevronDown
-                      className={`size-3.5 text-zinc-400 transition-transform ${
-                        showChainBreakdown ? "rotate-180" : ""
-                      }`}
-                    />
+                    <span>链上已检测</span>
+                    <CircleAlert className="size-3.5" />
                   </button>
-
                   <div className="flex items-center gap-1.5">
-                    {confirmedUsdNum >= 0.01 ? (
-                      <span className="font-mono text-sm font-semibold tabular-nums text-emerald-600">
-                        +${confirmedUsdNum.toFixed(2)} / ${session.baseAmountUsd}{" "}
-                        USD
+                    {totalConfirmedUsd >= MIN_VISIBLE_DEPOSIT_USD ? (
+                      <span className="font-mono font-semibold tabular-nums text-emerald-600">
+                        +${totalConfirmedUsd.toFixed(2)} USD
                       </span>
-                    ) : detectedUsdNum >= 0.01 ? (
-                      <span className="font-mono text-sm font-semibold tabular-nums text-amber-600">
-                        确认中 ${detectedUsdNum.toFixed(2)} USD
+                    ) : totalDetectedUsd >= MIN_VISIBLE_DEPOSIT_USD ? (
+                      <span className="font-mono font-semibold tabular-nums text-amber-600">
+                        ${totalDetectedUsd.toFixed(2)} USD
                       </span>
                     ) : (
                       <span className="text-xs font-medium text-zinc-400">
@@ -1417,61 +1279,59 @@ function CryptoPayCheckoutContent() {
                     )}
                     <button
                       type="button"
-                      disabled={refreshingScan}
-                      onClick={() => void loadSession("GET", "force", true)}
-                      title="强制扫描 8 条链最新余额"
-                      className="inline-flex size-7 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
+                      disabled={refreshing}
+                      onClick={() => void handleManualRefresh()}
+                      title="刷新检测余额"
+                      className="inline-flex size-7 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
                     >
                       <RefreshCw
-                        className={`size-3.5 ${
-                          refreshingScan ? "animate-spin" : ""
-                        }`}
+                        className={`size-3.5 ${refreshing ? "animate-spin" : ""}`}
                       />
                     </button>
                   </div>
                 </div>
 
-                {showChainBreakdown && (
-                  <div className="border-t border-zinc-100 bg-zinc-50/70 px-4 py-2.5 text-[11px]">
-                    <div className="mb-1.5 flex items-center justify-between font-medium text-zinc-500">
-                      <span>扫描网络</span>
-                      <span>已检测 / 已确认计入</span>
+                {showBreakdown && (
+                  <div className="border-t border-zinc-100 bg-zinc-950 p-3 text-[11px] text-zinc-100 rounded-b-xl">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-1.5 font-medium text-zinc-300">
+                      <span>网络</span>
+                      <span>链上金额 / 本次计入</span>
                     </div>
-                    <div className="space-y-1.5">
-                      {perChainBreakdown.map((c) => (
+                    <div className="mt-1.5 flex flex-col gap-1.5">
+                      {allChainsBreakdown.map((c) => (
                         <div
                           key={c.chainId}
-                          className="flex items-center justify-between"
+                          className="flex items-center justify-between gap-2"
                         >
-                          <span className="flex items-center gap-1.5 text-zinc-700">
+                          <span className="flex min-w-0 items-center gap-1.5 text-zinc-200">
                             <img
-                              src={getNetworkIcon(c.id)}
+                              src={networkIcon(c.network)}
                               width={13}
                               height={13}
                               alt=""
-                              className="size-3.5 rounded-full object-contain"
+                              className="size-3.5 shrink-0 rounded-full object-contain"
                             />
-                            <span>{c.name}</span>
+                            <span className="truncate">{c.name}</span>
                           </span>
-                          <span className="font-mono tabular-nums">
+                          <span className="shrink-0 font-mono tabular-nums">
                             <span
                               className={
-                                c.detected > 0
-                                  ? "text-zinc-900"
-                                  : "text-zinc-400"
+                                c.detectedUsd > 0 ? "text-zinc-100" : "text-zinc-500"
                               }
                             >
-                              ${c.detected.toFixed(2)}
+                              ${c.detectedUsd.toFixed(2)}
                             </span>
-                            <span className="mx-1 text-zinc-300">/</span>
+                            <span className="mx-1 text-zinc-600">/</span>
                             <span
                               className={
-                                c.confirmed > 0
-                                  ? "font-semibold text-emerald-600"
-                                  : "text-zinc-400"
+                                c.countedUsd > 0
+                                  ? "font-semibold text-emerald-400"
+                                  : c.hasSubThreshold
+                                  ? "font-medium text-amber-400"
+                                  : "text-zinc-500"
                               }
                             >
-                              ${c.confirmed.toFixed(2)}
+                              算 ${c.countedUsd.toFixed(2)}
                             </span>
                           </span>
                         </div>
@@ -1481,13 +1341,50 @@ function CryptoPayCheckoutContent() {
                 )}
               </div>
 
-              {deposits.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-xs font-medium text-zinc-500">
-                    本次检测到的多链转入明细（共 {deposits.length} 笔）
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={confirming}
+                  onClick={() => void handleConfirmPayment()}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 text-[15px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-80"
+                >
+                  {confirming ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : null}
+                  <span>
+                    {confirming
+                      ? "正在扫描并归集核对，请稍候…"
+                      : confirmedDeposits.length > 0 &&
+                        totalConfirmedUsd >= MIN_VISIBLE_DEPOSIT_USD
+                      ? `确认入账（${confirmedDeposits.length} 笔 · $${totalConfirmedUsd.toFixed(
+                          2
+                        )}）`
+                      : liveDetectedDeposits.length > 0
+                      ? "查看区块确认进度"
+                      : "我已转账，确认入账"}
+                  </span>
+                </button>
+                {actionError ? (
+                  <p className="text-center text-xs text-red-600" role="alert">
+                    {actionError}
                   </p>
-                  <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white text-xs">
-                    {deposits.map((dep) => {
+                ) : null}
+                {confirmNotice ? (
+                  <p className="text-center text-xs text-zinc-500">
+                    {confirmNotice}
+                  </p>
+                ) : null}
+              </div>
+
+              <p className="text-center text-xs text-zinc-400">
+                可单笔或多链分笔转入，全部转完后点击上方按钮归集结算（满 ${session.baseAmountUsd} USD 即可开通）
+              </p>
+
+              {deposits.length > 0 ? (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-xs font-medium text-zinc-500">本次转入</p>
+                  <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 text-xs">
+                    {deposits.slice(0, 8).map((dep) => {
                       const isConfirming = dep.status === "detected";
                       const isBlocked =
                         dep.risk_status !== "allow" ||
@@ -1499,29 +1396,19 @@ function CryptoPayCheckoutContent() {
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             <img
-                              src={getNetworkIcon(dep.network)}
+                              src={networkIcon(dep.network)}
                               width={14}
                               height={14}
                               alt=""
                               className="size-3.5 shrink-0 object-contain"
                             />
-                            <span className="font-mono font-semibold tabular-nums text-zinc-900">
+                            <span className="font-mono font-medium tabular-nums text-zinc-900">
                               +${Number(dep.amount_usd).toFixed(2)}{" "}
                               {dep.token_symbol}
                             </span>
-                            <span className="truncate text-zinc-400">
+                            <span className="truncate text-zinc-500">
                               {dep.network}
                             </span>
-                            {dep.explorer_url ? (
-                              <a
-                                href={dep.explorer_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-zinc-400 hover:text-zinc-800"
-                              >
-                                <ExternalLink className="size-3" />
-                              </a>
-                            ) : null}
                           </div>
                           <span
                             className={`shrink-0 font-medium ${
@@ -1533,176 +1420,186 @@ function CryptoPayCheckoutContent() {
                             }`}
                           >
                             {isBlocked
-                              ? "风控拦截"
+                              ? "请联系客服"
                               : isConfirming
-                              ? `确认中 (${Math.min(
+                              ? `区块确认中 (${Math.min(
                                   dep.confirmations,
                                   Math.max(1, dep.required_confirmations)
                                 )}/${Math.max(1, dep.required_confirmations)})`
-                              : "已确认待结算"}
+                              : "已检测到账 · 请点确认"}
                           </span>
                         </div>
                       );
                     })}
                   </div>
                 </div>
-              )}
-
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  disabled={confirmingSettle}
-                  onClick={() => void handleConfirmButtonClick()}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-zinc-900 bg-white text-sm font-semibold text-zinc-950 transition hover:bg-zinc-50 disabled:opacity-60"
-                >
-                  {confirmingSettle ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" />
-                      <span>正在全链扫描并核对结算金额…</span>
-                    </>
-                  ) : confirmedDeposits.length > 0 ? (
-                    <span>
-                      确认归集结算（已确认 {confirmedDeposits.length} 笔 · $
-                      {confirmedUsdNum.toFixed(2)} USD）
-                    </span>
-                  ) : confirmingDeposits.length > 0 ? (
-                    <span>查看区块确认进度（${unconfirmedUsdNum.toFixed(2)} USD）</span>
-                  ) : (
-                    <span>我已完成转账，点击扫描确认结算</span>
-                  )}
-                </button>
-
-                {actionError && (
-                  <p className="text-center text-xs font-medium text-red-600">
-                    {actionError}
-                  </p>
-                )}
-                {settleNotice && (
-                  <p className="text-center text-xs text-zinc-500">
-                    {settleNotice}
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-2 lg:hidden">{networksInfoCard}</div>
+              ) : null}
             </div>
           )}
+
+          {networksCard ? (
+            <div className="mt-6 lg:hidden">{networksCard}</div>
+          ) : null}
+          <p className="mt-5 text-center text-xs leading-5 text-zinc-500 lg:hidden">
+            从你自己的钱包连接或扫码转账，本站不接触你的私钥。
+          </p>
         </div>
       </section>
 
-      {shortfallDialog && (
+      {belowModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
-            <div className="flex items-start gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
-                <CircleAlert className="size-5" />
-              </span>
-              <div>
-                <h3 className="text-base font-semibold text-zinc-950">
-                  到账金额尚不足订单总额，请补充差额
-                </h3>
-                <p className="mt-1 text-xs leading-5 text-zinc-500">
-                  已检测到的款项已安全挂靠在本订单名下，不会丢失或过期。您只需在任意支持链继续补转剩余差额即可合并开通。
-                </p>
-              </div>
+          <div className="w-full max-w-[420px] space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
+            <div className="space-y-1.5">
+              <h3 className="text-base font-semibold tracking-tight text-zinc-900">
+                未达到该网络最小归集限额
+              </h3>
+              <p className="text-xs leading-5 text-zinc-500">
+                这笔资金会继续保存在您的专属地址中不会丢失，但未满该网络最小限额暂无法归集。
+              </p>
             </div>
+            <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-xs">
+              {belowModal.map((item) => (
+                <div
+                  key={`${item.network}-${item.token_symbol}`}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <img
+                      src={networkIcon(item.network)}
+                      width={16}
+                      height={16}
+                      alt=""
+                      className="size-4 shrink-0 object-contain"
+                    />
+                    <span className="truncate font-medium text-zinc-900">
+                      {item.name}
+                    </span>
+                    <span className="text-zinc-500">{item.token_symbol}</span>
+                  </div>
+                  <div className="shrink-0 text-right font-mono tabular-nums">
+                    <div className="font-semibold text-amber-600">
+                      当前 ${item.accumulated_usd}
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      最小 ${item.min_sweep_usd}（差 ${item.shortfall_usd}）
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setBelowModal(null)}
+              className="h-11 w-full rounded-xl bg-zinc-900 text-sm font-medium text-white hover:bg-zinc-800"
+            >
+              我知道了
+            </button>
+          </div>
+        </div>
+      )}
 
-            <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 text-xs">
+      {shortfallModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-[420px] space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
+            <div className="space-y-1.5">
+              <h3 className="text-base font-semibold tracking-tight text-zinc-900">
+                金额未满订单总额，暂无法归集入账
+              </h3>
+              <p className="text-xs leading-5 text-zinc-500">
+                归集结算要求累计有效到账金额达到订单应付金额；已转入资金安全保存在本单专属地址中，请补转剩余差额后再点击确认入账。
+              </p>
+            </div>
+            <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-zinc-500">订单应付总额</span>
+                <span className="text-zinc-500">订单要求金额</span>
                 <span className="font-mono font-semibold text-zinc-900">
-                  ${shortfallDialog.baseUsd} USD
+                  ${shortfallModal.baseUsd} USD
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-zinc-500">当前已确认累计</span>
+                <span className="text-zinc-500">当前已到账</span>
                 <span className="font-mono font-semibold text-emerald-600">
-                  +${shortfallDialog.confirmedUsd} USD
+                  +${shortfallModal.confirmedUsd} USD
                 </span>
               </div>
               <div className="flex items-center justify-between border-t border-zinc-200 pt-2 text-sm">
-                <span className="font-semibold text-zinc-900">还需补转差额</span>
+                <span className="font-semibold text-zinc-900">还需补齐差额</span>
                 <span className="font-mono font-bold text-amber-600">
-                  ${shortfallDialog.shortfallUsd} USD
+                  ${shortfallModal.shortfallUsd} USD
                 </span>
               </div>
             </div>
-
             <div className="flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  setPayTab("wallet");
-                  setTransferAmountInput(shortfallDialog.shortfallUsd);
+                  setWalletDrawerOpen(true);
+                  setWalletAmount(shortfallModal.shortfallUsd);
                   setUserEditedAmount(false);
-                  setShortfallDialog(null);
+                  setShortfallModal(null);
                 }}
-                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-950 text-xs font-semibold text-white hover:bg-zinc-800"
+                className="h-11 w-full rounded-xl bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800"
               >
-                <Wallet className="size-3.5" />
-                <span>
-                  使用钱包连接器一键补齐差额（${shortfallDialog.shortfallUsd} USD）
-                </span>
+                用钱包连接器补转差额（${shortfallModal.shortfallUsd} USD）
               </button>
               <button
                 type="button"
-                onClick={() => setShortfallDialog(null)}
+                onClick={() => setShortfallModal(null)}
                 className="h-10 w-full rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50"
               >
-                我知道了，稍后从交易所或其他链补转
+                我知道了，直接扫码或复制地址补转
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {confirmingDialogOpen && (
+      {unconfirmedDialogOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
+          <div className="w-full max-w-[420px] space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
             <div className="flex items-center gap-2.5">
               <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
                 <Clock className="size-4" />
               </span>
-              <h3 className="text-base font-semibold text-zinc-950">
-                已检测到您的转账，正在等待区块确认
+              <h3 className="text-base font-semibold tracking-tight text-zinc-900">
+                正在等待链上区块确认，建议稍等片刻
               </h3>
             </div>
             <p className="text-xs leading-5 text-zinc-500">
-              页面正在每 3 秒自动刷新链上区块进度，确认达标后点击结算即可立即合并开通。
+              已检测到您的转账，正在等待区块确认完成以便合并归集入账，页面自动刷新进度中。
             </p>
-
-            {confirmingDeposits.length > 0 && (
-              <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200 bg-zinc-50 text-xs">
-                {confirmingDeposits.map((item) => {
+            {liveDetectedDeposits.length > 0 ? (
+              <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-xs">
+                {liveDetectedDeposits.map((item) => {
                   const req = Math.max(1, item.required_confirmations || 1);
                   const cur = Math.min(item.confirmations, req);
                   const pct = Math.max(
-                    8,
+                    4,
                     Math.min(100, Math.round((cur / req) * 100))
                   );
                   return (
                     <div key={item.id} className="space-y-2 px-3.5 py-3">
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 font-medium text-zinc-900">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="flex items-center gap-2 font-medium text-zinc-900">
                           <img
-                            src={getNetworkIcon(item.network)}
-                            width={15}
-                            height={15}
+                            src={networkIcon(item.network)}
+                            width={16}
+                            height={16}
                             alt=""
-                            className="size-4 rounded-full"
+                            className="size-4 shrink-0 object-contain"
                           />
                           <span>
                             {item.network} · {item.token_symbol}
                           </span>
                         </span>
-                        <span className="font-mono font-semibold text-zinc-900">
-                          +${Number(item.amount_usd).toFixed(2)}
+                        <span className="font-mono font-semibold tabular-nums text-zinc-900">
+                          ${Number(item.amount_usd).toFixed(2)}
                         </span>
                       </div>
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-zinc-500">区块确认数</span>
-                          <span className="font-mono font-medium text-amber-600">
+                          <span className="text-zinc-500">区块确认进度</span>
+                          <span className="font-mono font-medium tabular-nums text-amber-600">
                             {cur} / {req}
                           </span>
                         </div>
@@ -1717,12 +1614,11 @@ function CryptoPayCheckoutContent() {
                   );
                 })}
               </div>
-            )}
-
+            ) : null}
             <button
               type="button"
-              onClick={() => setConfirmingDialogOpen(false)}
-              className="h-11 w-full rounded-xl bg-zinc-950 text-xs font-semibold text-white hover:bg-zinc-800"
+              onClick={() => setUnconfirmedDialogOpen(false)}
+              className="h-11 w-full rounded-xl bg-zinc-900 text-sm font-medium text-white hover:bg-zinc-800"
             >
               好的，稍等片刻
             </button>
@@ -1733,14 +1629,14 @@ function CryptoPayCheckoutContent() {
   );
 }
 
-// 【功能】导出包裹在 Wagmi + Reown AppKit 多钱包上下文中的加密收银台路由组件
+// 【功能】导出包裹在 Wagmi + Reown AppKit 多钱包上下文中的加密收银台页面
 export default function CryptoPayPage() {
   return (
     <CryptoWalletProvider>
       <Suspense
         fallback={
           <div className="flex min-h-svh items-center justify-center bg-white">
-            <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
+            <Loader2 className="size-6 animate-spin text-zinc-400" />
           </div>
         }
       >

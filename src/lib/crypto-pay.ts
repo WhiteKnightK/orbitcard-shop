@@ -47,6 +47,14 @@ export interface CryptoDepositRecord {
   updated_at: number;
 }
 
+export interface BelowThresholdChainItem {
+  chain_id: number;
+  network: string;
+  token_symbol: string;
+  accumulated_usd: string;
+  min_sweep_usd: string;
+}
+
 export interface CryptoSettlementCheck {
   outcome:
     | "paid"
@@ -67,6 +75,7 @@ export interface CryptoSettlementCheck {
   confirmed_count: number;
   confirming_count: number;
   risk_blocked_count: number;
+  below_threshold?: BelowThresholdChainItem[];
   deposits: CryptoDepositRecord[];
 }
 
@@ -143,6 +152,10 @@ export interface CryptoAdminRuntimeConfig {
   enabledChains: string;
   cnyUsdRate: number;
   orderTtlSeconds: number;
+  hotWalletAddress?: string;
+  hotWalletBaseEth?: string;
+  hotWalletLowGas?: boolean;
+  pendingSweepCount?: number;
 }
 
 let cachedHealth: { configured: boolean; expiresAt: number } | null = null;
@@ -497,12 +510,20 @@ export async function getAdminCryptoConfig(): Promise<CryptoAdminRuntimeConfig> 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4_000);
   try {
-    const res = await fetch(`${apiUrl}/api/v1/admin/config`, {
-      method: "GET",
-      headers: { "X-Api-Key": apiKey },
-      signal: controller.signal,
-      cache: "no-store",
-    });
+    const [res, hwRes] = await Promise.all([
+      fetch(`${apiUrl}/api/v1/admin/config`, {
+        method: "GET",
+        headers: { "X-Api-Key": apiKey },
+        signal: controller.signal,
+        cache: "no-store",
+      }),
+      fetch(`${apiUrl}/api/v1/admin/hot-wallet`, {
+        method: "GET",
+        headers: { "X-Api-Key": apiKey },
+        signal: controller.signal,
+        cache: "no-store",
+      }).catch(() => null),
+    ]);
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -517,6 +538,14 @@ export async function getAdminCryptoConfig(): Promise<CryptoAdminRuntimeConfig> 
         order_ttl_seconds?: number;
       };
     };
+    const hwData = hwRes?.ok
+      ? ((await hwRes.json().catch(() => ({}))) as {
+          hot_wallet_address?: string;
+          balance_eth?: string;
+          low_gas_warning?: boolean;
+          pending_sweep_cnt?: number;
+        })
+      : {};
     return {
       connected: true,
       configured: Boolean(data.configured),
@@ -526,6 +555,10 @@ export async function getAdminCryptoConfig(): Promise<CryptoAdminRuntimeConfig> 
       enabledChains: data.config?.enabled_chains || "all",
       cnyUsdRate: Number(data.config?.cny_usd_rate || 7.2),
       orderTtlSeconds: Number(data.config?.order_ttl_seconds || 1800),
+      hotWalletAddress: hwData.hot_wallet_address || "",
+      hotWalletBaseEth: hwData.balance_eth || "0.000000",
+      hotWalletLowGas: Boolean(hwData.low_gas_warning),
+      pendingSweepCount: Number(hwData.pending_sweep_cnt || 0),
     };
   } catch {
     return {

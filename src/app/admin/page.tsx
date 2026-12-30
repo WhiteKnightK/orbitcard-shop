@@ -165,6 +165,10 @@ interface AdminSettingsPayload {
     enabledChains: string;
     cnyUsdRate: number;
     orderTtlSeconds: number;
+    hotWalletAddress?: string;
+    hotWalletBaseEth?: string;
+    hotWalletLowGas?: boolean;
+    pendingSweepCount?: number;
   };
   fixedQrCodes?: Array<{
     id: string;
@@ -2945,6 +2949,36 @@ export default function AdminPage() {
                       : "未连接本地网关"}
                   </span>
                 </div>
+
+                {settingsData.cryptoPay?.mode === "hd_xpub" &&
+                  settingsData.cryptoPay.hotWalletAddress && (
+                    <div
+                      className={`mt-4 rounded-2xl border px-3.5 py-3 text-xs ${
+                        settingsData.cryptoPay.hotWalletLowGas
+                          ? "border-amber-200 bg-amber-50 text-amber-950"
+                          : "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                        <span>
+                          Base 归集主热钱包（单链充 ETH · 全链自动跨链补 Gas）
+                        </span>
+                        <span className="font-mono">
+                          Base ETH: {settingsData.cryptoPay.hotWalletBaseEth || "0.000000"} ETH
+                          {typeof settingsData.cryptoPay.pendingSweepCount === "number" &&
+                          settingsData.cryptoPay.pendingSweepCount > 0
+                            ? ` · 待归集 ${settingsData.cryptoPay.pendingSweepCount} 桶`
+                            : ""}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[11px] break-all">
+                        {settingsData.cryptoPay.hotWalletAddress}
+                      </p>
+                      <p className="mt-1 text-[11px] opacity-85">
+                        只需在 Base (Chain 8453) 网络向上述热钱包转入少量原生 ETH（如 $5~$10），其他 7 条链无需存 Gas，系统按需自动跨链直补子钱包 Gas 并归集至主金库。
+                      </p>
+                    </div>
+                  )}
 
                 <form
                   onSubmit={handleSaveCryptoPay}
