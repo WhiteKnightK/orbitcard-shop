@@ -2,6 +2,7 @@ import crypto from "crypto";
 import {
   createCard,
   createSubscription,
+  deleteCard,
   getCardDetail,
   getCardList,
   getProductCode,
@@ -11,8 +12,10 @@ import {
   refundCard,
 } from "@/lib/orbitcard";
 import {
+  claimOrderPaymentTransition,
   consumeOrderCredential,
   countActiveUpstreamOrders,
+  getDedicatedUsedCardIds,
   getInFlightOrdersSet,
   getLockedCardsSet,
   getStoredOrder,
@@ -21,15 +24,23 @@ import {
   toPublicOrder,
   updateStoredOrder,
 } from "@/lib/order-store";
+import { recordAnalyticsEvent } from "@/lib/analytics-store";
+import { queryCryptoOrderPaid } from "@/lib/crypto-pay";
+import { queryEpayOrderPaid } from "@/lib/payment-hook";
 import { releaseRedeemCodeForOrder } from "@/lib/redeem-store";
-import { notifyOrderFailure } from "@/lib/pushplus";
+import { notifyOrderFailure, notifyPaymentReceived } from "@/lib/pushplus";
 import { CaptchaTask, SubscriptionOrder } from "@/types/subscription";
 
 const MAX_UPSTREAM_CONCURRENCY = 5;
 const POLL_THROTTLE_MS = 4_500;
-const DEFAULT_MAX_AUTO_CARDS = 5;
+const DEFAULT_MAX_AUTO_CARDS = 50;
 const MAX_CARD_ROTATIONS = 2;
 const CARD_COOLDOWN_MS = 30 * 60 * 1000;
+
+// 【功能】判断套餐是否强制要求“一卡一付”专属新卡（Pro 全系严禁复用老卡）
+function isDedicatedFreshCardPlan(planType: string): boolean {
+  return /^gpt-pro-/i.test(planType.trim());
+}
 
 const globalCardCreateState = globalThis as unknown as {
   __orbitCreatingCard?: boolean;
@@ -93,19 +104,29 @@ function hasAvailableInventory(
   return Number.isFinite(n) ? n > 0 : true;
 }
 
-// 【功能】卡池无空闲卡时自动调用 createCard 申请一张新卡并等待就绪
+// 【功能】申请一张全新虚拟支付卡并直接充入所需金额（支持按重试轮次隔离幂等键与自动切换卡段）
 async function autoCreateAvailableCard(
   order: StoredOrder,
-  activeCardCount: number
-): Promise<{ cardId: number; balanceUsd: number; minRetainedUsd: number }> {
+  activeCardCount: number,
+  attemptIndex = 0,
+  excludeProductCodes: Set<string> = new Set()
+): Promise<{
+  cardId: number;
+  balanceUsd: number;
+  minRetainedUsd: number;
+  productCode: string;
+}> {
   const autoCreateEnabled = process.env.ORBITCARD_AUTO_CREATE_CARD !== "false";
   if (!autoCreateEnabled) {
     throw new Error("No available ACTIVE payment card in card pool");
   }
 
   const maxCards = Math.max(
-    1,
-    Number(process.env.ORBITCARD_AUTO_CREATE_MAX_CARDS || String(DEFAULT_MAX_AUTO_CARDS))
+    10,
+    Number(
+      process.env.ORBITCARD_AUTO_CREATE_MAX_CARDS ||
+        String(DEFAULT_MAX_AUTO_CARDS)
+    )
   );
   if (activeCardCount >= maxCards) {
     throw new Error(
@@ -113,20 +134,32 @@ async function autoCreateAvailableCard(
     );
   }
 
+  for (let waitTurn = 0; waitTurn < 8; waitTurn++) {
+    if (!globalCardCreateState.__orbitCreatingCard) break;
+    await sleep(1_500);
+  }
   if (globalCardCreateState.__orbitCreatingCard) {
     throw new Error("Another card creation is already in progress; please retry shortly");
   }
 
   globalCardCreateState.__orbitCreatingCard = true;
   try {
-    let idempotencyKey = order.createCardIdempotencyKey;
-    if (!idempotencyKey) {
-      idempotencyKey = `crd_${order.orderNo}_${crypto.randomBytes(6).toString("hex")}`;
-      updateStoredOrder(order.orderNo, { createCardIdempotencyKey: idempotencyKey });
+    let baseIdempotencyKey = order.createCardIdempotencyKey;
+    if (!baseIdempotencyKey) {
+      baseIdempotencyKey = `crd_${order.orderNo}_${crypto.randomBytes(6).toString("hex")}`;
+      updateStoredOrder(order.orderNo, {
+        createCardIdempotencyKey: baseIdempotencyKey,
+      });
     }
+    const idempotencyKey =
+      attemptIndex === 0
+        ? baseIdempotencyKey
+        : `${baseIdempotencyKey}_r${attemptIndex}`;
 
-    let productCode = order.createCardProductCode;
-    let amountStr = order.createCardInitialAmount;
+    let productCode =
+      attemptIndex === 0 ? order.createCardProductCode : undefined;
+    let amountStr =
+      attemptIndex === 0 ? order.createCardInitialAmount : undefined;
 
     if (!productCode || !amountStr) {
       const prodRes = await getProductCode();
@@ -138,14 +171,26 @@ async function autoCreateAvailableCard(
 
       const list = prodRes.envelope.data?.list ?? [];
       const pinnedCode = process.env.ORBITCARD_AUTO_CREATE_PRODUCT_CODE?.trim();
-      const chosen = pinnedCode
-        ? list.find((p) => p.product_code === pinnedCode)
-        : list.find((p) =>
-            hasAvailableInventory(
-              p.remaining_open_card_num,
-              p.open_card_inventory_mode
-            )
-          );
+      const availableList = list
+        .filter((p) =>
+          Boolean(p.product_code) &&
+          hasAvailableInventory(
+            p.remaining_open_card_num,
+            p.open_card_inventory_mode
+          )
+        )
+        .sort(
+          (a, b) =>
+            parseBalance(a.min_initial_amount) -
+            parseBalance(b.min_initial_amount)
+        );
+
+      const chosen =
+        pinnedCode && !excludeProductCodes.has(pinnedCode)
+          ? availableList.find((p) => p.product_code === pinnedCode)
+          : availableList.find(
+              (p) => p.product_code && !excludeProductCodes.has(p.product_code)
+            ) ?? availableList[0];
 
       if (!chosen || !chosen.product_code) {
         throw new Error(
@@ -166,14 +211,16 @@ async function autoCreateAvailableCard(
 
       productCode = chosen.product_code;
       amountStr = initialUsd.toFixed(2);
-      updateStoredOrder(order.orderNo, {
-        createCardProductCode: productCode,
-        createCardInitialAmount: amountStr,
-      });
+      if (attemptIndex === 0) {
+        updateStoredOrder(order.orderNo, {
+          createCardProductCode: productCode,
+          createCardInitialAmount: amountStr,
+        });
+      }
     }
 
     const locked = getLockedCardsSet();
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let pollAttempt = 0; pollAttempt < 6; pollAttempt++) {
       const res = await createCard(
         { product_code: productCode, amount: amountStr, quantity: 1 },
         idempotencyKey
@@ -207,9 +254,15 @@ async function autoCreateAvailableCard(
             minRetainedUsd: parseBalance(
               fresh.envelope.data.min_retained_balance
             ),
+            productCode,
           };
         }
-        return { cardId, balanceUsd: parseBalance(amountStr), minRetainedUsd: 0 };
+        return {
+          cardId,
+          balanceUsd: parseBalance(amountStr),
+          minRetainedUsd: 0,
+          productCode,
+        };
       }
 
       if (st === "failed" || st === "refunded") {
@@ -242,43 +295,59 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// 【功能】选择一张未被锁定、未在冷却期且状态为 ACTIVE 的可用支付卡，不足时自动开卡
+// 【功能】获取支付卡（Pro 套餐或老卡失败重试时强制开新卡；Plus/GO 首轮优先复用老卡）
 async function acquireAvailableCard(
   order: StoredOrder,
-  excludeCardIds: Set<number> = new Set()
+  excludeCardIds: Set<number> = new Set(),
+  options?: {
+    forceFreshCard?: boolean;
+    attemptIndex?: number;
+    excludeProductCodes?: Set<string>;
+  }
 ): Promise<{
   cardId: number;
   balanceUsd: number;
   minRetainedUsd: number;
+  productCode?: string;
+  isFreshCard: boolean;
 }> {
+  const forceFresh = Boolean(options?.forceFreshCard);
+  const attemptIndex = options?.attemptIndex ?? 0;
+  const excludeProductCodes = options?.excludeProductCodes ?? new Set<string>();
   const locked = getLockedCardsSet();
-  const preferredRaw = process.env.ORBITCARD_PREFERRED_CARD_ID?.trim();
-  if (preferredRaw && /^\d+$/.test(preferredRaw)) {
-    const preferredId = Number(preferredRaw);
-    if (
-      !locked.has(preferredId) &&
-      !excludeCardIds.has(preferredId) &&
-      !isCardCoolingDown(preferredId)
-    ) {
-      const detail = await getCardDetail(preferredId);
+  const dedicatedUsed = getDedicatedUsedCardIds();
+
+  if (!forceFresh) {
+    const preferredRaw = process.env.ORBITCARD_PREFERRED_CARD_ID?.trim();
+    if (preferredRaw && /^\d+$/.test(preferredRaw)) {
+      const preferredId = Number(preferredRaw);
       if (
-        detail.httpStatus === 200 &&
-        detail.envelope.code === 0 &&
-        detail.envelope.data &&
-        String(detail.envelope.data.status || "").toUpperCase() === "ACTIVE"
+        !locked.has(preferredId) &&
+        !excludeCardIds.has(preferredId) &&
+        !dedicatedUsed.has(preferredId) &&
+        !isCardCoolingDown(preferredId)
       ) {
-        locked.add(preferredId);
-        return {
-          cardId: preferredId,
-          balanceUsd: parseBalance(
-            detail.envelope.data.available_amount ??
-              detail.envelope.data.available_balance ??
-              detail.envelope.data.balance
-          ),
-          minRetainedUsd: parseBalance(
-            detail.envelope.data.min_retained_balance
-          ),
-        };
+        const detail = await getCardDetail(preferredId);
+        if (
+          detail.httpStatus === 200 &&
+          detail.envelope.code === 0 &&
+          detail.envelope.data &&
+          String(detail.envelope.data.status || "").toUpperCase() === "ACTIVE"
+        ) {
+          locked.add(preferredId);
+          return {
+            cardId: preferredId,
+            balanceUsd: parseBalance(
+              detail.envelope.data.available_amount ??
+                detail.envelope.data.available_balance ??
+                detail.envelope.data.balance
+            ),
+            minRetainedUsd: parseBalance(
+              detail.envelope.data.min_retained_balance
+            ),
+            isFreshCard: false,
+          };
+        }
       }
     }
   }
@@ -294,6 +363,7 @@ async function acquireAvailableCard(
     .map((c) => ({
       cardId: Number(c.card_id ?? c.id ?? 0),
       status: String(c.status || "").toUpperCase(),
+      productCode: typeof c.product_code === "string" ? c.product_code : undefined,
       balanceUsd: parseBalance(
         c.available_amount ?? c.available_balance ?? c.balance
       ),
@@ -301,17 +371,34 @@ async function acquireAvailableCard(
     }))
     .filter((c) => c.cardId > 0 && c.status === "ACTIVE");
 
+  if (forceFresh) {
+    const created = await autoCreateAvailableCard(
+      order,
+      allActiveCards.length,
+      attemptIndex,
+      excludeProductCodes
+    );
+    return { ...created, isFreshCard: true };
+  }
+
   const cards = allActiveCards
     .filter(
       (c) =>
         !locked.has(c.cardId) &&
         !excludeCardIds.has(c.cardId) &&
+        !dedicatedUsed.has(c.cardId) &&
         !isCardCoolingDown(c.cardId)
     )
     .sort((a, b) => b.balanceUsd - a.balanceUsd);
 
   if (cards.length === 0) {
-    return autoCreateAvailableCard(order, allActiveCards.length);
+    const created = await autoCreateAvailableCard(
+      order,
+      allActiveCards.length,
+      attemptIndex,
+      excludeProductCodes
+    );
+    return { ...created, isFreshCard: true };
   }
 
   const chosen = cards[0];
@@ -329,12 +416,16 @@ async function acquireAvailableCard(
       minRetainedUsd: parseBalance(
         fresh.envelope.data.min_retained_balance ?? chosen.minRetainedUsd
       ),
+      productCode: chosen.productCode,
+      isFreshCard: false,
     };
   }
   return {
     cardId: chosen.cardId,
     balanceUsd: chosen.balanceUsd,
     minRetainedUsd: chosen.minRetainedUsd,
+    productCode: chosen.productCode,
+    isFreshCard: false,
   };
 }
 
@@ -375,22 +466,66 @@ async function ensureCardBalance(
   throw new Error("Card recharge is still pending confirmation, please retry shortly");
 }
 
-// 【功能】换卡时尽力将刚充入旧卡的差额退回主钱包（不阻塞换卡流程）
-async function tryRefundTopUpToWallet(
+// 【功能】回收卡内可退余额至主钱包并直接调用 deleteCard 删掉失效卡
+async function retireAndDeleteFailedCard(
   cardId: number,
-  amountUsd: number,
+  fallbackAmountUsd: number,
   orderNo: string,
   attemptIndex: number
 ): Promise<void> {
-  if (amountUsd <= 0) return;
+  markCardCooldown(cardId);
   try {
-    await refundCard(
-      cardId,
-      amountUsd.toFixed(2),
-      `rfd_${orderNo}_c${cardId}_a${attemptIndex}`
-    );
+    let withdrawableUsd = fallbackAmountUsd;
+    const detail = await getCardDetail(cardId);
+    if (detail.httpStatus === 200 && detail.envelope.code === 0 && detail.envelope.data) {
+      const avail = parseBalance(
+        detail.envelope.data.available_amount ??
+          detail.envelope.data.available_balance ??
+          detail.envelope.data.balance
+      );
+      const minRet = parseBalance(detail.envelope.data.min_retained_balance);
+      withdrawableUsd = Math.floor(Math.max(0, avail - minRet) * 100) / 100;
+    }
+    if (withdrawableUsd >= 0.01) {
+      await refundCard(
+        cardId,
+        withdrawableUsd.toFixed(2),
+        `rfd_${orderNo}_c${cardId}_a${attemptIndex}`
+      );
+    }
   } catch {
-    // Best-effort refund; proceed with card rotation regardless
+  }
+  try {
+    await deleteCard(cardId, `del_${orderNo}_c${cardId}_a${attemptIndex}`);
+  } catch {
+  }
+}
+
+// 【功能】Pro 一卡一付订单成功后将卡内剩余汇率缓冲金退回主钱包
+async function sweepResidualBalanceToWallet(
+  cardId: number,
+  orderNo: string
+): Promise<void> {
+  try {
+    const detail = await getCardDetail(cardId);
+    if (detail.httpStatus !== 200 || detail.envelope.code !== 0 || !detail.envelope.data) {
+      return;
+    }
+    const avail = parseBalance(
+      detail.envelope.data.available_amount ??
+        detail.envelope.data.available_balance ??
+        detail.envelope.data.balance
+    );
+    const minRet = parseBalance(detail.envelope.data.min_retained_balance);
+    const withdrawable = Math.floor(Math.max(0, avail - minRet) * 100) / 100;
+    if (withdrawable >= 0.5) {
+      await refundCard(
+        cardId,
+        withdrawable.toFixed(2),
+        `rfd_done_${orderNo}_c${cardId}`
+      );
+    }
+  } catch {
   }
 }
 
@@ -487,19 +622,33 @@ export async function fulfillPaidOrder(
     }
 
     const triedCardIds = new Set<number>();
+    const failedProductCodes = new Set<string>();
+    const dedicatedFreshOnly = isDedicatedFreshCardPlan(existing.planType);
     let lastErrorMsg = "支付通道异常，请联系平台在线客服处理";
     updateStoredOrder(orderNo, { status: "processing", failureMessage: undefined });
 
     for (let attempt = 0; attempt <= MAX_CARD_ROTATIONS; attempt++) {
       let acquiredCardId: number | null = null;
+      let acquiredProductCode: string | undefined;
+      let wasFreshCard = false;
       let toppedUpUsd = 0;
 
       try {
-        const { cardId, balanceUsd, minRetainedUsd } = await acquireAvailableCard(
-          existing,
-          triedCardIds
-        );
+        const forceFreshCard = dedicatedFreshOnly || attempt > 0;
+        const {
+          cardId,
+          balanceUsd,
+          minRetainedUsd,
+          productCode,
+          isFreshCard,
+        } = await acquireAvailableCard(existing, triedCardIds, {
+          forceFreshCard,
+          attemptIndex: attempt,
+          excludeProductCodes: failedProductCodes,
+        });
         acquiredCardId = cardId;
+        acquiredProductCode = productCode;
+        wasFreshCard = isFreshCard;
         triedCardIds.add(cardId);
         updateStoredOrder(orderNo, { cardId });
 
@@ -565,8 +714,22 @@ export async function fulfillPaidOrder(
           if (outcome === "rejected" || res.httpStatus === 400) {
             if (isCredentialOrAccountError(errMsg)) {
               consumeOrderCredential(orderNo);
-              if (toppedUpUsd > 0) {
-                await tryRefundTopUpToWallet(cardId, toppedUpUsd, orderNo, attempt);
+              if (wasFreshCard) {
+                await retireAndDeleteFailedCard(
+                  cardId,
+                  toppedUpUsd,
+                  orderNo,
+                  attempt
+                );
+              } else if (toppedUpUsd > 0) {
+                try {
+                  await refundCard(
+                    cardId,
+                    toppedUpUsd.toFixed(2),
+                    `rfd_${orderNo}_c${cardId}_a${attempt}`
+                  );
+                } catch {
+                }
               }
               let finalErrMsg = errMsg;
               if (existing.paymentMethod === "redeem_code" && existing.redeemCode) {
@@ -595,11 +758,15 @@ export async function fulfillPaidOrder(
               return { order: toPublicOrder(failed), mode: "live" };
             }
 
-            // Card/payment rejection -> cooldown this card, refund top-up, and rotate
-            markCardCooldown(cardId);
-            if (toppedUpUsd > 0) {
-              await tryRefundTopUpToWallet(cardId, toppedUpUsd, orderNo, attempt);
+            if (wasFreshCard && acquiredProductCode) {
+              failedProductCodes.add(acquiredProductCode);
             }
+            await retireAndDeleteFailedCard(
+              cardId,
+              toppedUpUsd,
+              orderNo,
+              attempt
+            );
             if (attempt < MAX_CARD_ROTATIONS) {
               continue;
             }
@@ -641,15 +808,15 @@ export async function fulfillPaidOrder(
         lastErrorMsg =
           err instanceof Error ? err.message : "Fulfillment execution failed";
         if (acquiredCardId !== null) {
-          markCardCooldown(acquiredCardId);
-          if (toppedUpUsd > 0) {
-            await tryRefundTopUpToWallet(
-              acquiredCardId,
-              toppedUpUsd,
-              orderNo,
-              attempt
-            );
+          if (wasFreshCard && acquiredProductCode) {
+            failedProductCodes.add(acquiredProductCode);
           }
+          await retireAndDeleteFailedCard(
+            acquiredCardId,
+            toppedUpUsd,
+            orderNo,
+            attempt
+          );
         }
         if (attempt < MAX_CARD_ROTATIONS) {
           continue;
@@ -697,9 +864,63 @@ export async function syncOrderWithUpstream(
   const order = getStoredOrder(orderNo);
   if (!order) return null;
 
-  // Terminal, unpaid, or awaiting-credential orders do not need upstream polling
+  const now = Date.now();
+
+  if (order.status === "pending_payment") {
+    if (order.paymentMethod !== "direct") {
+      return toPublicOrder(order);
+    }
+    if (!force && order.lastPolledAt && now - order.lastPolledAt < 6_000) {
+      return toPublicOrder(order);
+    }
+    updateStoredOrder(orderNo, { lastPolledAt: now });
+    const [epayCheck, cryptoCheck] = await Promise.all([
+      queryEpayOrderPaid(orderNo),
+      queryCryptoOrderPaid(orderNo),
+    ]);
+    const epayPaidValid =
+      epayCheck.paid &&
+      typeof epayCheck.money === "number" &&
+      epayCheck.money + 0.001 >= order.amountCny;
+    const cryptoPaidValid =
+      cryptoCheck.paid &&
+      typeof cryptoCheck.baseUsd === "number" &&
+      typeof cryptoCheck.paidUsd === "number" &&
+      cryptoCheck.baseUsd > 0 &&
+      cryptoCheck.paidUsd + 0.01 >= cryptoCheck.baseUsd;
+
+    if (epayPaidValid || cryptoPaidValid) {
+      const claimedFirstPay = claimOrderPaymentTransition(orderNo);
+      const fulfilled = await fulfillPaidOrder(orderNo);
+      if (claimedFirstPay) {
+        recordAnalyticsEvent({
+          visitorId: cryptoPaidValid ? "crypto_active_poll" : "epay_active_poll",
+          eventType: "order_paid",
+          serviceCode: fulfilled.order.serviceCode,
+          planType: fulfilled.order.planType,
+          planName: fulfilled.order.planName,
+          paymentRegion: fulfilled.order.paymentRegion,
+          amountCny: fulfilled.order.amountCny,
+          paymentMethod: fulfilled.order.paymentMethod,
+          path: "/api/orders/[orderNo]",
+        });
+        const latest = getStoredOrder(orderNo) ?? order;
+        notifyPaymentReceived({
+          orderNo: latest.orderNo,
+          planName: latest.planName,
+          paymentRegion: latest.paymentRegion,
+          amountCny: latest.amountCny,
+          paymentMethod: latest.paymentMethod,
+          redeemCode: latest.redeemCode,
+          targetEmail: latest.targetEmail,
+        });
+      }
+      return fulfilled.order;
+    }
+    return toPublicOrder(getStoredOrder(orderNo) ?? order);
+  }
+
   if (
-    order.status === "pending_payment" ||
     order.status === "awaiting_credential" ||
     order.status === "succeeded" ||
     order.status === "failed"
@@ -710,8 +931,6 @@ export async function syncOrderWithUpstream(
   if (!isOrbitcardConfigured()) {
     return toPublicOrder(order);
   }
-
-  const now = Date.now();
   if (!force && order.lastPolledAt && now - order.lastPolledAt < POLL_THROTTLE_MS) {
     return toPublicOrder(order);
   }
@@ -787,7 +1006,18 @@ export async function syncOrderWithUpstream(
       lastPolledAt: now,
     })!;
 
+    if (
+      mappedStatus === "succeeded" &&
+      isDedicatedFreshCardPlan(updated.planType) &&
+      updated.cardId
+    ) {
+      void sweepResidualBalanceToWallet(updated.cardId, updated.orderNo);
+    }
+
     if (mappedStatus === "failed") {
+      if (updated.cardId && !isCredentialOrAccountError(updated.failureMessage || "")) {
+        void retireAndDeleteFailedCard(updated.cardId, 0, updated.orderNo, 9);
+      }
       notifyOrderFailure({
         orderNo: updated.orderNo,
         planName: updated.planName,

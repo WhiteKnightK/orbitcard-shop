@@ -156,6 +156,16 @@ interface AdminSettingsPayload {
     siteBaseUrl: string;
     enabledChannels?: Array<"alipay" | "wxpay">;
   };
+  cryptoPay?: {
+    connected: boolean;
+    configured: boolean;
+    mode: string;
+    treasuryAddress: string;
+    accountXpub: string;
+    enabledChains: string;
+    cnyUsdRate: number;
+    orderTtlSeconds: number;
+  };
   fixedQrCodes?: Array<{
     id: string;
     channel: "alipay" | "wxpay";
@@ -295,6 +305,15 @@ export default function AdminPage() {
   >(["alipay"]);
   const [savingEpay, setSavingEpay] = useState(false);
   const [epaySavedHint, setEpaySavedHint] = useState<string | null>(null);
+
+  const [cryptoTreasuryDraft, setCryptoTreasuryDraft] = useState("");
+  const [cryptoXpubDraft, setCryptoXpubDraft] = useState("");
+  const [cryptoChainsDraft, setCryptoChainsDraft] = useState(
+    "bsc,arbitrum,base,polygon"
+  );
+  const [cryptoRateDraft, setCryptoRateDraft] = useState("7.20");
+  const [savingCrypto, setSavingCrypto] = useState(false);
+  const [cryptoSavedHint, setCryptoSavedHint] = useState<string | null>(null);
 
   const [fixedQrDraft, setFixedQrDraft] = useState<
     Array<{
@@ -479,6 +498,14 @@ export default function AdminPage() {
         );
         setFixedQrDraft(data.fixedQrCodes || []);
         setContactsDraft(data.contacts || []);
+        if (data.cryptoPay) {
+          setCryptoTreasuryDraft(data.cryptoPay.treasuryAddress || "");
+          setCryptoXpubDraft(data.cryptoPay.accountXpub || "");
+          setCryptoChainsDraft(
+            data.cryptoPay.enabledChains || "bsc,arbitrum,base,polygon"
+          );
+          setCryptoRateDraft(String(data.cryptoPay.cnyUsdRate || 7.2));
+        }
       }
     } catch {
       // Ignore transient network error
@@ -832,6 +859,39 @@ export default function AdminPage() {
       }
     } finally {
       setSavingEpay(false);
+    }
+  };
+
+  const handleSaveCryptoPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCrypto(true);
+    setCryptoSavedHint(null);
+    try {
+      const rateNum = Number(cryptoRateDraft.trim());
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cryptoPay: {
+            treasuryAddress: cryptoTreasuryDraft.trim(),
+            accountXpub: cryptoXpubDraft.trim(),
+            enabledChains:
+              cryptoChainsDraft.trim() || "bsc,arbitrum,base,polygon",
+            cnyUsdRate:
+              Number.isFinite(rateNum) && rateNum > 0 ? rateNum : 7.2,
+          },
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setCryptoSavedHint(data.error || "保存失败，请检查钱包地址格式");
+        return;
+      }
+      await loadSettings();
+      setCryptoSavedHint("加密收款配置已热更新生效");
+      setTimeout(() => setCryptoSavedHint(null), 2800);
+    } finally {
+      setSavingCrypto(false);
     }
   };
 
@@ -2845,6 +2905,122 @@ export default function AdminPage() {
                       >
                         <Save className="h-3.5 w-3.5" />
                         <span>保存支付配置</span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </section>
+
+              {/* Multi-Chain EVM USDT/USDC Crypto Payment Gateway (evm-crypto-hook) */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                      <CreditCard className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-[#141915]">
+                        USDT / USDC 多链加密收款（evm-crypto-hook）
+                      </h2>
+                      <p className="text-xs text-neutral-500">
+                        支持 BSC / Arbitrum / Base / Polygon 等 8 链扫码自动入账；填 0x 地址即开免私钥直收，清空则前台自动隐藏
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      settingsData.cryptoPay?.configured
+                        ? "bg-emerald-50 text-emerald-700"
+                        : settingsData.cryptoPay?.connected
+                        ? "bg-amber-50 text-amber-700"
+                        : "bg-neutral-100 text-neutral-600"
+                    }`}
+                  >
+                    {settingsData.cryptoPay?.configured
+                      ? settingsData.cryptoPay.mode === "hd_xpub"
+                        ? "已开启 · HD 一单一址"
+                        : "已开启 · 单钱包直收"
+                      : settingsData.cryptoPay?.connected
+                      ? "服务在线 · 待填收款地址"
+                      : "未连接本地网关"}
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={handleSaveCryptoPay}
+                  className="mt-4 space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block font-medium text-neutral-700">
+                        收款 EVM 钱包地址（0x...，支持冷钱包 / 卡台充币地址）
+                      </label>
+                      <input
+                        type="text"
+                        value={cryptoTreasuryDraft}
+                        onChange={(e) => setCryptoTreasuryDraft(e.target.value)}
+                        placeholder="0x...（填入后前台立即开启 USDT/USDC 收款）"
+                        className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-neutral-700">
+                        USDT 折算汇率（人民币售价 ÷ 该汇率 = 应付 USDT）
+                      </label>
+                      <input
+                        type="text"
+                        value={cryptoRateDraft}
+                        onChange={(e) => setCryptoRateDraft(e.target.value)}
+                        placeholder="7.20"
+                        className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block font-medium text-neutral-700">
+                        启用 EVM 网络（英文逗号分隔）
+                      </label>
+                      <input
+                        type="text"
+                        value={cryptoChainsDraft}
+                        onChange={(e) => setCryptoChainsDraft(e.target.value)}
+                        placeholder="bsc,arbitrum,base,polygon"
+                        className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-neutral-700">
+                        可选：BIP-32 扩展公钥 ACCOUNT_XPUB（每单派生独立地址）
+                      </label>
+                      <input
+                        type="text"
+                        value={cryptoXpubDraft}
+                        onChange={(e) => setCryptoXpubDraft(e.target.value)}
+                        placeholder="留空则使用上方 0x 单地址 4 位小数防撞直收"
+                        className="mt-1 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-neutral-400">
+                      回调路径：<code className="font-mono">/api/payment/crypto-webhook</code>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {cryptoSavedHint && (
+                        <span className="text-xs font-medium text-emerald-700">
+                          {cryptoSavedHint}
+                        </span>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={savingCrypto}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>保存加密收款配置</span>
                       </button>
                     </div>
                   </div>

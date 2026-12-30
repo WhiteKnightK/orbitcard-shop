@@ -274,6 +274,19 @@ export function getStoredOrder(orderNo: string): StoredOrder | null {
   return row ? mapOrderRow(row) : null;
 }
 
+// 【功能】原子抢占订单“待支付 → 已支付待填凭证”状态跃迁（防并发回调与主动查单重复触发通知）
+export function claimOrderPaymentTransition(orderNo: string): boolean {
+  const db = getDb();
+  const res = db
+    .prepare(
+      `UPDATE orders
+       SET status = 'awaiting_credential', updated_at = ?
+       WHERE order_no = ? AND status = 'pending_payment'`
+    )
+    .run(formatLocalTime(), orderNo);
+  return res.changes === 1;
+}
+
 // 【功能】更新订单并持久化到 SQLite（自动重算成本与毛利）
 export function updateStoredOrder(
   orderNo: string,
@@ -394,6 +407,24 @@ export function countActiveUpstreamOrders(): number {
     )
     .get() as { cnt: number };
   return Number(row?.cnt || 0);
+}
+
+// 【功能】查询已被一卡一付专属套餐（如 Pro）占用过的支付卡 ID 集合，防止与其他订单混用
+export function getDedicatedUsedCardIds(): Set<number> {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT card_id FROM orders
+       WHERE card_id IS NOT NULL AND plan_type LIKE 'gpt-pro-%'`
+    )
+    .all() as Array<{ card_id: number }>;
+  const set = new Set<number>();
+  for (const r of rows) {
+    if (Number.isInteger(r.card_id) && r.card_id > 0) {
+      set.add(r.card_id);
+    }
+  }
+  return set;
 }
 
 // 【功能】查询订单列表（支持按单号列表、状态、支付方式或关键字过滤）

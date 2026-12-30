@@ -280,6 +280,19 @@ export async function refundCard(
   );
 }
 
+// 【功能】销毁并删除无法继续使用的虚拟支付卡（带持久化幂等键）
+export async function deleteCard(cardId: number, idempotencyKey: string) {
+  return callOrbitcard<{
+    card_id?: number;
+    status?: string;
+    processed_at?: string;
+  }>(
+    "/api/open/v1/deleteCard",
+    { card_id: cardId },
+    { idempotencyKey, timeoutMs: 35_000 }
+  );
+}
+
 // 【功能】查询已启用的订阅套餐目录
 export async function getSubscriptionPlans(
   serviceCode: "chatgpt" | "grok" | "google-one" | "all" = "all"

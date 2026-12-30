@@ -42,6 +42,16 @@ export function isMockPaymentAllowed(): boolean {
   return process.env.ALLOW_MOCK_PAYMENT === "true";
 }
 
+// 【功能】识别官方动态锁额收款码（如支付宝当面付 bax 预下单码、微信官方 Native 订单码）
+function isAutoLockedDynamicQr(qrcodeText?: string): boolean {
+  if (!qrcodeText) return false;
+  const trimmed = qrcodeText.trim();
+  return (
+    /^https?:\/\/qr\.alipay\.com\/bax[a-z0-9_-]+/i.test(trimmed) ||
+    /^weixin:\/\/wxpay\/bizpayurl/i.test(trimmed)
+  );
+}
+
 // 【功能】生成手机浏览器通用的支付宝官方 HTTPS 唤起链接（兼容内置 WebView 与各品牌自带浏览器）
 function buildAlipayUniversalWakeupUrl(
   urlscheme?: string,
@@ -82,6 +92,15 @@ export function buildEpayMd5Sign(
     .digest("hex");
 }
 
+// 【功能】生成发往支付宝/微信账单的合规脱敏商品标题（避免透传海外 AI 品牌关键词触发收单风控）
+function buildSafeGatewaySubject(order: SubscriptionOrder): string {
+  const prefix =
+    process.env.EPAY_ORDER_SUBJECT_PREFIX?.trim() || "商品订单";
+  const parts = order.orderNo.split("-");
+  const shortRef = parts.length >= 2 ? parts[1] : order.orderNo.slice(-6);
+  return `${prefix}-${shortRef}`;
+}
+
 // 【功能】拼接易支付 submit.php 收银台跳转链接
 function buildEpaySubmitUrl(params: {
   apiUrl: string;
@@ -104,7 +123,7 @@ function buildEpaySubmitUrl(params: {
         : params.order.orderNo,
     notify_url: params.notifyUrl,
     return_url: params.returnUrl,
-    name: `${params.order.planName} (${params.order.paymentRegion})`,
+    name: buildSafeGatewaySubject(params.order),
     money: params.order.amountCny.toFixed(2),
   };
 
@@ -152,7 +171,7 @@ export async function createEpayQrOrder(
     out_trade_no: type === "wxpay" ? `${order.orderNo}_WX` : order.orderNo,
     notify_url: notifyUrl,
     return_url: returnUrl,
-    name: `${order.planName} (${order.paymentRegion})`,
+    name: buildSafeGatewaySubject(order),
     money: order.amountCny.toFixed(2),
     clientip: clientIp || "1.1.1.1",
   };
@@ -246,6 +265,7 @@ export async function createEpayQrOrder(
       });
     }
   } else if (qrcodeText) {
+    fixedAmountMatched = isAutoLockedDynamicQr(qrcodeText);
     if (type === "alipay") {
       mobileWakeupUrl = buildAlipayUniversalWakeupUrl(urlscheme, qrcodeText);
     } else {
@@ -371,6 +391,59 @@ export function verifyEpayCallbackParams(
     orderNo: normalizedOrderNo,
     money: Number.isFinite(money) ? money : undefined,
   };
+}
+
+// 【功能】主动向易支付/码支付 api.php?act=order 查询单笔订单是否已支付（防跨境异步回调丢包延迟）
+export async function queryEpayOrderPaid(
+  orderNo: string
+): Promise<{ paid: boolean; money?: number }> {
+  const epay = getEpayGatewayConfig();
+  if (!epay.apiUrl || !epay.pid || !epay.key) {
+    return { paid: false };
+  }
+
+  const base = epay.apiUrl
+    .replace(/\/+$/, "")
+    .replace(/\/submit\.php$/i, "")
+    .replace(/\/mapi\.php$/i, "");
+
+  const candidates = epay.enabledChannels.includes("wxpay")
+    ? [orderNo, `${orderNo}_WX`]
+    : [orderNo];
+
+  for (const outTradeNo of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5_000);
+    try {
+      const qs = new URLSearchParams({
+        act: "order",
+        pid: epay.pid,
+        key: epay.key,
+        out_trade_no: outTradeNo,
+      });
+      const res = await fetch(`${base}/api.php?${qs.toString()}`, {
+        method: "GET",
+        headers: { "User-Agent": "OrbitcardShop/1.0" },
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as Record<string, unknown>;
+      if (Number(data.code) === 1 && Number(data.status) === 1) {
+        const money = Number(data.money ?? "0");
+        return {
+          paid: true,
+          money: Number.isFinite(money) ? money : undefined,
+        };
+      }
+    } catch {
+      // Ignore transient network errors during background fallback polling
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { paid: false };
 }
 
 // 【功能】通用 JSON Webhook 回调验签 Hook（默认 fail-closed：未配置 PAYMENT_WEBHOOK_SECRET 时一律拒绝）

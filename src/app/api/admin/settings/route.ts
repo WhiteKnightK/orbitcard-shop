@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest, unauthorizedAdminResponse } from "@/lib/admin-auth";
+import {
+  getAdminCryptoConfig,
+  updateAdminCryptoConfig,
+} from "@/lib/crypto-pay";
 import { isOrbitcardConfigured } from "@/lib/orbitcard";
 import { isMockPaymentAllowed } from "@/lib/payment-hook";
 import {
@@ -29,9 +33,10 @@ export async function GET(request: NextRequest) {
     return unauthorizedAdminResponse();
   }
 
-  const plans = await enrichPlansWithUpstreamRefPrices(
-    getEffectiveCatalogPlans()
-  );
+  const [plans, cryptoPay] = await Promise.all([
+    enrichPlansWithUpstreamRefPrices(getEffectiveCatalogPlans()),
+    getAdminCryptoConfig(),
+  ]);
 
   return NextResponse.json(
     {
@@ -40,6 +45,7 @@ export async function GET(request: NextRequest) {
       plans,
       pushPlus: getPushPlusConfig(),
       epay: getMaskedEpayConfig(),
+      cryptoPay,
       fixedQrCodes: getFixedQrCodes(),
       contacts: getSiteContacts(),
       payment: {
@@ -77,6 +83,12 @@ export async function PATCH(request: NextRequest) {
       fxRate?: number;
       priceOverrides?: Record<string, number | null>;
       epay?: Partial<EpayGatewayConfig>;
+      cryptoPay?: {
+        treasuryAddress?: string;
+        accountXpub?: string;
+        enabledChains?: string;
+        cnyUsdRate?: number;
+      };
       fixedQrCodes?: FixedQrCodeItem[];
       contacts?: SiteContactItem[];
     };
@@ -99,6 +111,11 @@ export async function PATCH(request: NextRequest) {
       saveEpayGatewayConfig(body.epay);
     }
 
+    let cryptoPay = await getAdminCryptoConfig();
+    if (body.cryptoPay && typeof body.cryptoPay === "object") {
+      cryptoPay = await updateAdminCryptoConfig(body.cryptoPay);
+    }
+
     let fixedQrCodes = getFixedQrCodes();
     if (Array.isArray(body.fixedQrCodes)) {
       fixedQrCodes = saveFixedQrCodes(body.fixedQrCodes);
@@ -114,6 +131,7 @@ export async function PATCH(request: NextRequest) {
       priceOverrides,
       plans: getEffectiveCatalogPlans(),
       epay: getMaskedEpayConfig(),
+      cryptoPay,
       fixedQrCodes,
       contacts,
     });

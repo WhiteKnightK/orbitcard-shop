@@ -63,6 +63,7 @@ interface SubscribeWorkbenchProps {
   apiMode: "live" | "demo" | "fallback";
   epayConfigured?: boolean;
   epayChannels?: Array<"alipay" | "wxpay">;
+  cryptoConfigured?: boolean;
   siteAllowMockPayment?: boolean;
   onGoOrders: () => void;
   onCreateOrder: (payload: {
@@ -104,6 +105,7 @@ export function SubscribeWorkbench({
   apiMode,
   epayConfigured = false,
   epayChannels = ["alipay"],
+  cryptoConfigured = false,
   siteAllowMockPayment = false,
   onGoOrders,
   onCreateOrder,
@@ -142,8 +144,35 @@ export function SubscribeWorkbench({
   const [copiedQuickLink, setCopiedQuickLink] = useState<boolean>(false);
   const [copiedOrderNo, setCopiedOrderNo] = useState<boolean>(false);
   const [copiedMoney, setCopiedMoney] = useState<boolean>(false);
+  const [copiedCryptoAddr, setCopiedCryptoAddr] = useState<boolean>(false);
   const [isMobileDevice, setIsMobileDevice] = useState<boolean>(false);
-  const [epayChannel, setEpayChannel] = useState<"alipay" | "wxpay">("alipay");
+  const [epayChannel, setEpayChannel] = useState<"alipay" | "wxpay" | "crypto">("alipay");
+  const [cryptoSessionCache, setCryptoSessionCache] = useState<
+    Record<
+      string,
+      {
+        mode: string;
+        depositAddress: string;
+        baseAmountUsd: string;
+        payAmountUsd: string;
+        status: string;
+        confirmations: number;
+        requiredConfirmations: number;
+        detectedNetwork?: string;
+        detectedToken?: string;
+        txHash?: string;
+        explorerUrl?: string;
+        qrcodeDataUrl: string;
+        networks: Array<{
+          chain_id: number;
+          id: string;
+          name: string;
+        }>;
+      }
+    >
+  >({});
+  const [loadingCryptoQr, setLoadingCryptoQr] = useState<boolean>(false);
+  const [cryptoQrError, setCryptoQrError] = useState<string | null>(null);
   const [epayQrCache, setEpayQrCache] = useState<
     Record<
       string,
@@ -235,16 +264,27 @@ export function SubscribeWorkbench({
     );
   }, [regionsList, selectedRegionCode]);
 
-  const availableChannels = useMemo<Array<"alipay" | "wxpay">>(() => {
-    const raw =
-      paymentSession?.enabledChannels && paymentSession.enabledChannels.length > 0
-        ? paymentSession.enabledChannels
-        : epayChannels;
-    return raw.length > 0 ? raw : ["alipay"];
-  }, [paymentSession?.enabledChannels, epayChannels]);
-
   const isEpayActive =
     paymentSession?.mode === "epay_redirect" || epayConfigured;
+
+  const availableChannels = useMemo<Array<"alipay" | "wxpay" | "crypto">>(() => {
+    const out: Array<"alipay" | "wxpay" | "crypto"> = [];
+    if (isEpayActive) {
+      const raw =
+        paymentSession?.enabledChannels && paymentSession.enabledChannels.length > 0
+          ? paymentSession.enabledChannels
+          : epayChannels;
+      for (const ch of raw) {
+        if (!out.includes(ch)) out.push(ch);
+      }
+    }
+    if (cryptoConfigured && !out.includes("crypto")) {
+      out.push("crypto");
+    }
+    return out.length > 0 ? out : ["alipay"];
+  }, [isEpayActive, paymentSession?.enabledChannels, epayChannels, cryptoConfigured]);
+
+  const hasAnyPaymentGateway = isEpayActive || cryptoConfigured;
 
   useEffect(() => {
     if (typeof navigator !== "undefined") {
@@ -270,7 +310,8 @@ export function SubscribeWorkbench({
     if (
       !activeOrder ||
       activeOrder.status !== "pending_payment" ||
-      !isEpayActive
+      !isEpayActive ||
+      epayChannel === "crypto"
     ) {
       setEpayQrError(null);
       return;
@@ -309,7 +350,7 @@ export function SubscribeWorkbench({
           return;
         }
         const entry = {
-          type: data.type || epayChannel,
+          type: (data.type || epayChannel) as "alipay" | "wxpay",
           money: data.money || activeOrder.amountCny.toFixed(2),
           qrcodeDataUrl: data.qrcodeDataUrl,
           urlscheme: data.urlscheme,
@@ -337,6 +378,109 @@ export function SubscribeWorkbench({
     isEpayActive,
     epayChannel,
     epayQrCache,
+  ]);
+
+  const currentCryptoSession = activeOrder
+    ? cryptoSessionCache[activeOrder.orderNo] ?? null
+    : null;
+  const hasCurrentCryptoCache = Boolean(
+    activeOrder && cryptoSessionCache[activeOrder.orderNo]
+  );
+
+  useEffect(() => {
+    if (
+      !activeOrder ||
+      activeOrder.status !== "pending_payment" ||
+      !cryptoConfigured ||
+      epayChannel !== "crypto"
+    ) {
+      setCryptoQrError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const orderNo = activeOrder.orderNo;
+    if (!hasCurrentCryptoCache) {
+      setLoadingCryptoQr(true);
+    }
+    setCryptoQrError(null);
+
+    const loadCrypto = async (isInitial: boolean) => {
+      try {
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(orderNo)}/crypto`,
+          {
+            method: isInitial ? "POST" : "GET",
+            headers: isInitial ? { "Content-Type": "application/json" } : undefined,
+            body: isInitial ? JSON.stringify({}) : undefined,
+            cache: "no-store",
+          }
+        );
+        const data = (await res.json()) as {
+          mode?: string;
+          depositAddress?: string;
+          baseAmountUsd?: string;
+          payAmountUsd?: string;
+          status?: string;
+          confirmations?: number;
+          requiredConfirmations?: number;
+          detectedNetwork?: string;
+          detectedToken?: string;
+          txHash?: string;
+          explorerUrl?: string;
+          qrcodeDataUrl?: string;
+          networks?: Array<{ chain_id: number; id: string; name: string }>;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (!res.ok || data.error || !data.depositAddress || !data.qrcodeDataUrl) {
+          if (isInitial) {
+            setCryptoQrError(data.error || "加密货币通道暂不可用");
+          }
+          return;
+        }
+        setCryptoSessionCache((prev) => ({
+          ...prev,
+          [orderNo]: {
+            mode: data.mode || "single_wallet",
+            depositAddress: data.depositAddress!,
+            baseAmountUsd: data.baseAmountUsd || "0.00",
+            payAmountUsd: data.payAmountUsd || "0.00",
+            status: data.status || "pending",
+            confirmations: Number(data.confirmations || 0),
+            requiredConfirmations: Number(data.requiredConfirmations || 6),
+            detectedNetwork: data.detectedNetwork,
+            detectedToken: data.detectedToken,
+            txHash: data.txHash,
+            explorerUrl: data.explorerUrl,
+            qrcodeDataUrl: data.qrcodeDataUrl!,
+            networks: Array.isArray(data.networks) ? data.networks : [],
+          },
+        }));
+      } catch {
+        if (!cancelled && isInitial) {
+          setCryptoQrError("网络异常，未能获取加密货币收款地址");
+        }
+      } finally {
+        if (!cancelled) setLoadingCryptoQr(false);
+      }
+    };
+
+    void loadCrypto(!hasCurrentCryptoCache);
+    const pollTimer = setInterval(() => {
+      void loadCrypto(false);
+    }, 4_000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(pollTimer);
+    };
+  }, [
+    activeOrder?.orderNo,
+    activeOrder?.status,
+    cryptoConfigured,
+    epayChannel,
+    hasCurrentCryptoCache,
   ]);
 
   const totalSeats = currentPlan?.requiresSeatQuantity
@@ -1354,93 +1498,282 @@ export function SubscribeWorkbench({
             {activeOrder.status === "pending_payment" && (
               <div className="mt-5 space-y-4">
                 <div className="rounded-2xl border border-[#e6ebe3] bg-[#f8faf7] p-5 text-center">
-                  {(() => {
-                    const displayMoney =
-                      epayQr?.money || activeOrder.amountCny.toFixed(2);
-                    const [intPart, decPart = "00"] = displayMoney.split(".");
-                    const hasFloatCents = decPart !== "00";
-                    return (
-                      <div>
-                        <div className="text-xs font-medium text-neutral-600">
-                          {hasFloatCents
-                            ? "本单精确应付金额（含防撞单尾数，切勿少输尾数！）"
-                            : "本单精确应付金额"}
-                        </div>
-                        <div className="mt-1 flex items-center justify-center gap-2">
-                          <div className="text-3xl font-bold tabular-nums text-[#141915]">
-                            ¥{intPart}
-                            <span
-                              className={
-                                hasFloatCents
-                                  ? "text-red-600 underline decoration-2 underline-offset-4"
-                                  : "text-[#141915]"
-                              }
-                            >
-                              .{decPart}
-                            </span>
+                  {epayChannel === "crypto" ? (
+                    (() => {
+                      const payUsd = currentCryptoSession?.payAmountUsd || "--";
+                      const [uInt, uDec = "00"] = payUsd.split(".");
+                      const hasMicroTail = uDec.length > 2;
+                      return (
+                        <div>
+                          <div className="text-xs font-medium text-neutral-600">
+                            {hasMicroTail
+                              ? "本单精确应付 USDT / USDC（含 4 位防撞单尾数，请按精确数字转入）"
+                              : "订单应付 USDT / USDC（多链自动识别到账）"}
                           </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(displayMoney);
-                                setCopiedMoney(true);
-                                setTimeout(() => setCopiedMoney(false), 1800);
-                              } catch {
-                                // Ignore clipboard denial
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-2xs transition hover:bg-emerald-50"
-                          >
-                            {copiedMoney ? (
-                              <Check className="h-3 w-3 text-emerald-600" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
+                          <div className="mt-1 flex items-center justify-center gap-2">
+                            <div className="text-3xl font-bold tabular-nums text-[#141915]">
+                              {payUsd === "--" ? (
+                                `¥${activeOrder.amountCny.toFixed(2)}`
+                              ) : (
+                                <>
+                                  {uInt}
+                                  <span
+                                    className={
+                                      hasMicroTail
+                                        ? "text-red-600 underline decoration-2 underline-offset-4"
+                                        : "text-[#141915]"
+                                    }
+                                  >
+                                    .{uDec}
+                                  </span>{" "}
+                                  <span className="text-base font-semibold text-emerald-700">
+                                    USDT
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            {payUsd !== "--" && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(payUsd);
+                                    setCopiedMoney(true);
+                                    setTimeout(() => setCopiedMoney(false), 1800);
+                                  } catch {
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-2xs transition hover:bg-emerald-50"
+                              >
+                                {copiedMoney ? (
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>{copiedMoney ? "已复制数量" : "复制数量"}</span>
+                              </button>
                             )}
-                            <span>{copiedMoney ? "已复制金额" : "复制金额"}</span>
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })()}
+                      );
+                    })()
+                  ) : (
+                    (() => {
+                      const displayMoney =
+                        epayQr?.money || activeOrder.amountCny.toFixed(2);
+                      const [intPart, decPart = "00"] = displayMoney.split(".");
+                      const hasFloatCents = decPart !== "00";
+                      const isLockedQr = Boolean(epayQr?.fixedAmountMatched);
+                      return (
+                        <div>
+                          <div className="text-xs font-medium text-neutral-600">
+                            {isLockedQr
+                              ? "订单应付金额（官方收银台已自动锁定金额）"
+                              : hasFloatCents
+                              ? "本单精确应付金额（含防撞单尾数，切勿少输尾数！）"
+                              : "本单精确应付金额"}
+                          </div>
+                          <div className="mt-1 flex items-center justify-center gap-2">
+                            <div className="text-3xl font-bold tabular-nums text-[#141915]">
+                              ¥{intPart}
+                              <span
+                                className={
+                                  !isLockedQr && hasFloatCents
+                                    ? "text-red-600 underline decoration-2 underline-offset-4"
+                                    : "text-[#141915]"
+                                }
+                              >
+                                .{decPart}
+                              </span>
+                            </div>
+                            {!isLockedQr && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(displayMoney);
+                                    setCopiedMoney(true);
+                                    setTimeout(() => setCopiedMoney(false), 1800);
+                                  } catch {
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-2xs transition hover:bg-emerald-50"
+                              >
+                                {copiedMoney ? (
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>{copiedMoney ? "已复制金额" : "复制金额"}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  )}
 
-                  {isEpayActive ? (
+                  {hasAnyPaymentGateway ? (
                     <div className="mt-4 space-y-3">
                       {availableChannels.length > 1 ? (
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setEpayChannel("alipay")}
-                            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                              epayChannel === "alipay"
-                                ? "bg-[#141915] text-white"
-                                : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
-                            }`}
-                          >
-                            支付宝扫码
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEpayChannel("wxpay")}
-                            className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                              epayChannel === "wxpay"
-                                ? "bg-emerald-600 text-white"
-                                : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
-                            }`}
-                          >
-                            微信扫码
-                          </button>
+                        <div
+                          className={`grid gap-2 ${
+                            availableChannels.length === 3
+                              ? "grid-cols-3"
+                              : "grid-cols-2"
+                          }`}
+                        >
+                          {availableChannels.includes("alipay") && (
+                            <button
+                              type="button"
+                              onClick={() => setEpayChannel("alipay")}
+                              className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                                epayChannel === "alipay"
+                                  ? "bg-[#141915] text-white"
+                                  : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
+                              }`}
+                            >
+                              支付宝扫码
+                            </button>
+                          )}
+                          {availableChannels.includes("wxpay") && (
+                            <button
+                              type="button"
+                              onClick={() => setEpayChannel("wxpay")}
+                              className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                                epayChannel === "wxpay"
+                                  ? "bg-emerald-600 text-white"
+                                  : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
+                              }`}
+                            >
+                              微信扫码
+                            </button>
+                          )}
+                          {availableChannels.includes("crypto") && (
+                            <button
+                              type="button"
+                              onClick={() => setEpayChannel("crypto")}
+                              className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                                epayChannel === "crypto"
+                                  ? "bg-emerald-700 text-white"
+                                  : "border border-[#dce4d9] bg-white text-neutral-700 hover:bg-neutral-50"
+                              }`}
+                            >
+                              USDT / USDC
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <div className="inline-flex items-center gap-1.5 rounded-full bg-[#141915] px-3.5 py-1 text-xs font-semibold text-white">
                           <span>
-                            {availableChannels[0] === "wxpay"
+                            {availableChannels[0] === "crypto"
+                              ? "USDT / USDC 扫码支付"
+                              : availableChannels[0] === "wxpay"
                               ? "微信扫码支付"
                               : "支付宝扫码支付"}
                           </span>
                         </div>
                       )}
 
+                      {epayChannel === "crypto" ? (
+                        <div className="space-y-2.5">
+                          <div className="relative mx-auto flex min-h-[212px] w-56 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#dce4d9] bg-white p-3">
+                            {loadingCryptoQr ? (
+                              <div className="flex flex-col items-center gap-2 text-xs text-neutral-500">
+                                <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+                                <span>正在分配链上收款地址…</span>
+                              </div>
+                            ) : currentCryptoSession?.qrcodeDataUrl ? (
+                              <>
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={currentCryptoSession.qrcodeDataUrl}
+                                  alt="EVM USDT/USDC 收款二维码"
+                                  className="h-44 w-44 rounded-lg"
+                                />
+                                <div className="mt-1.5 text-[11px] font-semibold text-emerald-700">
+                                  支持 USDT / USDC 任意启用 EVM 链转入
+                                </div>
+                              </>
+                            ) : (
+                              <div className="px-2 text-center text-[11px] text-neutral-600">
+                                {cryptoQrError || "正在加载收款地址…"}
+                              </div>
+                            )}
+                          </div>
+
+                          {currentCryptoSession && (
+                            <div className="space-y-2 text-left">
+                              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#dce4d9] bg-white px-3 py-2">
+                                <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-[#141915]">
+                                  {currentCryptoSession.depositAddress}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await navigator.clipboard.writeText(
+                                        currentCryptoSession.depositAddress
+                                      );
+                                      setCopiedCryptoAddr(true);
+                                      setTimeout(
+                                        () => setCopiedCryptoAddr(false),
+                                        1800
+                                      );
+                                    } catch {
+                                    }
+                                  }}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#141915] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-neutral-800"
+                                >
+                                  {copiedCryptoAddr ? (
+                                    <Check className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {copiedCryptoAddr ? "已复制" : "复制地址"}
+                                  </span>
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap justify-center gap-1.5">
+                                {currentCryptoSession.networks.map((net) => (
+                                  <span
+                                    key={net.id}
+                                    className="rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-0.5 text-[10px] font-medium text-emerald-800"
+                                  >
+                                    {net.name}
+                                  </span>
+                                ))}
+                              </div>
+
+                              {currentCryptoSession.status === "confirming" && (
+                                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-center text-[11px] font-medium text-emerald-800">
+                                  已检测到链上转账（
+                                  {currentCryptoSession.detectedToken || "USDT"}
+                                  ），区块确认中（
+                                  {currentCryptoSession.confirmations}/
+                                  {currentCryptoSession.requiredConfirmations}
+                                  ）…
+                                </div>
+                              )}
+
+                              <p className="text-center text-[11px] leading-relaxed text-neutral-500">
+                                可直接用币安 / OKX / 任意钱包通过上方任一{" "}
+                                <span className="font-semibold text-[#141915]">
+                                  0x EVM 网络
+                                </span>{" "}
+                                转入{" "}
+                                <span className="font-semibold text-[#141915]">
+                                  {currentCryptoSession.payAmountUsd} USDT 或 USDC
+                                </span>
+                                （切勿走 TRC20 / Solana），链上确认后页面自动跳转下一步。
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
                       <div className="relative mx-auto flex min-h-[212px] w-56 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#dce4d9] bg-white p-3">
                         {loadingEpayQr ? (
                           <div className="flex flex-col items-center gap-2 text-xs text-neutral-500">
@@ -1463,7 +1796,7 @@ export function SubscribeWorkbench({
                               }`}
                             >
                               {epayQr.fixedAmountMatched
-                                ? `固额码已锁定 ¥${epayQr.money}，直接扫码付款`
+                                ? `金额已锁定 ¥${epayQr.money}，扫码直接支付`
                                 : `付款时请准确输入：${epayQr.money} 元`}
                             </div>
                           </>
@@ -1492,7 +1825,7 @@ export function SubscribeWorkbench({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => {
-                              if (epayQr?.money) {
+                              if (!epayQr?.fixedAmountMatched && epayQr?.money) {
                                 void navigator.clipboard
                                   ?.writeText(epayQr.money)
                                   .catch(() => {});
@@ -1504,29 +1837,65 @@ export function SubscribeWorkbench({
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                             <span>
-                              {epayChannel === "alipay"
+                              {epayQr.fixedAmountMatched
+                                ? epayChannel === "alipay"
+                                  ? `一键打开支付宝支付 ¥${epayQr.money}`
+                                  : `一键打开支付页面（¥${epayQr.money}）`
+                                : epayChannel === "alipay"
                                 ? `一键复制 ${epayQr.money} 并打开支付宝付款`
                                 : `一键复制 ${epayQr.money} 并打开支付页面`}
                             </span>
                           </a>
                           <p className="text-[11px] leading-relaxed text-neutral-500">
-                            点击上方按钮自动复制金额并跳转支付宝，付款框长按粘贴{" "}
-                            <span className="font-semibold text-[#141915]">
-                              {epayQr.money}
-                            </span>{" "}
-                            即可；若浏览器拦截跳转，也可截屏后打开支付宝「扫一扫 → 相册」付款。
+                            {epayQr.fixedAmountMatched ? (
+                              <>
+                                点击上方按钮直接唤起
+                                {epayChannel === "wxpay" ? "微信" : "支付宝"}
+                                收银台确认支付{" "}
+                                <span className="font-semibold text-[#141915]">
+                                  ¥{epayQr.money}
+                                </span>
+                                ；若浏览器拦截跳转，也可截屏后打开
+                                {epayChannel === "wxpay" ? "微信" : "支付宝"}
+                                「扫一扫 → 相册」付款。
+                              </>
+                            ) : (
+                              <>
+                                点击上方按钮自动复制金额并跳转支付宝，付款框长按粘贴{" "}
+                                <span className="font-semibold text-[#141915]">
+                                  {epayQr.money}
+                                </span>{" "}
+                                即可；若浏览器拦截跳转，也可截屏后打开支付宝「扫一扫 → 相册」付款。
+                              </>
+                            )}
                           </p>
                         </div>
                       ) : (
                         <p className="text-[11px] text-neutral-500">
-                          请打开手机
-                          {epayChannel === "wxpay" ? "微信" : "支付宝"}
-                          「扫一扫」上方二维码，输入{" "}
-                          <span className="font-semibold text-[#141915]">
-                            {epayQr?.money || activeOrder.amountCny.toFixed(2)}
-                          </span>{" "}
-                          元付款后页面 3 秒自动跳转下一步。
+                          {epayQr?.fixedAmountMatched ? (
+                            <>
+                              请打开手机
+                              {epayChannel === "wxpay" ? "微信" : "支付宝"}
+                              「扫一扫」上方二维码，确认支付{" "}
+                              <span className="font-semibold text-[#141915]">
+                                ¥{epayQr.money}
+                              </span>{" "}
+                              后页面 3 秒自动跳转下一步。
+                            </>
+                          ) : (
+                            <>
+                              请打开手机
+                              {epayChannel === "wxpay" ? "微信" : "支付宝"}
+                              「扫一扫」上方二维码，输入{" "}
+                              <span className="font-semibold text-[#141915]">
+                                {epayQr?.money || activeOrder.amountCny.toFixed(2)}
+                              </span>{" "}
+                              元付款后页面 3 秒自动跳转下一步。
+                            </>
+                          )}
                         </p>
+                      )}
+                        </>
                       )}
                     </div>
                   ) : (

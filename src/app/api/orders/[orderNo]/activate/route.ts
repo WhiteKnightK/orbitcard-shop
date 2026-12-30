@@ -175,6 +175,9 @@ export async function POST(
         ? {
             upstreamTaskNo: undefined,
             subscriptionSucceeded: null,
+            createCardIdempotencyKey: `crd_${orderNo}${retrySuffix}`,
+            createCardProductCode: undefined,
+            createCardInitialAmount: undefined,
             rechargeIdempotencyKey: `rcg_${orderNo}${retrySuffix}`,
             subscriptionIdempotencyKey: `sub_${orderNo}${retrySuffix}`,
           }

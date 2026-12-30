@@ -170,22 +170,6 @@ export const CATALOG_PLANS: PlanItem[] = [
       { code: "US", label: "US", priceCny: 222, refUsd: 30.0 },
     ],
   },
-  {
-    type: "chatgptteamplan-year",
-    serviceCode: "chatgpt",
-    category: "subscription",
-    name: "Team 年付",
-    billingCycle: "年付",
-    subBadge: "自选 1-200 席",
-    requiresSeatQuantity: true,
-    minSeats: 1,
-    maxSeats: 200,
-    basePriceCny: 1974,
-    regions: [
-      { code: "PH", label: "PH", default: true, priceCny: 1974, refUsd: 268.0 },
-      { code: "US", label: "US", priceCny: 2209, refUsd: 300.0 },
-    ],
-  },
 
   // ChatGPT 额度购买
   {
@@ -227,15 +211,6 @@ export const CATALOG_PLANS: PlanItem[] = [
 
   // Grok 套餐
   {
-    type: "grok-plus-yearly",
-    serviceCode: "grok",
-    category: "subscription",
-    name: "Plus 年付",
-    billingCycle: "年付",
-    basePriceCny: 589,
-    regions: [{ code: "US", label: "US", default: true, priceCny: 589, refUsd: 80.0 }],
-  },
-  {
     type: "grok-plus-monthly",
     serviceCode: "grok",
     category: "subscription",
@@ -243,15 +218,6 @@ export const CATALOG_PLANS: PlanItem[] = [
     billingCycle: "月付",
     basePriceCny: 60,
     regions: [{ code: "US", label: "US", default: true, priceCny: 60, refUsd: 8.0 }],
-  },
-  {
-    type: "grok-premium-yearly",
-    serviceCode: "grok",
-    category: "subscription",
-    name: "Premium 年付",
-    billingCycle: "年付",
-    basePriceCny: 1237,
-    regions: [{ code: "US", label: "US", default: true, priceCny: 1237, refUsd: 168.0 }],
   },
   {
     type: "grok-premium-monthly",
@@ -263,15 +229,6 @@ export const CATALOG_PLANS: PlanItem[] = [
     regions: [{ code: "US", label: "US", default: true, priceCny: 118, refUsd: 16.0 }],
   },
   {
-    type: "grok-super-yearly",
-    serviceCode: "grok",
-    category: "subscription",
-    name: "Super 年付",
-    billingCycle: "年付",
-    basePriceCny: 2208,
-    regions: [{ code: "US", label: "US", default: true, priceCny: 2208, refUsd: 300.0 }],
-  },
-  {
     type: "grok-super-monthly",
     serviceCode: "grok",
     category: "subscription",
@@ -279,15 +236,6 @@ export const CATALOG_PLANS: PlanItem[] = [
     billingCycle: "月付",
     basePriceCny: 221,
     regions: [{ code: "US", label: "US", default: true, priceCny: 221, refUsd: 30.0 }],
-  },
-  {
-    type: "grok-ultra-yearly",
-    serviceCode: "grok",
-    category: "subscription",
-    name: "Ultra 年付",
-    billingCycle: "年付",
-    basePriceCny: 18399,
-    regions: [{ code: "US", label: "US", default: true, priceCny: 18399, refUsd: 2500.0 }],
   },
   {
     type: "grok-ultra-monthly",
@@ -310,15 +258,6 @@ export const CATALOG_PLANS: PlanItem[] = [
     regions: [{ code: "US", label: "US", default: true, priceCny: 59, refUsd: 7.99 }],
   },
   {
-    type: "google-one-ai-plus-yearly",
-    serviceCode: "google-one",
-    category: "subscription",
-    name: "Plus 年付",
-    billingCycle: "年付",
-    basePriceCny: 589,
-    regions: [{ code: "US", label: "US", default: true, priceCny: 589, refUsd: 79.99 }],
-  },
-  {
     type: "google-one-ai-pro-monthly",
     serviceCode: "google-one",
     category: "subscription",
@@ -326,15 +265,6 @@ export const CATALOG_PLANS: PlanItem[] = [
     billingCycle: "月付",
     basePriceCny: 148,
     regions: [{ code: "US", label: "US", default: true, priceCny: 148, refUsd: 19.99 }],
-  },
-  {
-    type: "google-one-ai-pro-yearly",
-    serviceCode: "google-one",
-    category: "subscription",
-    name: "Pro 年付",
-    billingCycle: "年付",
-    basePriceCny: 1472,
-    regions: [{ code: "US", label: "US", default: true, priceCny: 1472, refUsd: 199.99 }],
   },
   {
     type: "google-one-ai-ultra-20tb-monthly",

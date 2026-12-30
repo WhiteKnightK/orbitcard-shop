@@ -104,6 +104,7 @@ export default function HomePage() {
   const [epayChannels, setEpayChannels] = useState<Array<"alipay" | "wxpay">>([
     "alipay",
   ]);
+  const [cryptoConfigured, setCryptoConfigured] = useState<boolean>(false);
   const [siteAllowMockPayment, setSiteAllowMockPayment] =
     useState<boolean>(false);
   const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
@@ -150,6 +151,7 @@ export default function HomePage() {
           contacts?: SiteContactItem[];
           epayConfigured?: boolean;
           epayChannels?: Array<"alipay" | "wxpay">;
+          cryptoConfigured?: boolean;
           allowMockPayment?: boolean;
         }) => {
           if (Array.isArray(data.contacts)) {
@@ -160,6 +162,9 @@ export default function HomePage() {
           }
           if (Array.isArray(data.epayChannels) && data.epayChannels.length > 0) {
             setEpayChannels(data.epayChannels);
+          }
+          if (typeof data.cryptoConfigured === "boolean") {
+            setCryptoConfigured(data.cryptoConfigured);
           }
           if (typeof data.allowMockPayment === "boolean") {
             setSiteAllowMockPayment(data.allowMockPayment);
@@ -245,6 +250,7 @@ export default function HomePage() {
     const isWaitingEpay =
       activeOrder.status === "pending_payment" &&
       (epayConfigured ||
+        cryptoConfigured ||
         (activePaymentSession?.mode === "epay_redirect" &&
           activePaymentSession.orderNo === activeOrder.orderNo));
     const shouldPoll =
@@ -262,7 +268,7 @@ export default function HomePage() {
       isWaitingEpay ? 3_000 : 5_000
     );
     return () => clearInterval(timer);
-  }, [activeOrder, activePaymentSession, epayConfigured, syncSingleOrder]);
+  }, [activeOrder, activePaymentSession, epayConfigured, cryptoConfigured, syncSingleOrder]);
 
   const handleCreateOrder = async (payload: {
     plan: PlanItem;
@@ -474,6 +480,7 @@ export default function HomePage() {
             activeOrder={activeOrder}
             epayConfigured={epayConfigured}
             epayChannels={epayChannels}
+            cryptoConfigured={cryptoConfigured}
             siteAllowMockPayment={siteAllowMockPayment}
             paymentSession={
               activePaymentSession &&

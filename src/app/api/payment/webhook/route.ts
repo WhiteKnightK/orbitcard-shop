@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
-import { getStoredOrder } from "@/lib/order-store";
+import {
+  claimOrderPaymentTransition,
+  getStoredOrder,
+} from "@/lib/order-store";
 import {
   verifyEpayCallbackParams,
   verifyPaymentWebhookRequest,
@@ -29,10 +32,10 @@ async function handleEpayParams(params: Record<string, string>) {
     return new NextResponse("amount_mismatch", { status: 400 });
   }
 
-  const wasUnpaid = existing.status === "pending_payment";
+  const claimedFirstPay = claimOrderPaymentTransition(verified.orderNo);
   const result = await fulfillPaidOrder(verified.orderNo);
 
-  if (wasUnpaid) {
+  if (claimedFirstPay) {
     recordAnalyticsEvent({
       visitorId: "epay_webhook",
       eventType: "order_paid",
@@ -115,10 +118,13 @@ export async function POST(request: NextRequest) {
     }
 
     const existing = getStoredOrder(verified.orderNo);
-    const wasUnpaid = existing?.status === "pending_payment";
+    if (!existing) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+    const claimedFirstPay = claimOrderPaymentTransition(verified.orderNo);
     const result = await fulfillPaidOrder(verified.orderNo);
 
-    if (wasUnpaid) {
+    if (claimedFirstPay) {
       recordAnalyticsEvent({
         visitorId: "payment_webhook",
         eventType: "order_paid",
