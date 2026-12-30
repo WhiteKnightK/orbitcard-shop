@@ -676,6 +676,7 @@ export default function HomePage() {
           <SubscribeWorkbench
             plans={plans}
             apiMode={apiMode}
+            showMascot={theme === "dafeiyu"}
             redeemModalTrigger={redeemModalTrigger}
             onGoOrders={() => setActiveTab("orders")}
             onCreateOrder={handleCreateOrder}
@@ -790,6 +791,7 @@ export default function HomePage() {
       <SupportChatWidget
         latestOrderNo={orders[0]?.orderNo}
         contacts={siteContacts}
+        showMascot={theme === "dafeiyu"}
       />
     </div>
   );

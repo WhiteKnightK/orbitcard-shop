@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Loader2, MessageSquare, RotateCcw, Send, X } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Loader2,
+  MessageSquare,
+  RotateCcw,
+  Send,
+  X,
+} from "lucide-react";
 
 interface SupportMsg {
   id: number;
@@ -22,12 +30,14 @@ interface SiteContactItem {
 interface SupportChatWidgetProps {
   latestOrderNo?: string;
   contacts?: SiteContactItem[];
+  showMascot?: boolean;
 }
 
-// 【功能】前台右下角极简免登录在线客服气泡窗（支持会话码跨设备找回、联系方式展示与 PushPlus 推送）
+// 【功能】前台右下角 Apple iOS 风格免登录在线客服气泡窗（支持大肥鱼店长形象、找回码与 PushPlus 推送）
 export function SupportChatWidget({
   latestOrderNo,
   contacts = [],
+  showMascot = false,
 }: SupportChatWidgetProps) {
   const [open, setOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -67,9 +77,7 @@ export function SupportChatWidget({
         if (typeof data.unreadCount === "number") {
           setUnreadCount(data.unreadCount);
         }
-      } catch {
-        // Ignore transient poll error
-      }
+      } catch {}
     },
     []
   );
@@ -131,28 +139,41 @@ export function SupportChatWidget({
   return (
     <div className="fixed right-5 bottom-5 z-40">
       {open && (
-        <div className="mb-3 flex h-[470px] w-[345px] flex-col overflow-hidden rounded-3xl border border-[#dce4d9] bg-white shadow-xl sm:w-[380px]">
-          <div className="flex items-center justify-between bg-[#141915] px-4 py-3 text-white">
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
+        <div className="ios-sheet mb-3 flex h-[480px] w-[345px] flex-col overflow-hidden rounded-[28px] sm:w-[380px]">
+          <div className="ios-glass-bar flex items-center justify-between border-b border-[var(--ios-border)] px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              {showMascot ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src="/brand/dafeiyu-avatar.webp"
+                  alt="大肥鱼客服"
+                  className="h-9 w-9 rounded-full object-cover ring-1 ring-black/8"
+                />
+              ) : (
+                <div className="v-badge-sage flex h-9 w-9 items-center justify-center rounded-full">
+                  <MessageSquare className="h-4 w-4" />
+                </div>
+              )}
               <div>
-                <div className="text-xs font-semibold">平台在线客服</div>
-                <div className="text-[10px] text-neutral-400">
-                  留言实时推送至店主微信，无需注册
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ios-fg)]">
+                  <span>{showMascot ? "大肥鱼在线客服" : "平台在线客服"}</span>
+                  <span className="h-2 w-2 rounded-full bg-[var(--ios-green)]" />
+                </div>
+                <div className="text-[10px] text-[var(--ios-fg-secondary)]">
+                  留言实时推送至店主手机，无需注册
                 </div>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded-full p-1 text-neutral-400 hover:bg-white/10 hover:text-white"
+              className="v-surface-muted rounded-full p-1.5 text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          {/* Session recovery bar + optional platform contacts */}
-          <div className="border-b border-[#edf1eb] bg-white px-3.5 py-2 text-[11px]">
+          <div className="border-b border-[var(--ios-border)] bg-[var(--ios-card-solid)] px-3.5 py-2 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               {sessionId ? (
                 <button
@@ -164,18 +185,18 @@ export function SupportChatWidget({
                     setCopiedId(true);
                     setTimeout(() => setCopiedId(false), 1500);
                   }}
-                  className="inline-flex items-center gap-1 font-mono text-[10px] text-neutral-500 hover:text-[#141915]"
+                  className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
                   title="点击复制完整签名找回码，换设备可找回记录"
                 >
                   <span>复制找回码 ({sessionId.slice(0, 10)}…)</span>
                   {copiedId ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
+                    <Check className="h-3 w-3 text-[var(--ios-green)]" />
                   ) : (
                     <Copy className="h-3 w-3" />
                   )}
                 </button>
               ) : (
-                <span className="text-[10px] text-neutral-400">
+                <span className="text-[10px] text-[var(--ios-fg-tertiary)]">
                   发消息后自动生成会话找回码
                 </span>
               )}
@@ -183,7 +204,7 @@ export function SupportChatWidget({
               <button
                 type="button"
                 onClick={() => setRecoverOpen((v) => !v)}
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 hover:underline"
+                className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--ios-accent)] hover:underline"
               >
                 <RotateCcw className="h-2.5 w-2.5" />
                 <span>{recoverOpen ? "取消" : "找回对话"}</span>
@@ -200,11 +221,11 @@ export function SupportChatWidget({
                   value={recoverCode}
                   onChange={(e) => setRecoverCode(e.target.value)}
                   placeholder="粘贴完整找回码（v_xxxx.xxxx）"
-                  className="min-w-0 flex-1 rounded-lg border border-[#dce4d9] bg-[#fafbf9] px-2.5 py-1 font-mono text-[11px] outline-none focus:border-emerald-500 focus:bg-white"
+                  className="ios-admin-input min-w-0 flex-1 rounded-full px-3 py-1 font-mono text-[11px]"
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#141915] px-2.5 py-1 text-[10px] font-medium text-white hover:bg-neutral-800"
+                  className="v-pill-primary rounded-full px-3 py-1 text-[10px] font-semibold"
                 >
                   恢复
                 </button>
@@ -212,7 +233,7 @@ export function SupportChatWidget({
             )}
 
             {contacts.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1.5 border-t border-[#f2f5f0] pt-1.5">
+              <div className="mt-1.5 flex flex-wrap gap-1.5 border-t border-[var(--ios-border)] pt-1.5">
                 {contacts.slice(0, 4).map((c) => {
                   const isUrl = /^https?:\/\//i.test(c.value);
                   return isUrl ? (
@@ -221,14 +242,14 @@ export function SupportChatWidget({
                       href={c.value}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="rounded-full bg-[#f3f6f1] px-2 py-0.5 text-[10px] font-medium text-[#141915] hover:bg-emerald-50 hover:text-emerald-700"
+                      className="v-surface-muted rounded-full px-2.5 py-0.5 text-[10px] font-medium text-[var(--ios-fg)] transition hover:text-[var(--ios-accent)]"
                     >
                       {c.label}
                     </a>
                   ) : (
                     <span
                       key={c.id}
-                      className="rounded-full bg-[#f3f6f1] px-2 py-0.5 text-[10px] text-neutral-700"
+                      className="v-surface-muted rounded-full px-2.5 py-0.5 text-[10px] text-[var(--ios-fg-secondary)]"
                     >
                       {c.label}: <span className="font-mono">{c.value}</span>
                     </span>
@@ -238,10 +259,22 @@ export function SupportChatWidget({
             )}
           </div>
 
-          <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#f7faf6] p-3.5 text-xs">
+          <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5 text-xs">
             {messages.length === 0 ? (
-              <div className="rounded-2xl border border-[#e4e9e1] bg-white p-3.5 text-neutral-600">
-                你好！有充值问题、卡密咨询或需要协助，直接在这里发消息即可，店主手机会实时收到微信推送并回复你。
+              <div className="ios-cell flex items-center gap-3 rounded-[20px] p-3.5 text-[var(--ios-fg-secondary)]">
+                {showMascot && (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src="/brand/dafeiyu-mascot.webp"
+                    alt="大肥鱼"
+                    className="h-14 w-14 shrink-0 object-contain"
+                  />
+                )}
+                <span className="leading-relaxed">
+                  {showMascot
+                    ? "你好呀～我是店长大肥鱼！有充值问题、卡密咨询或需要协助，直接在这里发消息就行，手机会实时收到推送回复你哦～"
+                    : "你好！有充值问题、卡密咨询或需要协助，直接在这里发消息即可，店主手机会实时收到推送并回复你。"}
+                </span>
               </div>
             ) : (
               messages.map((msg) => {
@@ -254,16 +287,17 @@ export function SupportChatWidget({
                     }`}
                   >
                     <div
-                      className={`max-w-[82%] rounded-2xl px-3.5 py-2 leading-relaxed whitespace-pre-wrap ${
+                      className={`max-w-[82%] rounded-[18px] px-3.5 py-2 leading-relaxed whitespace-pre-wrap ${
                         isVisitor
-                          ? "bg-[#141915] text-white"
-                          : "border border-emerald-200 bg-emerald-50 text-[#141915]"
+                          ? "v-pill-primary"
+                          : "ios-cell text-[var(--ios-fg)]"
                       }`}
                     >
                       {msg.content}
                     </div>
-                    <span className="mt-1 px-1 text-[10px] text-neutral-400">
-                      {isVisitor ? "我" : "客服"} · {msg.createdAt.slice(11, 16)}
+                    <span className="mt-1 px-1 text-[10px] text-[var(--ios-fg-tertiary)]">
+                      {isVisitor ? "我" : showMascot ? "大肥鱼客服" : "客服"} ·{" "}
+                      {msg.createdAt.slice(11, 16)}
                     </span>
                   </div>
                 );
@@ -274,19 +308,19 @@ export function SupportChatWidget({
 
           <form
             onSubmit={handleSend}
-            className="flex items-center gap-2 border-t border-[#e6ebe3] bg-white p-2.5"
+            className="flex items-center gap-2 border-t border-[var(--ios-border)] bg-[var(--ios-card-solid)] p-2.5"
           >
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="输入问题，按回车发送…"
-              className="min-w-0 flex-1 rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+              className="ios-admin-input min-w-0 flex-1 rounded-full px-3.5 py-2 text-xs"
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white transition hover:bg-emerald-700 disabled:opacity-50"
+              className="v-pill-primary inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
             >
               {sending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -301,12 +335,21 @@ export function SupportChatWidget({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="v-pill-primary ml-auto flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-xl"
+        className="v-pill-primary ml-auto flex items-center gap-2 rounded-full py-2 pr-4 pl-2.5 text-xs font-semibold shadow-xl"
       >
-        <MessageSquare className="h-3.5 w-3.5" />
-        <span>在线客服</span>
+        {showMascot ? (
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img
+            src="/brand/dafeiyu-avatar.webp"
+            alt="大肥鱼"
+            className="h-6 w-6 rounded-full object-cover ring-1 ring-white/40"
+          />
+        ) : (
+          <MessageSquare className="ml-1 h-3.5 w-3.5" />
+        )}
+        <span>{showMascot ? "大肥鱼客服" : "在线客服"}</span>
         {unreadCount > 0 && (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-white">
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#34c759] px-1 text-[10px] font-bold text-white">
             {unreadCount}
           </span>
         )}

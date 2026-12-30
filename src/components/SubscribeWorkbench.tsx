@@ -62,6 +62,7 @@ interface VerifiedRedeemInfo {
 interface SubscribeWorkbenchProps {
   plans: PlanItem[];
   apiMode: "live" | "demo" | "fallback";
+  showMascot?: boolean;
   redeemModalTrigger?: number;
   epayConfigured?: boolean;
   epayChannels?: Array<"alipay" | "wxpay">;
@@ -366,10 +367,18 @@ function getPlanPriceSummary(plan: PlanItem): {
   };
 }
 
+const MASCOT_GREETINGS = [
+  "欢迎光临本鱼的小店～全系正规官方卡 30 秒直充，充不上 100% 原路秒退哦！",
+  "GPT-6.3 Astra、Grok 4.7、Gemini 4 全天秒充有货，不用给密码超安全～",
+  "Pro 旗舰套餐全部独立新卡一卡一付零关联，放心冲！",
+  "遇到任何问题点右下角喊我就行，消息直推手机秒回～",
+];
+
 // 【功能】渲染 Apple iOS / App Store 风格分类卡网大厅、底部表单抽屉式下单窗与实时进度弹窗
 export function SubscribeWorkbench({
   plans,
   apiMode,
+  showMascot = false,
   redeemModalTrigger = 0,
   epayConfigured = false,
   epayChannels = ["alipay"],
@@ -393,6 +402,7 @@ export function SubscribeWorkbench({
   const [selectedCategory, setSelectedCategory] =
     useState<ShopCategoryId>("all");
   const [searchKeyword, setSearchKeyword] = useState<string>("");
+  const [mascotLineIdx, setMascotLineIdx] = useState<number>(0);
 
   const [buyingPlan, setBuyingPlan] = useState<PlanItem | null>(null);
   const [dynamicRegions, setDynamicRegions] = useState<RegionOption[] | null>(
@@ -967,20 +977,78 @@ export function SubscribeWorkbench({
 
   return (
     <div className="mx-auto max-w-[1160px] space-y-8">
-      {/* Apple Store Centered Hero + 4 iOS Widget Feature Tiles */}
-      <section className="pt-3 sm:pt-5">
-        <div className="text-center">
-          <div className="v-badge-sage mx-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>7×24h 官方正规卡全自动直充</span>
+      <section className="pt-2 sm:pt-4">
+        {showMascot ? (
+          <div
+            style={{
+              backgroundImage:
+                "radial-gradient(circle at 84% 46%, rgba(0, 122, 255, 0.14), transparent 56%), radial-gradient(circle at 12% 10%, rgba(88, 86, 214, 0.07), transparent 48%)",
+            }}
+            className="v-card relative overflow-hidden rounded-[30px] px-6 pt-6 pb-0 sm:px-9 sm:pt-7"
+          >
+            <div className="flex flex-col items-center justify-between gap-4 md:flex-row md:items-end">
+              <div className="max-w-xl pb-2 text-center md:pb-7 md:text-left">
+                <div className="v-badge-sage inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>7×24h 官方正规卡全自动直充</span>
+                </div>
+                <h1 className="font-editorial mt-3 text-3xl font-bold tracking-tight text-[var(--ios-fg)] sm:text-[36px]">
+                  AI 会员自助直充商店
+                </h1>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--ios-fg-secondary)] sm:text-[14.5px]">
+                  不用给账号密码。选好套餐扫码付款，按提示粘贴一次性充值凭证，30 秒自动开通到账。
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMascotLineIdx((i) => (i + 1) % MASCOT_GREETINGS.length)
+                  }
+                  className="ios-cell group mt-4 inline-flex max-w-lg items-start gap-2.5 rounded-[18px] px-3.5 py-2.5 text-left shadow-xs transition hover:border-[var(--ios-border-strong)]"
+                >
+                  <span className="mt-0.5 inline-flex shrink-0 items-center rounded-full bg-[var(--ios-accent)] px-2 py-0.5 text-[10px] font-bold text-white">
+                    店长 · 大肥鱼
+                  </span>
+                  <span className="text-xs leading-relaxed text-[var(--ios-fg)]">
+                    {MASCOT_GREETINGS[mascotLineIdx]}
+                    <span className="ml-1.5 text-[10px] font-medium text-[var(--ios-accent)] opacity-75 group-hover:opacity-100">
+                      换一句 ↻
+                    </span>
+                  </span>
+                </button>
+              </div>
+
+              <div
+                onClick={() =>
+                  setMascotLineIdx((i) => (i + 1) % MASCOT_GREETINGS.length)
+                }
+                title="点击大肥鱼换一句台词"
+                className="relative flex shrink-0 cursor-pointer items-end justify-center select-none"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/brand/dafeiyu-mascot.webp"
+                  alt="店主大肥鱼"
+                  draggable={false}
+                  className="h-[200px] w-[200px] object-contain object-bottom drop-shadow-[0_14px_26px_rgba(0,122,255,0.2)] transition-transform duration-300 hover:scale-[1.03] sm:h-[236px] sm:w-[236px]"
+                />
+              </div>
+            </div>
           </div>
-          <h1 className="font-editorial mt-3 text-3xl font-bold tracking-tight text-[var(--ios-fg)] sm:text-[38px]">
-            AI 会员自助直充商店
-          </h1>
-          <p className="mx-auto mt-2.5 max-w-2xl text-[13px] leading-relaxed text-[var(--ios-fg-secondary)] sm:text-[15px]">
-            不用给账号密码。选好套餐扫码付款，按提示粘贴一次性充值凭证，30 秒自动开通到账。
-          </p>
-        </div>
+        ) : (
+          <div className="text-center">
+            <div className="v-badge-sage mx-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>7×24h 官方正规卡全自动直充</span>
+            </div>
+            <h1 className="font-editorial mt-3 text-3xl font-bold tracking-tight text-[var(--ios-fg)] sm:text-[38px]">
+              AI 会员自助直充商店
+            </h1>
+            <p className="mx-auto mt-2.5 max-w-2xl text-[13px] leading-relaxed text-[var(--ios-fg-secondary)] sm:text-[15px]">
+              不用给账号密码。选好套餐扫码付款，按提示粘贴一次性充值凭证，30 秒自动开通到账。
+            </p>
+          </div>
+        )}
 
         <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
