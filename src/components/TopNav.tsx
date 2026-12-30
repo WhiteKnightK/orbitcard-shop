@@ -45,11 +45,11 @@ export function TopNav({
               }`}
             >
               {apiMode === "live"
-                ? "官方自动充值通道已连接"
+                ? "7×24h 全自动直充在线"
                 : "API 已接入（未配置密钥，当前演示模式）"}
             </span>
-            <span className="hidden text-xs text-neutral-400 sm:inline">
-              · 免注册即买即充 · 7×24h 自动履约
+            <span className="hidden text-xs text-neutral-500 sm:inline">
+              · 免账号密码 · 支付宝官方收银 / USDT 秒到 · 充值失败全额包退
             </span>
           </div>
 
@@ -65,13 +65,13 @@ export function TopNav({
         </div>
       </div>
 
-      <div className="mx-auto flex max-w-[1280px] flex-col gap-4 px-4 pt-6 pb-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <div className="mx-auto flex max-w-[1280px] flex-col gap-4 px-4 pt-5 pb-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[#141915] sm:text-[26px]">
-            AI 订阅充值中心
+            ChatGPT / Grok / Gemini 官方自助代充
           </h1>
-          <p className="mt-1 text-xs text-neutral-500">
-            无需注册，选择套餐并粘贴账号凭证，单次支付后系统自动为您开通官方会员
+          <p className="mt-1 text-xs text-neutral-600">
+            不用给账号密码，选套餐扫码付款后按提示粘贴一次性充值凭证，30 秒全自动开通
           </p>
         </div>
 

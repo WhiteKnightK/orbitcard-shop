@@ -780,36 +780,26 @@ export function SubscribeWorkbench({
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left main configuration card */}
       <section className="soft-card rounded-3xl p-5 sm:p-6 lg:col-span-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80">
-              <Sparkles className="h-5 w-5" />
+        <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { title: "免给账号密码", desc: "仅用一次性凭证，充完即焚" },
+            { title: "正规官方卡直充", desc: "独立卡段，零黑卡封号风险" },
+            { title: "30 秒全自动到账", desc: "7×24h 自助，无需等客服" },
+            { title: "失败 100% 包退", desc: "未能开通全额原路退款" },
+          ].map((item) => (
+            <div
+              key={item.title}
+              className="rounded-2xl border border-[#e3ece5] bg-[#f7fbf8] px-3 py-2.5"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#141915]">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <span>{item.title}</span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-neutral-500">
+                {item.desc}
+              </div>
             </div>
-            <div>
-              <h2 className="text-base font-semibold text-[#141915]">
-                配置自动订阅任务
-              </h2>
-              <p className="text-xs text-neutral-500">
-                选好套餐与地区、粘贴目标账号凭证，支付本单金额后立即自动开通
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onGoOrders}
-            className="inline-flex items-center gap-1 rounded-full border border-[#e4e9e1] bg-[#f8faf7] px-3.5 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-[#eef2ec]"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-            <span>查询历史订单</span>
-          </button>
-        </div>
-
-        <div className="mb-5 flex items-start gap-2.5 rounded-2xl border border-[#e8ece5] bg-[#f6f8f5] px-4 py-3 text-xs text-neutral-600">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-neutral-500" />
-          <span>
-            账号凭证仅用于创建这笔订单，提交后立即从当前页面清除，服务端仅内存透传不落盘保存。
-          </span>
+          ))}
         </div>
 
         {/* Service selector & ChatGPT sub-category toggle */}
@@ -863,8 +853,10 @@ export function SubscribeWorkbench({
         </div>
 
         {/* Plan cards grid */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {visiblePlans.map((plan) => {
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {visiblePlans
+            .filter((p) => !p.type.includes("team"))
+            .map((plan) => {
             const active = currentPlan?.type === plan.type;
             const defaultRegion =
               plan.regions.find((r) => r.default) ?? plan.regions[0];
@@ -932,87 +924,36 @@ export function SubscribeWorkbench({
         </div>
 
         {/* Eligibility warning for 50% off Plus plan */}
-        {currentPlan?.type === "chatgptplusplan-50pct-off" && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <div>
-              <span className="font-semibold">半价套餐购买须知：</span>
-              仅限目标 ChatGPT 账号登录官网后已出现「50% Off 半价折扣活动横幅」的用户购买；普通账号无半价资格会导致激活被拒，请直接选上方常规{" "}
-              <span className="font-semibold">Plus（PH ¥114）</span>。
+        {currentPlan?.type === "chatgptplusplan-50pct-off" && (() => {
+          const regularPlus = visiblePlans.find((p) => p.type === "gpt-plus");
+          const regularPrice =
+            regularPlus?.regions.find((r) => r.default)?.priceCny ??
+            regularPlus?.basePriceCny ??
+            108;
+          return (
+            <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <span className="font-semibold">半价套餐提醒：</span>
+                仅限登录 ChatGPT 官网后账号本身弹出了「50% Off 半价活动」的用户购买；普通账号无半价资格请直接选{" "}
+                <span className="font-semibold">Plus（¥{regularPrice}）</span>。
+              </div>
             </div>
-          </div>
-        )}
-
-        {/* Team seat configuration */}
-        {currentPlan?.requiresSeatQuantity && (
-          <div className="mt-4 rounded-2xl border border-emerald-200/80 bg-[#f6fbf7] p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#141915]">
-                Team 席位配置（总计 1–200 席）
-              </span>
-              <span className="text-xs text-emerald-700">
-                当前配置：{standardSeats}-{premiumSeats}（共 {totalSeats} 席）
-              </span>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="flex items-center justify-between rounded-xl border border-[#e4e9e1] bg-white px-3.5 py-2 text-xs">
-                <span className="text-neutral-600">标准席位数</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={standardSeats}
-                  onChange={(e) =>
-                    setStandardSeats(
-                      Math.max(1, Math.min(200, Number(e.target.value) || 1))
-                    )
-                  }
-                  className="w-20 rounded-lg border border-[#dce3d8] px-2 py-1 text-right font-semibold tabular-nums text-[#141915] focus:border-emerald-500 focus:outline-none"
-                />
-              </label>
-              <label className="flex items-center justify-between rounded-xl border border-[#e4e9e1] bg-white px-3.5 py-2 text-xs">
-                <span className="text-neutral-600">高级席位数</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={199}
-                  value={premiumSeats}
-                  onChange={(e) =>
-                    setPremiumSeats(
-                      Math.max(0, Math.min(199, Number(e.target.value) || 0))
-                    )
-                  }
-                  className="w-20 rounded-lg border border-[#dce3d8] px-2 py-1 text-right font-semibold tabular-nums text-[#141915] focus:border-emerald-500 focus:outline-none"
-                />
-              </label>
-            </div>
-          </div>
-        )}
-
-        {/* ChatGPT upgrade tip */}
-        {serviceCode === "chatgpt" && category === "subscription" && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[#e8ece5] bg-[#f7f9f6] px-4 py-2.5 text-xs text-neutral-600">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" />
-            <span>
-              结算币种与当前订阅一致时，选择更高档套餐（如 Plus → Pro 100）并提交，系统可自动按官方差价完成升级。
-            </span>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Payment region selector */}
-        {currentPlan && (
+        {currentPlan && regionsList.length > 1 && (
           <div className="mt-5">
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="flex items-center gap-2 text-xs font-medium text-neutral-600">
-                <span>付款地区</span>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+              <span className="flex items-center gap-2 text-xs font-medium text-neutral-700">
+                <span>充值地区</span>
                 {loadingRegions && (
                   <Loader2 className="h-3 w-3 animate-spin text-emerald-600" />
                 )}
               </span>
-              <span className="text-[11px] text-neutral-400">
-                {apiMode === "live"
-                  ? "已实时同步上游可用地区"
-                  : "不同地区官方定价不同，推荐使用绿色默认区"}
+              <span className="text-[11px] text-emerald-700">
+                默认已选最低价地区（不限账号原注册地，全球账号通用）
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1034,7 +975,7 @@ export function SubscribeWorkbench({
                     <span className="tabular-nums">¥{region.priceCny}</span>
                     {region.default && (
                       <span className="rounded-full bg-emerald-600/10 px-1.5 py-0.5 text-[10px] text-emerald-700">
-                        推荐
+                        最低价
                       </span>
                     )}
                   </button>
@@ -1044,22 +985,23 @@ export function SubscribeWorkbench({
           </div>
         )}
 
-        {/* Direct payment: pay-first friendly banner; Redeem mode: immediate credential input */}
+        {/* Direct payment: concise 3-step guide; Redeem mode: immediate credential input */}
         {purchaseMode === "direct" ? (
-          <div className="mt-5 rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4">
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                <CheckCircle2 className="h-4 w-4" />
-              </div>
-              <div className="space-y-1">
-                <div className="text-xs font-semibold text-[#141915]">
-                  先扫码付款，再按引导粘贴凭证激活（无需提前准备）
-                </div>
-                <p className="text-[11px] leading-relaxed text-neutral-600">
-                  1. 直接点击右侧「立即支付」扫码完成付款，系统会永久保存您的订单；
-                  <br />
-                  2. 付款成功后，页面自动弹出「一键跳转获取 {meta.credentialBarLabel}」，复制粘贴点击激活即可 30 秒自动开通。
-                </p>
+          <div className="mt-5 rounded-2xl border border-[#e3ece5] bg-[#f8fbf9] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-700">
+              <span className="font-semibold text-[#141915]">三步极简开通：</span>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-600">
+                <span className="rounded-full bg-white px-2.5 py-1 font-medium ring-1 ring-[#dfe8e0]">
+                  1. 点击右侧扫码付款
+                </span>
+                <span>→</span>
+                <span className="rounded-full bg-white px-2.5 py-1 font-medium ring-1 ring-[#dfe8e0]">
+                  2. 按弹窗引导粘贴 {meta.credentialBarLabel}
+                </span>
+                <span>→</span>
+                <span className="rounded-full bg-white px-2.5 py-1 font-medium ring-1 ring-[#dfe8e0]">
+                  3. 30 秒自动开通到账
+                </span>
               </div>
             </div>
           </div>
@@ -1225,34 +1167,29 @@ export function SubscribeWorkbench({
       {/* Right summary & direct checkout card */}
       <aside className="lg:col-span-4">
         <div className="mint-summary-card sticky top-6 rounded-3xl border border-[#d6e8da] p-5 shadow-xs sm:p-6">
-          <div className="flex items-center gap-3 pb-5">
+          <div className="flex items-center gap-3 pb-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white text-emerald-600 shadow-2xs ring-1 ring-emerald-200/70">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
               <h3 className="text-base font-semibold text-[#141915]">
-                费用与支付
+                确认订单
               </h3>
               <p className="text-xs text-neutral-600">
-                一单一口价，支付后自动完成订阅开通
+                支持支付宝扫码 / USDT·USDC，付完即充
               </p>
             </div>
           </div>
 
-          <div className="space-y-3 border-t border-emerald-900/10 pt-4 text-xs">
+          <div className="space-y-2.5 border-t border-emerald-900/10 pt-3.5 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-neutral-500">目标平台</span>
-              <span className="font-semibold text-[#141915]">{meta.label}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-neutral-500">订阅套餐</span>
+              <span className="text-neutral-500">已选套餐</span>
               <span className="font-semibold text-[#141915]">
-                {currentPlan?.name ?? ""}
-                {currentPlan?.requiresSeatQuantity ? ` × ${totalSeats} 席` : ""}
+                {meta.label} {currentPlan?.name ?? ""}
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-neutral-500">付款地区</span>
+              <span className="text-neutral-500">充值地区</span>
               <span className="rounded-full bg-white px-2.5 py-0.5 font-semibold text-emerald-800 ring-1 ring-emerald-200">
                 {currentRegion?.code ?? "-"}
               </span>
@@ -1387,23 +1324,7 @@ export function SubscribeWorkbench({
                 )}
               </div>
             )}
-
-            <div className="rounded-2xl border border-emerald-200/80 bg-[#e6f5ea]/75 px-3.5 py-2.5 text-[11px] text-emerald-900">
-              支付成功后会自动生成订单号，若遇网络刷新可随时在「订单查询」中查看进度。
-            </div>
           </div>
-
-          <label className="mt-4 flex cursor-pointer items-start gap-2 text-[11px] text-neutral-600">
-            <input
-              type="checkbox"
-              checked={authorized}
-              onChange={(e) => setAuthorized(e.target.checked)}
-              className="mt-0.5 h-3.5 w-3.5 rounded border-neutral-300 accent-emerald-600"
-            />
-            <span>
-              我已核对套餐与地区，确认已获得目标账号合法授权并同意本次自动订阅。
-            </span>
-          </label>
 
           <div className="mt-4 space-y-2.5">
             <button
@@ -1429,19 +1350,14 @@ export function SubscribeWorkbench({
                     ? "正在核销卡密并开通…"
                     : "正在创建订单…"
                   : purchaseMode === "redeem"
-                  ? "使用卡密支付并自动开通"
-                  : `去支付 ¥${totalPriceCny.toFixed(2)} 并自动开通`}
+                  ? "使用卡密立即开通"
+                  : `立即支付 ¥${totalPriceCny.toFixed(2)}`}
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={onGoOrders}
-              className="flex w-full items-center justify-center gap-1 rounded-2xl border border-[#cfe2d3] bg-white/75 px-4 py-2.5 text-xs font-medium text-neutral-700 transition hover:bg-white"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-              <span>查询历史订单</span>
-            </button>
+            <p className="text-center text-[11px] leading-relaxed text-neutral-500">
+              免给账号密码 · 付款后 30 秒自动到账 · 开通失败全额退款
+            </p>
           </div>
         </div>
       </aside>

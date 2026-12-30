@@ -89,11 +89,11 @@ export async function GET() {
     });
   }
 
-  const localByType = new Map(getEffectiveCatalogPlans().map((p) => [p.type, p]));
+  const upstreamByType = new Map(upstreamPlans.map((p) => [p.type, p]));
   const merged: PlanItem[] = [];
-  for (const up of upstreamPlans) {
-    const local = localByType.get(up.type);
-    if (!local) {
+  for (const local of getEffectiveCatalogPlans()) {
+    const up = upstreamByType.get(local.type);
+    if (!up) {
       continue;
     }
     const serviceCode: ServiceCode =
@@ -102,7 +102,7 @@ export async function GET() {
       ...local,
       serviceCode,
       category: up.category ?? local.category,
-      name: up.name || local.name,
+      name: local.name || up.name,
       requiresSeatQuantity:
         up.requires_seat_quantity ?? local.requiresSeatQuantity,
     });
