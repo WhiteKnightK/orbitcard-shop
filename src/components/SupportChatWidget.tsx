@@ -31,7 +31,10 @@ interface SiteContactItem {
 interface SupportChatWidgetProps {
   latestOrderNo?: string;
   contacts?: SiteContactItem[];
-  showMascot?: boolean;
+  isDafeiyu?: boolean;
+  brandName?: string;
+  avatarUrl?: string;
+  mascotUrl?: string;
   aiEnabled?: boolean;
 }
 
@@ -41,13 +44,28 @@ const QUICK_QUESTIONS = [
   "正规卡吗？会不会封号？",
 ];
 
-// 【功能】前台右下角 Apple iOS 风格免登录在线客服气泡窗（支持大肥鱼 AI 店长实时聊天、快捷提问与 PushPlus 推送）
+// 【功能】前台右下角 Apple iOS 风格免登录在线客服气泡窗（支持可选 AI 客服实时聊天、快捷提问与 PushPlus 推送）
 export function SupportChatWidget({
   latestOrderNo,
   contacts = [],
-  showMascot = false,
+  isDafeiyu = false,
+  brandName = "",
+  avatarUrl = "",
+  mascotUrl = "",
   aiEnabled = false,
 }: SupportChatWidgetProps) {
+  const headerAvatar = isDafeiyu
+    ? avatarUrl.trim() || "/brand/dafeiyu-avatar.webp"
+    : avatarUrl.trim();
+  const emptyMascotImg = isDafeiyu
+    ? mascotUrl.trim() || "/brand/dafeiyu-mascot.webp"
+    : mascotUrl.trim();
+  const agentDisplayName = isDafeiyu
+    ? "店长 · 大肥鱼"
+    : brandName.trim()
+    ? `${brandName.trim()} 客服`
+    : "平台在线客服";
+  const senderLabel = isDafeiyu ? "大肥鱼" : "客服";
   const [open, setOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [recoveryToken, setRecoveryToken] = useState<string | null>(null);
@@ -175,11 +193,10 @@ export function SupportChatWidget({
         <div className="ios-sheet mb-3 flex h-[495px] w-[348px] flex-col overflow-hidden rounded-[28px] sm:w-[386px]">
           <div className="ios-glass-bar flex items-center justify-between border-b border-[var(--ios-border)] px-4 py-3">
             <div className="flex items-center gap-2.5">
-              {showMascot ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
+              {headerAvatar ? (
                 <img
-                  src="/brand/dafeiyu-avatar.webp"
-                  alt="大肥鱼店长"
+                  src={headerAvatar}
+                  alt={agentDisplayName}
                   className="h-9 w-9 rounded-full object-cover ring-1 ring-black/8"
                 />
               ) : (
@@ -189,7 +206,7 @@ export function SupportChatWidget({
               )}
               <div>
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ios-fg)]">
-                  <span>{showMascot ? "店长 · 大肥鱼" : "平台在线客服"}</span>
+                  <span>{agentDisplayName}</span>
                   <span className="h-2 w-2 rounded-full bg-[var(--ios-green)]" />
                   {aiEnabled && (
                     <span className="v-badge-sage inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.2 text-[9.5px] font-semibold">
@@ -199,8 +216,10 @@ export function SupportChatWidget({
                   )}
                 </div>
                 <div className="text-[10px] text-[var(--ios-fg-secondary)]">
-                  {showMascot && aiEnabled
+                  {isDafeiyu && aiEnabled
                     ? "可随时找大肥鱼闲聊或问代充，消息同步推后台"
+                    : aiEnabled
+                    ? "智能客服秒回解答，消息同步推送店主后台"
                     : "留言实时推送至店主手机，无需注册"}
                 </div>
               </div>
@@ -304,16 +323,15 @@ export function SupportChatWidget({
             {messages.length === 0 && !pendingVisitorText && (
               <div className="space-y-2.5">
                 <div className="ios-cell flex items-center gap-3 rounded-[20px] p-3.5 text-[var(--ios-fg-secondary)]">
-                  {showMascot && (
-                    /* eslint-disable-next-line @next/next/no-img-element */
+                  {emptyMascotImg && (
                     <img
-                      src="/brand/dafeiyu-mascot.webp"
-                      alt="大肥鱼"
+                      src={emptyMascotImg}
+                      alt={senderLabel}
                       className="h-14 w-14 shrink-0 object-contain"
                     />
                   )}
                   <span className="leading-relaxed">
-                    {showMascot
+                    {isDafeiyu
                       ? "嗨～我是值班店长大肥鱼！不管你想问选哪个区最便宜、怎么拿充值凭证，还是单纯找我唠嗑，直接发消息我就秒回你～"
                       : "你好！有充值问题、卡密咨询或需要协助，直接在这里发消息即可，客服会第一时间为你解答。"}
                   </span>
@@ -354,7 +372,7 @@ export function SupportChatWidget({
                     {msg.content}
                   </div>
                   <span className="mt-1 px-1 text-[10px] text-[var(--ios-fg-tertiary)]">
-                    {isVisitor ? "我" : showMascot ? "大肥鱼" : "客服"} ·{" "}
+                    {isVisitor ? "我" : senderLabel} ·{" "}
                     {msg.createdAt.slice(11, 16)}
                   </span>
                 </div>
@@ -373,7 +391,7 @@ export function SupportChatWidget({
                     <div className="ios-cell inline-flex items-center gap-1.5 rounded-[18px] px-3.5 py-2 text-[11px] text-[var(--ios-fg-secondary)]">
                       <Loader2 className="h-3 w-3 animate-spin text-[var(--ios-accent)]" />
                       <span>
-                        {showMascot ? "大肥鱼正在敲字回复…" : "客服正在输入…"}
+                        {isDafeiyu ? "大肥鱼正在敲字回复…" : "客服正在输入…"}
                       </span>
                     </div>
                   </div>
@@ -398,7 +416,7 @@ export function SupportChatWidget({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={
-                showMascot ? "跟大肥鱼聊聊或问怎么充值…" : "输入问题，按回车发送…"
+                isDafeiyu ? "跟大肥鱼聊聊或问怎么充值…" : "输入问题，按回车发送…"
               }
               className="ios-admin-input min-w-0 flex-1 rounded-full px-3.5 py-2 text-xs"
             />
@@ -422,18 +440,17 @@ export function SupportChatWidget({
         onClick={() => setOpen((v) => !v)}
         className="v-pill-primary ml-auto flex items-center gap-2 rounded-full py-2 pr-4 pl-2.5 text-xs font-semibold shadow-xl"
       >
-        {showMascot ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
+        {headerAvatar ? (
           <img
-            src="/brand/dafeiyu-avatar.webp"
-            alt="大肥鱼"
+            src={headerAvatar}
+            alt={senderLabel}
             className="h-6 w-6 rounded-full object-cover ring-1 ring-white/40"
           />
         ) : (
           <MessageSquare className="ml-1 h-3.5 w-3.5" />
         )}
         <span>
-          {showMascot
+          {isDafeiyu
             ? aiEnabled
               ? "找大肥鱼聊聊"
               : "大肥鱼客服"

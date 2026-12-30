@@ -124,8 +124,12 @@ export function getAiSupportConfig(): AiSupportConfig {
     .trim()
     .slice(0, 80);
 
+  const envPreset = process.env.AI_SUPPORT_PERSONA_PRESET;
   const personaPreset: AiPersonaPreset =
-    stored.personaPreset === "professional" ? "professional" : "dafeiyu";
+    stored.personaPreset === "dafeiyu" ||
+    (!stored.personaPreset && envPreset === "dafeiyu")
+      ? "dafeiyu"
+      : "professional";
   const customPersona = (
     stored.customPersona ??
     process.env.AI_SUPPORT_CUSTOM_PERSONA ??

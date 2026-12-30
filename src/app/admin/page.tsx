@@ -477,7 +477,7 @@ export default function AdminPage() {
   const [aiModelDraft, setAiModelDraft] = useState("deepseek-flash");
   const [aiPersonaPresetDraft, setAiPersonaPresetDraft] = useState<
     "dafeiyu" | "professional"
-  >("dafeiyu");
+  >("professional");
   const [aiCustomPersonaDraft, setAiCustomPersonaDraft] = useState("");
   const [savingAiSupport, setSavingAiSupport] = useState(false);
   const [aiSupportHint, setAiSupportHint] = useState<string | null>(null);
@@ -647,9 +647,9 @@ export default function AdminPage() {
           );
           setAiModelDraft(data.aiSupport.model || "deepseek-flash");
           setAiPersonaPresetDraft(
-            data.aiSupport.personaPreset === "professional"
-              ? "professional"
-              : "dafeiyu"
+            data.aiSupport.personaPreset === "dafeiyu"
+              ? "dafeiyu"
+              : "professional"
           );
           setAiCustomPersonaDraft(data.aiSupport.customPersona || "");
         }
@@ -3154,10 +3154,10 @@ export default function AdminPage() {
                     </div>
                     <div>
                       <h2 className="text-sm font-bold text-[var(--ios-fg)]">
-                        AI 店长自动回复与智能营销导购（内置大肥鱼人设 + 实时价格知识库）
+                        AI 智能客服自动回复（可选开启 · 实时商品知识库）
                       </h2>
                       <p className="mt-0.5 text-[11px] text-[var(--ios-fg-secondary)]">
-                        兼容任意 OpenAI 格式接口；自动同步全站最新套餐价格解答选区/凭证/防封问题；真人在后台手动回复会话后自动暂停该会话 AI 抢答 30 分钟
+                        默认关闭，按需开启；兼容任意 OpenAI 格式接口并自动同步全站最新套餐价格；真人在后台手动回复会话后自动暂停该会话 AI 抢答 30 分钟
                       </p>
                     </div>
                   </div>
@@ -3195,11 +3195,11 @@ export default function AdminPage() {
                       }
                       className="ios-admin-input w-full rounded-[12px] px-3 py-2 text-xs"
                     >
-                      <option value="dafeiyu">
-                        大肥鱼店长人设（软萌机灵 + 代充导购）
-                      </option>
                       <option value="professional">
-                        通用专业客服人设（开源中性默认）
+                        通用专业客服人设（开源默认）
+                      </option>
+                      <option value="dafeiyu">
+                        大肥鱼店长人设（可选主题预设）
                       </option>
                     </select>
                   </div>
@@ -3256,7 +3256,7 @@ export default function AdminPage() {
                     rows={2}
                     value={aiCustomPersonaDraft}
                     onChange={(e) => setAiCustomPersonaDraft(e.target.value)}
-                    placeholder="留空即可直接使用内置的大肥鱼灵魂人设与全套代充导购话术…"
+                    placeholder="选填：自定义你的客服名称、说话风格或补充规则；留空则自动使用上方所选预设人设…"
                     className="ios-admin-input w-full rounded-[12px] px-3 py-2 text-xs"
                   />
                 </div>

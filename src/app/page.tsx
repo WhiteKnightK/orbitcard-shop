@@ -799,9 +799,10 @@ export default function HomePage() {
       <SupportChatWidget
         latestOrderNo={orders[0]?.orderNo}
         contacts={siteContacts}
-        showMascot={
-          theme === "dafeiyu" || Boolean(siteBranding.mascotUrl?.trim())
-        }
+        isDafeiyu={theme === "dafeiyu"}
+        brandName={siteBranding.brandName}
+        avatarUrl={siteBranding.logoUrl}
+        mascotUrl={siteBranding.mascotUrl}
         aiEnabled={aiSupportEnabled}
       />
     </div>
