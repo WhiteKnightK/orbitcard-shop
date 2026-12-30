@@ -429,7 +429,7 @@ async function acquireAvailableCard(
   };
 }
 
-// 【功能】按需给目标支付卡补齐差额（含卡片最低保留余额，返回实际补款金额便于换卡退回）
+// 【功能】按需给目标支付卡补齐差额（含最低补款额 $1/$5 自适应兜底，返回实际补款金额便于换卡退回）
 async function ensureCardBalance(
   cardId: number,
   currentBalanceUsd: number,
@@ -440,12 +440,20 @@ async function ensureCardBalance(
   const fxBuffer = Math.max(1, Number(process.env.ORBITCARD_FX_BUFFER || "1.05"));
   const safeRetained = Number.isFinite(minRetainedUsd) && minRetainedUsd > 0 ? minRetainedUsd : 0;
   const targetUsd = Math.ceil((requiredUsd * fxBuffer + safeRetained) * 100) / 100;
-  const delta = Math.ceil((targetUsd - currentBalanceUsd) * 100) / 100;
-  if (delta <= 0) return 0;
+  const rawDelta = Math.ceil((targetUsd - currentBalanceUsd) * 100) / 100;
+  if (rawDelta <= 0) return 0;
 
-  const amountStr = delta.toFixed(2);
+  let effectiveDelta = Math.max(1, rawDelta);
+  let keyToUse = rechargeIdempotencyKey;
+
   for (let attempt = 0; attempt < 4; attempt++) {
-    const res = await rechargeCard(cardId, amountStr, rechargeIdempotencyKey);
+    const amountStr = effectiveDelta.toFixed(2);
+    const res = await rechargeCard(cardId, amountStr, keyToUse);
+    if (res.envelope.code === 50009 && effectiveDelta < 5) {
+      effectiveDelta = Math.max(5, rawDelta);
+      keyToUse = `${rechargeIdempotencyKey}_m5`;
+      continue;
+    }
     if (res.httpStatus !== 200 || res.envelope.code !== 0) {
       throw new Error(
         `Card recharge failed (${res.envelope.code}): ${res.envelope.msg || "unknown error"}`
@@ -454,12 +462,11 @@ async function ensureCardBalance(
 
     const st = String(res.envelope.data?.status || "").toLowerCase();
     if (st === "success" || st === "succeeded" || st === "completed") {
-      return delta;
+      return effectiveDelta;
     }
     if (st === "failed" || st === "refunded") {
       throw new Error("Upstream card recharge ended in failed status");
     }
-    // processing / pending_confirm -> wait and replay with same idempotency key
     await sleep(3_000);
   }
 
@@ -529,9 +536,10 @@ async function sweepResidualBalanceToWallet(
   }
 }
 
-// 【功能】支付完成后触发真实 Orbitcard 自动选卡补款与订阅下单
+// 【功能】支付完成后触发真实 Orbitcard 自动选卡补款与订阅下单（支持异步拒付后强制换新卡重提）
 export async function fulfillPaidOrder(
-  orderNo: string
+  orderNo: string,
+  options?: { forceFreshFirst?: boolean; excludeCardId?: number }
 ): Promise<{ order: SubscriptionOrder; mode: "live" | "demo" }> {
   const preCheck = getStoredOrder(orderNo);
   if (!preCheck) {
@@ -623,8 +631,13 @@ export async function fulfillPaidOrder(
     }
 
     const triedCardIds = new Set<number>();
+    if (options?.excludeCardId) {
+      triedCardIds.add(options.excludeCardId);
+    }
     const failedProductCodes = new Set<string>();
-    const dedicatedFreshOnly = isDedicatedFreshCardPlan(existing.planType);
+    const dedicatedFreshOnly =
+      Boolean(options?.forceFreshFirst) ||
+      isDedicatedFreshCardPlan(existing.planType);
     let lastErrorMsg = "支付通道异常，请联系平台在线客服处理";
     updateStoredOrder(orderNo, { status: "processing", failureMessage: undefined });
 
@@ -667,9 +680,14 @@ export async function fulfillPaidOrder(
           );
         }
 
-        const retryTagMatch = existing.subscriptionIdempotencyKey.match(/_rt([a-z0-9]+)$/i);
-        const baseClientNo = retryTagMatch
-          ? `${existing.orderNo}-${retryTagMatch[1].toUpperCase()}`
+        const keyTail = existing.subscriptionIdempotencyKey
+          .replace(/^sub_/, "")
+          .slice(existing.orderNo.length)
+          .replace(/^_+/, "")
+          .replace(/_/g, "-")
+          .toUpperCase();
+        const baseClientNo = keyTail
+          ? `${existing.orderNo}-${keyTail}`
           : existing.orderNo;
         const body: Record<string, unknown> = {
           client_order_no:
@@ -774,8 +792,6 @@ export async function fulfillPaidOrder(
             break;
           }
 
-          // Unknown outcome: do not rotate blindly; reconcile via getSubscription
-          consumeOrderCredential(orderNo);
           const pending = updateStoredOrder(orderNo, {
             status: "processing",
             upstreamTaskNo: taskNo,
@@ -785,8 +801,6 @@ export async function fulfillPaidOrder(
           return { order: toPublicOrder(pending), mode: "live" };
         }
 
-        // Accepted by upstream -> scrub credential immediately
-        consumeOrderCredential(orderNo);
         const nextStatus =
           stage === "awaiting_captcha"
             ? "awaiting_captcha"
@@ -1015,16 +1029,58 @@ export async function syncOrderWithUpstream(
       lastPolledAt: now,
     })!;
 
-    if (
-      mappedStatus === "succeeded" &&
-      isDedicatedFreshCardPlan(updated.planType) &&
-      updated.cardId
-    ) {
-      void sweepResidualBalanceToWallet(updated.cardId, updated.orderNo);
+    if (mappedStatus === "succeeded") {
+      consumeOrderCredential(orderNo);
+      if (isDedicatedFreshCardPlan(updated.planType) && updated.cardId) {
+        void sweepResidualBalanceToWallet(updated.cardId, updated.orderNo);
+      }
     }
 
     if (mappedStatus === "failed") {
-      if (updated.cardId && !isCredentialOrAccountError(updated.failureMessage || "")) {
+      const errReason = updated.failureMessage || "上游订阅失败";
+      const isUserCredErr = isCredentialOrAccountError(errReason);
+      const asyncRotations = (
+        order.subscriptionIdempotencyKey.match(/_ar\d+/g) ?? []
+      ).length;
+      const cachedCred = peekOrderCredential(orderNo);
+
+      if (
+        !isUserCredErr &&
+        cachedCred &&
+        asyncRotations < MAX_CARD_ROTATIONS &&
+        !getInFlightOrdersSet().has(orderNo)
+      ) {
+        const failedCardId = updated.cardId;
+        const nextAr = asyncRotations + 1;
+        if (failedCardId) {
+          await retireAndDeleteFailedCard(
+            failedCardId,
+            0,
+            updated.orderNo,
+            10 + nextAr
+          );
+        }
+        const arTag = `_ar${nextAr}`;
+        updateStoredOrder(orderNo, {
+          status: "awaiting_credential",
+          upstreamTaskNo: undefined,
+          subscriptionSucceeded: null,
+          failureMessage: undefined,
+          createCardIdempotencyKey: `${order.createCardIdempotencyKey}${arTag}`,
+          createCardProductCode: undefined,
+          createCardInitialAmount: undefined,
+          rechargeIdempotencyKey: `${order.rechargeIdempotencyKey}${arTag}`,
+          subscriptionIdempotencyKey: `${order.subscriptionIdempotencyKey}${arTag}`,
+        });
+        const retried = await fulfillPaidOrder(orderNo, {
+          forceFreshFirst: true,
+          excludeCardId: failedCardId,
+        });
+        return retried.order;
+      }
+
+      consumeOrderCredential(orderNo);
+      if (updated.cardId && !isUserCredErr) {
         void retireAndDeleteFailedCard(updated.cardId, 0, updated.orderNo, 9);
       }
       notifyOrderFailure({
@@ -1033,7 +1089,7 @@ export async function syncOrderWithUpstream(
         paymentRegion: updated.paymentRegion,
         amountCny: updated.amountCny,
         targetEmail: updated.targetEmail,
-        reason: updated.failureMessage || "上游订阅失败",
+        reason: errReason,
       });
     }
 
