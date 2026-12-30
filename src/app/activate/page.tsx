@@ -881,19 +881,19 @@ function ActivateWorkspaceInner() {
               {workspaceMode === "order" && order ? (
                 <section className="v-card rounded-[28px] p-5 sm:p-6">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3.5">
+                    <div className="flex min-w-0 items-center gap-3.5">
                       {renderServiceIcon(order.serviceCode)}
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h2 className="text-lg font-bold text-[var(--ios-fg)]">
                             {order.planName}
                           </h2>
-                          <span className="v-surface-muted rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--ios-fg-secondary)]">
+                          <span className="v-surface-muted shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--ios-fg-secondary)]">
                             {order.paymentRegion} 区
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center gap-2">
-                          <span className="font-mono text-xs text-[var(--ios-fg-secondary)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-mono text-xs text-[var(--ios-fg-secondary)]">
                             {order.orderNo}
                           </span>
                           <button
@@ -905,35 +905,35 @@ function ActivateWorkspaceInner() {
                                 setTimeout(() => setCopiedOrderNo(false), 1600);
                               } catch {}
                             }}
-                            className="v-surface-muted inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
+                            className="v-surface-muted inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
                           >
                             {copiedOrderNo ? (
                               <Check className="h-3 w-3 text-[#34c759]" />
                             ) : (
                               <Copy className="h-3 w-3" />
                             )}
-                            <span>{copiedOrderNo ? "已复制" : "复制单号"}</span>
+                            <span>{copiedOrderNo ? "已复制" : "复制"}</span>
                           </button>
                         </div>
                       </div>
                     </div>
 
-                    <div className="text-right">
+                    <div className="shrink-0 text-right">
                       <div className="font-editorial text-xl font-bold tabular-nums text-[var(--ios-fg)]">
                         ¥{order.amountCny.toFixed(2)}
                       </div>
                       <span
-                        className={`mt-1 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        className={`mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                           order.status === "pending_payment"
                             ? "v-surface-muted text-[var(--ios-fg-secondary)]"
                             : "v-badge-ok"
                         }`}
                       >
-                        <CheckCircle2 className="h-3 w-3" />
+                        <CheckCircle2 className="h-3 w-3 shrink-0" />
                         <span>
                           {order.status === "pending_payment"
-                            ? "待完成支付"
-                            : "付款已确认"}
+                            ? "待支付"
+                            : "已付款"}
                         </span>
                       </span>
                     </div>
