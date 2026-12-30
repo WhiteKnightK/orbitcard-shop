@@ -6,6 +6,7 @@ import {
   createAdminPreAuthToken,
   createAdminSessionToken,
   getAdminHoneypotConfig,
+  getAdminHoneypotHitCount,
   getAdminPasswordConfig,
   isAdminRequest,
   isSameOriginMutation,
@@ -14,6 +15,7 @@ import {
 } from "@/lib/admin-auth";
 import {
   checkAdminLoginLock,
+  checkRateLimit,
   clearAdminLoginFailures,
   getClientIp,
   parseJsonObject,
@@ -75,10 +77,15 @@ export async function POST(request: NextRequest) {
         crypto.timingSafeEqual(hpCandidate, hpTarget)
       ) {
         const ua = request.headers.get("user-agent") || "";
-        const hit = recordAdminHoneypotHit(ip, ua);
-        console.warn(
-          `[honeypot] Locked IP triggered admin bait password (#${hit.hitNumber}) from IP=${ip}`
-        );
+        const writeGate = checkRateLimit("honeypot_db_write", ip, 3, 60_000);
+        const hit = writeGate.allowed
+          ? recordAdminHoneypotHit(ip, ua)
+          : { hitNumber: getAdminHoneypotHitCount(), capturedAt: "" };
+        if (writeGate.allowed) {
+          console.warn(
+            `[honeypot] Locked IP triggered admin bait password (#${hit.hitNumber}) from IP=${ip}`
+          );
+        }
         return NextResponse.json(
           {
             authenticated: false,
@@ -119,10 +126,15 @@ export async function POST(request: NextRequest) {
         crypto.timingSafeEqual(hpCandidate, hpTarget);
       if (isBaitMatched) {
         const ua = request.headers.get("user-agent") || "";
-        const hit = recordAdminHoneypotHit(ip, ua);
-        console.warn(
-          `[honeypot] Admin bait password triggered (#${hit.hitNumber}) from IP=${ip}`
-        );
+        const writeGate = checkRateLimit("honeypot_db_write", ip, 3, 60_000);
+        const hit = writeGate.allowed
+          ? recordAdminHoneypotHit(ip, ua)
+          : { hitNumber: getAdminHoneypotHitCount(), capturedAt: "" };
+        if (writeGate.allowed) {
+          console.warn(
+            `[honeypot] Admin bait password triggered (#${hit.hitNumber}) from IP=${ip}`
+          );
+        }
         return NextResponse.json(
           {
             authenticated: false,

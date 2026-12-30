@@ -4,6 +4,7 @@ import {
   generateAiSupportReply,
   getAiSupportConfig,
   isHumanTakeoverActive,
+  isMaliciousAttackProbe,
 } from "@/lib/ai-support";
 import { getInternalHmacSecret } from "@/lib/db";
 import { notifySupportVisitorMessage } from "@/lib/pushplus";
@@ -233,7 +234,11 @@ export async function POST(request: NextRequest) {
     6,
     10 * 60_000
   );
-  if (pushSessionGate.allowed && pushGlobalGate.allowed) {
+  if (
+    !isMaliciousAttackProbe(content) &&
+    pushSessionGate.allowed &&
+    pushGlobalGate.allowed
+  ) {
     notifySupportVisitorMessage({
       sessionId,
       content: aiReply

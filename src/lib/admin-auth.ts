@@ -201,13 +201,12 @@ export function unauthorizedAdminResponse() {
   );
 }
 
-// 【功能】读取管理后台反攻击蜜罐诱饵配置（默认开启诱饵口令 12345678）
+// 【功能】读取管理后台反攻击蜜罐诱饵配置（默认开启诱饵口令 12345678，若与真实管理员密码冲突则自动禁用防误锁）
 export function getAdminHoneypotConfig(): {
   enabled: boolean;
   baitPassword: string;
   tauntHeadline: string;
 } {
-  const enabled = process.env.ADMIN_HONEYPOT_ENABLED !== "false";
   const baitPassword =
     (process.env.ADMIN_HONEYPOT_PASSWORD || "12345678").trim().slice(0, 128) ||
     "12345678";
@@ -215,11 +214,36 @@ export function getAdminHoneypotConfig(): {
     (process.env.ADMIN_HONEYPOT_TAUNT || "你他妈还真信了？")
       .trim()
       .slice(0, 120) || "你他妈还真信了？";
+  const { password: realPassword, loginDisabled } = getAdminPasswordConfig();
+  const collidesWithReal =
+    !loginDisabled &&
+    Buffer.byteLength(baitPassword) === Buffer.byteLength(realPassword) &&
+    crypto.timingSafeEqual(
+      Buffer.from(baitPassword, "utf8"),
+      Buffer.from(realPassword, "utf8")
+    );
+  const enabled =
+    process.env.ADMIN_HONEYPOT_ENABLED !== "false" && !collidesWithReal;
   return {
     enabled,
     baitPassword,
     tauntHeadline,
   };
+}
+
+// 【功能】读取当前已累计捕获的后台蜜罐触发次数（高频刷屏时免写库直接返回当前计数）
+export function getAdminHoneypotHitCount(): number {
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value FROM app_settings WHERE key = ?")
+      .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as { totalHits?: number };
+      return Math.max(1, Number(parsed.totalHits || 1));
+    }
+  } catch {}
+  return 1;
 }
 
 // 【功能】记录攻击者触发后台蜜罐诱饵口令的捕获计数与最近 30 条留底
