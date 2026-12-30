@@ -301,9 +301,9 @@ export function SupportChatWidget({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="ml-auto flex items-center gap-2 rounded-full bg-[#141915] px-4 py-3 text-xs font-semibold text-white shadow-lg transition hover:bg-neutral-800"
+        className="v-pill-primary ml-auto flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-xl"
       >
-        <MessageSquare className="h-4 w-4 text-emerald-400" />
+        <MessageSquare className="h-3.5 w-3.5" />
         <span>在线客服</span>
         {unreadCount > 0 && (
           <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-white">

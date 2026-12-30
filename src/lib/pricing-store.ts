@@ -115,8 +115,8 @@ export function getEffectiveFxRate(): number {
     const n = Number(row.value);
     if (Number.isFinite(n) && n > 0) return n;
   }
-  const envRate = Number(process.env.USD_TO_CNY_RATE || "7.25");
-  return Number.isFinite(envRate) && envRate > 0 ? envRate : 7.25;
+  const envRate = Number(process.env.USD_TO_CNY_RATE || "6.63");
+  return Number.isFinite(envRate) && envRate > 0 ? envRate : 6.63;
 }
 
 // 【功能】保存后台修改的记账汇率

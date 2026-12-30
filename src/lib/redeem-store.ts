@@ -48,26 +48,28 @@ const globalRedeemState = globalThis as unknown as {
   __orbitEphemeralRedeemKey?: string;
 };
 
-// 【功能】获取卡密 HMAC 校验码签名密钥（未配置固定密钥时使用进程级随机熵）
-function getRedeemHmacSecret(): string {
-  const configured =
-    process.env.ADMIN_PASSWORD?.trim() ||
-    process.env.ORBITCARD_API_SECRET?.trim();
-  if (configured) {
-    return configured;
+// 【功能】收集所有可用的卡密 HMAC 校验密钥（优先固定密钥并兼容后台密码轮换）
+function getRedeemHmacSecrets(): string[] {
+  const candidates = [
+    process.env.REDEEM_HMAC_SECRET?.trim(),
+    process.env.ORBITCARD_API_SECRET?.trim(),
+    process.env.ADMIN_PASSWORD?.trim(),
+  ].filter((v): v is string => Boolean(v));
+  if (candidates.length > 0) {
+    return Array.from(new Set(candidates));
   }
   if (!globalRedeemState.__orbitEphemeralRedeemKey) {
     globalRedeemState.__orbitEphemeralRedeemKey = crypto
       .randomBytes(32)
       .toString("hex");
   }
-  return globalRedeemState.__orbitEphemeralRedeemKey;
+  return [globalRedeemState.__orbitEphemeralRedeemKey];
 }
 
-// 【功能】为卡密主体计算 4 位 Base32 HMAC-SHA256 防伪校验尾码
-function computeCodeHmacTag(payload: string): string {
+// 【功能】使用指定密钥为卡密主体计算 4 位 Base32 HMAC-SHA256 防伪校验尾码
+function computeCodeHmacTagWithSecret(payload: string, secret: string): string {
   const digest = crypto
-    .createHmac("sha256", `orbitcard-redeem-tag:${getRedeemHmacSecret()}`)
+    .createHmac("sha256", `orbitcard-redeem-tag:${secret}`)
     .update(payload, "utf8")
     .digest();
   let tag = "";
@@ -77,6 +79,11 @@ function computeCodeHmacTag(payload: string): string {
   return tag;
 }
 
+// 【功能】为新生成卡密主体计算默认 4 位 Base32 HMAC-SHA256 防伪校验尾码
+function computeCodeHmacTag(payload: string): string {
+  return computeCodeHmacTagWithSecret(payload, getRedeemHmacSecrets()[0]);
+}
+
 // 【功能】在内存常量时间内校验带防伪尾码卡密的 HMAC 合法性（拦截伪造卡密免查库）
 function verifyTaggedRedeemCodeHmac(code: string): boolean {
   const parts = code.split("-");
@@ -84,11 +91,14 @@ function verifyTaggedRedeemCodeHmac(code: string): boolean {
     const tag = parts[6];
     if (tag.length !== 4) return false;
     const payload = parts.slice(0, 6).join("-");
-    const expected = computeCodeHmacTag(payload);
-    return crypto.timingSafeEqual(
-      Buffer.from(tag, "utf8"),
-      Buffer.from(expected, "utf8")
-    );
+    const tagBuf = Buffer.from(tag, "utf8");
+    for (const secret of getRedeemHmacSecrets()) {
+      const expected = computeCodeHmacTagWithSecret(payload, secret);
+      if (crypto.timingSafeEqual(tagBuf, Buffer.from(expected, "utf8"))) {
+        return true;
+      }
+    }
+    return false;
   }
   return parts.length === 5 || parts.length === 6;
 }

@@ -180,6 +180,11 @@ interface AdminSettingsPayload {
     note?: string;
   }>;
   contacts: SiteContactItem[];
+  branding?: {
+    brandName: string;
+    logoUrl: string;
+    defaultTheme: "obsidian" | "stone" | "emerald" | "dafeiyu";
+  };
   payment: {
     provider: string;
     allowMockPayment: boolean;
@@ -364,6 +369,14 @@ export default function AdminPage() {
   const [replyInput, setReplyInput] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
 
+  const [brandNameDraft, setBrandNameDraft] = useState("");
+  const [brandLogoDraft, setBrandLogoDraft] = useState("");
+  const [defaultThemeDraft, setDefaultThemeDraft] = useState<
+    "obsidian" | "stone" | "emerald" | "dafeiyu"
+  >("obsidian");
+  const [savingBranding, setSavingBranding] = useState(false);
+  const [brandingHint, setBrandingHint] = useState<string | null>(null);
+
   const effectivePlans = useMemo(
     () => settingsData?.plans ?? [],
     [settingsData]
@@ -509,6 +522,11 @@ export default function AdminPage() {
         );
         setFixedQrDraft(data.fixedQrCodes || []);
         setContactsDraft(data.contacts || []);
+        if (data.branding) {
+          setBrandNameDraft(data.branding.brandName || "");
+          setBrandLogoDraft(data.branding.logoUrl || "");
+          setDefaultThemeDraft(data.branding.defaultTheme || "obsidian");
+        }
         if (data.cryptoPay) {
           setCryptoTreasuryDraft(data.cryptoPay.treasuryAddress || "");
           setCryptoXpubDraft(data.cryptoPay.accountXpub || "");
@@ -2672,6 +2690,136 @@ export default function AdminPage() {
           {/* ==================== 6. SETTINGS ==================== */}
           {section === "settings" && settingsData && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              {/* Multi-Theme & White-Label Branding Card */}
+              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 lg:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#141915]">
+                      品牌与默认主题（开源多主题白标配置）
+                    </h2>
+                    <p className="mt-0.5 text-[11px] text-neutral-500">
+                      开源仓库默认使用中性「OrbitPay + 曜石极简」；您可在此单独为本站设置专属品牌名、Logo 与默认主题，互不污染开源代码
+                    </p>
+                  </div>
+                  {brandingHint && (
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
+                      {brandingHint}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-700">
+                      前台默认主题风格
+                    </label>
+                    <select
+                      value={defaultThemeDraft}
+                      onChange={(e) =>
+                        setDefaultThemeDraft(
+                          e.target.value as
+                            | "obsidian"
+                            | "stone"
+                            | "emerald"
+                            | "dafeiyu"
+                        )
+                      }
+                      className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none"
+                    >
+                      <option value="obsidian">曜石极简（开源默认）</option>
+                      <option value="dafeiyu">大肥鱼 · 深海蓝韵</option>
+                      <option value="stone">暖石浅色</option>
+                      <option value="emerald">翡翠清爽</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-700">
+                      站点品牌名称（留空按主题自动显示）
+                    </label>
+                    <input
+                      type="text"
+                      value={brandNameDraft}
+                      onChange={(e) => setBrandNameDraft(e.target.value)}
+                      placeholder="留空默认 OrbitPay（大肥鱼主题下为大肥鱼代充）"
+                      className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-700">
+                      自定义 Logo 路径 / URL（选填）
+                    </label>
+                    <input
+                      type="text"
+                      value={brandLogoDraft}
+                      onChange={(e) => setBrandLogoDraft(e.target.value)}
+                      placeholder="例如 /brand/dafeiyu-avatar.webp（留空按主题自动匹配）"
+                      className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 font-mono text-xs text-[#141915] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDefaultThemeDraft("dafeiyu");
+                        setBrandNameDraft("大肥鱼代充");
+                        setBrandLogoDraft("/brand/dafeiyu-avatar.webp");
+                      }}
+                      className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                    >
+                      一键填入「大肥鱼代充」全套预设
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDefaultThemeDraft("obsidian");
+                        setBrandNameDraft("");
+                        setBrandLogoDraft("");
+                      }}
+                      className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100"
+                    >
+                      恢复开源默认中性预设（OrbitPay）
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingBranding}
+                    onClick={async () => {
+                      setSavingBranding(true);
+                      setBrandingHint(null);
+                      try {
+                        const res = await fetch("/api/admin/settings", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            branding: {
+                              defaultTheme: defaultThemeDraft,
+                              brandName: brandNameDraft.trim(),
+                              logoUrl: brandLogoDraft.trim(),
+                            },
+                          }),
+                        });
+                        if (res.ok) {
+                          await loadSettings();
+                          setBrandingHint("品牌与默认主题已保存，前台刷新即生效");
+                          setTimeout(() => setBrandingHint(null), 3000);
+                        }
+                      } finally {
+                        setSavingBranding(false);
+                      }
+                    }}
+                    className="rounded-xl bg-[#141915] px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    {savingBranding ? "保存中…" : "保存品牌与主题设置"}
+                  </button>
+                </div>
+              </section>
+
               {/* PushPlus Card */}
               <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
                 <div className="flex items-center gap-3">

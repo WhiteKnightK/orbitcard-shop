@@ -40,47 +40,49 @@ const STATUS_STYLE: Record<
 > = {
   pending_payment: {
     label: "待支付",
-    className: "bg-neutral-100 text-neutral-700",
+    className: "v-surface-muted text-[var(--v-fg-muted)]",
     icon: CreditCard,
   },
   awaiting_credential: {
     label: "已付款 · 待激活",
-    className: "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200",
+    className:
+      "border border-emerald-500/30 bg-emerald-500/12 text-emerald-500",
     icon: CheckCircle2,
   },
   queued: {
     label: "排队中",
-    className: "bg-neutral-100 text-neutral-700",
+    className: "v-surface-muted text-[var(--v-fg-muted)]",
     icon: Clock,
   },
   processing: {
     label: "自动开通中",
-    className: "bg-sky-50 text-sky-700",
+    className: "border border-sky-500/30 bg-sky-500/12 text-sky-400",
     icon: Loader2,
   },
   awaiting_captcha: {
     label: "等待人机验证",
-    className: "bg-amber-50 text-amber-800 ring-1 ring-amber-200",
+    className: "border border-amber-500/30 bg-amber-500/12 text-amber-500",
     icon: AlertCircle,
   },
   captcha_submitted: {
     label: "验证已提交",
-    className: "bg-sky-50 text-sky-700",
+    className: "border border-sky-500/30 bg-sky-500/12 text-sky-400",
     icon: Loader2,
   },
   succeeded: {
     label: "开通成功",
-    className: "bg-emerald-50 text-emerald-700",
+    className:
+      "border border-emerald-500/30 bg-emerald-500/12 text-emerald-500",
     icon: CheckCircle2,
   },
   failed: {
     label: "开通失败",
-    className: "bg-red-50 text-red-700",
+    className: "border border-red-500/30 bg-red-500/12 text-red-500",
     icon: XCircle,
   },
   cancelled: {
     label: "已取消",
-    className: "bg-neutral-100 text-neutral-400",
+    className: "v-surface-muted text-[var(--v-fg-faint)]",
     icon: XCircle,
   },
 };
@@ -91,7 +93,7 @@ const SERVICE_LABEL: Record<ServiceCode, string> = {
   "google-one": "Google One",
 };
 
-// 【功能】对接真实后端 API 的免登录订单查询面板
+// 【功能】对接真实后端 API 的免登录订单查询与未付单管理面板（适配 Versine 深浅双主题）
 export function OrdersPanel({
   orders,
   onResumePayment,
@@ -133,16 +135,18 @@ export function OrdersPanel({
   };
 
   return (
-    <section className="soft-card rounded-3xl p-5 sm:p-6">
+    <section className="v-card rounded-3xl p-5 sm:p-6">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-[#141915]">订单查询</h2>
-          <p className="mt-0.5 text-xs text-neutral-500">
-            无需登录，输入订单号即可实时同步上游进度；本机提交的订单会自动保存在下方
+          <h2 className="font-editorial text-xl font-normal text-[var(--v-fg)]">
+            查单与自助激活
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--v-fg-muted)]">
+            无需登录，输入精确订单号（OP-...）即可同步进度；本机提交的订单会自动保存在下方
           </p>
         </div>
 
-        <div className="inline-flex items-center rounded-full bg-[#f0f3ee] p-1">
+        <div className="v-surface-muted inline-flex items-center rounded-full p-1">
           {(["all", "chatgpt", "grok", "google-one"] as const).map((svc) => (
             <button
               key={svc}
@@ -150,8 +154,8 @@ export function OrdersPanel({
               onClick={() => setFilterService(svc)}
               className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
                 filterService === svc
-                  ? "bg-[#141915] text-white"
-                  : "text-neutral-600 hover:text-[#141915]"
+                  ? "v-pill-primary font-semibold"
+                  : "text-[var(--v-fg-muted)] hover:text-[var(--v-fg)]"
               }`}
             >
               {svc === "all" ? "全部服务" : SERVICE_LABEL[svc]}
@@ -160,7 +164,6 @@ export function OrdersPanel({
         </div>
       </div>
 
-      {/* Order lookup bar */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -171,25 +174,25 @@ export function OrdersPanel({
         className="mb-5 flex gap-2"
       >
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--v-fg-faint)]" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="输入订单号或目标账号邮箱查询..."
-            className="w-full rounded-2xl border border-[#dfe5dc] bg-[#fafcf9] py-2.5 pr-4 pl-10 text-xs text-[#141915] placeholder:text-neutral-400 focus:border-emerald-500 focus:bg-white focus:outline-none sm:text-sm"
+            placeholder="输入订单号（如 OP-XXXXXX-...）查询..."
+            className="v-surface-subtle w-full rounded-full py-2.5 pr-4 pl-10 text-xs text-[var(--v-fg)] placeholder:text-[var(--v-fg-faint)] focus:border-[var(--v-border-strong)] focus:outline-none sm:text-sm"
           />
         </div>
         <button
           type="submit"
-          className="rounded-2xl bg-[#141915] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-neutral-800"
+          className="v-pill-primary rounded-full px-5 py-2.5 text-xs font-semibold"
         >
           查单
         </button>
       </form>
 
       {filteredOrders.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#dde4d9] py-14 text-center text-sm text-neutral-500">
+        <div className="v-surface-subtle rounded-2xl border-dashed py-14 text-center text-sm text-[var(--v-fg-muted)]">
           暂无匹配的订单记录
         </div>
       ) : (
@@ -209,39 +212,28 @@ export function OrdersPanel({
             return (
               <div
                 key={order.orderNo}
-                className="rounded-2xl border border-[#e6ebe3] bg-[#fafcf9] p-4 transition hover:border-[#d1ddd0]"
+                className="v-surface-subtle rounded-2xl p-4 transition hover:border-[var(--v-border-strong)]"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#141915] px-2.5 py-0.5 text-[11px] font-medium text-white">
+                      <span className="v-badge-sage rounded-full px-2.5 py-0.5 text-[11px] font-semibold">
                         {SERVICE_LABEL[order.serviceCode]}
                       </span>
-                      <span className="text-sm font-semibold text-[#141915]">
+                      <span className="text-sm font-semibold text-[var(--v-fg)]">
                         {order.planName}
                       </span>
-                      <span className="rounded-full border border-[#dce4d9] bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                      <span className="v-surface-muted rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--v-fg-muted)]">
                         {order.paymentRegion}
                       </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          order.paymentMethod === "redeem_code"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-neutral-100 text-neutral-600"
-                        }`}
-                      >
+                      <span className="v-surface-muted rounded-full px-2 py-0.5 text-[11px] text-[var(--v-fg-muted)]">
                         {order.paymentMethod === "redeem_code"
                           ? "卡密兑换"
-                          : "平台直付"}
+                          : "在线直付"}
                       </span>
-                      {order.seatQuantity && (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">
-                          {order.seatQuantity} 席 ({order.seatConfiguration})
-                        </span>
-                      )}
                     </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-500">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--v-fg-muted)]">
                       <span className="font-mono">{order.orderNo}</span>
                       {order.targetEmail && (
                         <span>账号：{order.targetEmail}</span>
@@ -252,11 +244,11 @@ export function OrdersPanel({
 
                   <div className="flex items-center gap-2.5">
                     <div className="text-right">
-                      <div className="text-sm font-bold tabular-nums text-[#141915]">
+                      <div className="font-editorial text-base font-bold tabular-nums text-[var(--v-fg)]">
                         ¥{order.amountCny.toFixed(2)}
                       </div>
                       {order.subscriptionCancelled && (
-                        <div className="text-[11px] text-emerald-700">
+                        <div className="text-[11px] text-emerald-500">
                           已关自动续费
                         </div>
                       )}
@@ -279,7 +271,7 @@ export function OrdersPanel({
                         onClick={() => void handleRefresh(order.orderNo)}
                         disabled={refreshingNo === order.orderNo}
                         title="刷新最新状态"
-                        className="rounded-full border border-[#dfe5dc] bg-white p-1.5 text-neutral-600 transition hover:bg-neutral-50"
+                        className="v-surface-muted rounded-full p-1.5 text-[var(--v-fg-muted)] transition hover:text-[var(--v-fg)]"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${
@@ -292,20 +284,22 @@ export function OrdersPanel({
                 </div>
 
                 {Number(order.cryptoOverpaidUsd || "0") > 0.01 && (
-                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900">
-                    多付退差提醒：本单链上累计实收 ${order.cryptoPaidUsd} USD（多付 +${Number(order.cryptoOverpaidUsd).toFixed(2)} USD），可凭订单号联系在线客服或管理员退回差额。
+                  <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-500">
+                    多付退差提醒：链上累计实收 ${order.cryptoPaidUsd} USD（多付 +$
+                    {Number(order.cryptoOverpaidUsd).toFixed(2)}{" "}
+                    USD），可凭订单号联系在线客服退回差额。
                   </div>
                 )}
 
                 {order.status === "awaiting_credential" && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-400">
                     <span>
                       本单已付款成功并永久保存，点击右侧粘贴账号凭证即可 30 秒自动开通。
                     </span>
                     <button
                       type="button"
                       onClick={() => onResumePayment(order.orderNo)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white transition hover:bg-emerald-700"
+                      className="v-pill-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       <span>填凭证立即激活 →</span>
@@ -314,7 +308,7 @@ export function OrdersPanel({
                 )}
 
                 {order.status === "pending_payment" && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dfe5dc] bg-white px-3.5 py-2.5 text-xs text-neutral-700">
+                  <div className="v-card mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-xs text-[var(--v-fg-muted)]">
                     <span>
                       该订单尚未完成支付；若无需继续付款可直接取消，不影响重新下单。
                     </span>
@@ -323,7 +317,7 @@ export function OrdersPanel({
                         type="button"
                         disabled={cancellingOrderNo === order.orderNo}
                         onClick={() => void onCancelOrder(order.orderNo)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#d8dfd5] bg-white px-3 py-1.5 font-medium text-neutral-600 transition hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                        className="v-surface-subtle inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium text-[var(--v-fg-muted)] transition hover:border-red-500/50 hover:text-red-500 disabled:opacity-50"
                       >
                         {cancellingOrderNo === order.orderNo ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -339,7 +333,7 @@ export function OrdersPanel({
                       <button
                         type="button"
                         onClick={() => onResumePayment(order.orderNo)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#141915] px-3 py-1.5 font-semibold text-white transition hover:bg-neutral-800"
+                        className="v-pill-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold"
                       >
                         <CreditCard className="h-3.5 w-3.5" />
                         <span>继续支付</span>
@@ -349,13 +343,13 @@ export function OrdersPanel({
                 )}
 
                 {order.status === "cancelled" && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-neutral-50 px-3.5 py-2 text-xs text-neutral-500">
-                    <span>该未支付订单已取消，您可随时在首页重新选择套餐下单。</span>
+                  <div className="v-surface-muted mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-xs text-[var(--v-fg-faint)]">
+                    <span>该未支付订单已取消，您可随时在商品分类页重新选购。</span>
                     {onRemoveOrder && (
                       <button
                         type="button"
                         onClick={() => onRemoveOrder(order.orderNo)}
-                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-neutral-500 transition hover:bg-neutral-200/70 hover:text-neutral-700"
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 transition hover:text-[var(--v-fg)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>移除记录</span>
@@ -365,10 +359,8 @@ export function OrdersPanel({
                 )}
 
                 {order.status === "awaiting_captcha" && order.captcha && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
-                    <span>
-                      当前订单需要完成人机验证，请在新窗口中完成校验。
-                    </span>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-400">
+                    <span>当前订单需要完成人机验证，请在新窗口中完成校验。</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -377,7 +369,7 @@ export function OrdersPanel({
                           order.captcha!.url
                         )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-white transition hover:bg-amber-600"
+                      className="v-pill-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       <span>完成人机验证</span>
@@ -386,7 +378,7 @@ export function OrdersPanel({
                 )}
 
                 {order.failureMessage && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
                     <div className="flex items-center gap-2">
                       <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                       <span>{order.failureMessage}</span>
@@ -397,10 +389,10 @@ export function OrdersPanel({
                         <button
                           type="button"
                           onClick={() => onResumePayment(order.orderNo)}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white transition hover:bg-red-700"
+                          className="v-pill-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
-                          <span>重填凭证重试 →</span>
+                          <span>重填凭证免费重试 →</span>
                         </button>
                       )}
                   </div>

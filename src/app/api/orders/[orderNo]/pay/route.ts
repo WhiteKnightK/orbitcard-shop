@@ -23,8 +23,7 @@ export async function POST(
     // Empty body is valid for pay confirmation
   }
 
-  // Handle demo-mode captcha completion when API key is not configured
-  if (action === "complete_demo_captcha" && !isOrbitcardConfigured()) {
+  if (action === "complete_demo_captcha" && allowMock && !isOrbitcardConfigured()) {
     const existing = getStoredOrder(orderNo);
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });

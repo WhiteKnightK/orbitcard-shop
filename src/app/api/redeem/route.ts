@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordAnalyticsEvent } from "@/lib/analytics-store";
-import { CATALOG_PLANS } from "@/lib/catalog";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
+import {
+  getEffectiveCatalogPlans,
+  getEffectiveFxRate,
+} from "@/lib/pricing-store";
 import {
   appendOrderClaimCookieValue,
   createStoredOrder,
@@ -144,14 +147,17 @@ export async function POST(request: NextRequest) {
             .toUpperCase()
         : record.paymentRegion.toUpperCase();
 
-    const localPlan = CATALOG_PLANS.find((p) => p.type === record.planType);
+    const localPlan = getEffectiveCatalogPlans().find(
+      (p) => p.type === record.planType
+    );
     const localRegion = localPlan?.regions.find(
       (r) => r.code.toUpperCase() === resolvedRegion
     );
 
     const seats = record.seatQuantity;
+    const fxRate = getEffectiveFxRate();
     const unitUsd =
-      localRegion?.refUsd ?? Number((record.priceCny / 7.25).toFixed(2));
+      localRegion?.refUsd ?? Number((record.priceCny / fxRate).toFixed(2));
     const estimatedUsd = seats
       ? Number((unitUsd * seats).toFixed(2))
       : Number(unitUsd.toFixed(2));

@@ -20,10 +20,13 @@ import {
   FixedQrCodeItem,
   getFixedQrCodes,
   getMaskedEpayConfig,
+  getSiteBrandingConfig,
   getSiteContacts,
   saveEpayGatewayConfig,
   saveFixedQrCodes,
+  saveSiteBrandingConfig,
   saveSiteContacts,
+  SiteBrandingConfig,
   SiteContactItem,
 } from "@/lib/site-config-store";
 
@@ -48,6 +51,7 @@ export async function GET(request: NextRequest) {
       cryptoPay,
       fixedQrCodes: getFixedQrCodes(),
       contacts: getSiteContacts(),
+      branding: getSiteBrandingConfig(),
       payment: {
         provider: getMaskedEpayConfig().configured
           ? "epay"
@@ -91,6 +95,7 @@ export async function PATCH(request: NextRequest) {
       };
       fixedQrCodes?: FixedQrCodeItem[];
       contacts?: SiteContactItem[];
+      branding?: Partial<SiteBrandingConfig>;
     };
 
     let fxRate = getEffectiveFxRate();
@@ -126,6 +131,11 @@ export async function PATCH(request: NextRequest) {
       contacts = saveSiteContacts(body.contacts);
     }
 
+    let branding = getSiteBrandingConfig();
+    if (body.branding && typeof body.branding === "object") {
+      branding = saveSiteBrandingConfig(body.branding);
+    }
+
     return NextResponse.json({
       fxRate,
       priceOverrides,
@@ -134,6 +144,7 @@ export async function PATCH(request: NextRequest) {
       cryptoPay,
       fixedQrCodes,
       contacts,
+      branding,
     });
   } catch (err) {
     return NextResponse.json(

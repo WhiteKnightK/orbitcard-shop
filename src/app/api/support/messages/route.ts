@@ -15,11 +15,21 @@ import {
 
 const SUPPORT_COOKIE_NAME = "orbit_support_token";
 
+// 【功能】获取客服会话签名候选密钥列表（兼容后台密码轮换）
+function getSupportSignSecrets(): string[] {
+  const { password } = getAdminPasswordConfig();
+  const candidates = [
+    process.env.ORBITCARD_API_SECRET?.trim(),
+    password,
+  ].filter((v): v is string => Boolean(v));
+  return Array.from(new Set(candidates));
+}
+
 // 【功能】使用服务端密钥为客服会话 ID 生成防伪造 HMAC 签名令牌
 function signSupportSessionToken(sessionId: string): string {
-  const { password } = getAdminPasswordConfig();
+  const secret = getSupportSignSecrets()[0];
   const sig = crypto
-    .createHmac("sha256", `orbitcard-support:${password}`)
+    .createHmac("sha256", `orbitcard-support:${secret}`)
     .update(sessionId)
     .digest("hex")
     .slice(0, 20);
@@ -39,20 +49,20 @@ function verifySupportSessionToken(rawToken?: string | null): string | null {
     return null;
   }
 
-  const { password } = getAdminPasswordConfig();
-  const expected = crypto
-    .createHmac("sha256", `orbitcard-support:${password}`)
-    .update(sessionId)
-    .digest("hex")
-    .slice(0, 20)
-    .toLowerCase();
-
   const a = Buffer.from(sig, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return null;
+  for (const secret of getSupportSignSecrets()) {
+    const expected = crypto
+      .createHmac("sha256", `orbitcard-support:${secret}`)
+      .update(sessionId)
+      .digest("hex")
+      .slice(0, 20)
+      .toLowerCase();
+    const b = Buffer.from(expected, "utf8");
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return sessionId;
+    }
   }
-  return sessionId;
+  return null;
 }
 
 // 【功能】获取当前访客的在线客服聊天记录与未读回复数（仅允许持合法签名令牌访问，杜绝会话冒充）

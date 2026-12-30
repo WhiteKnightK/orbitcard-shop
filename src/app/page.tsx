@@ -5,7 +5,7 @@ import { AssistantPanel } from "@/components/AssistantPanel";
 import { OrdersPanel } from "@/components/OrdersPanel";
 import { SubscribeWorkbench } from "@/components/SubscribeWorkbench";
 import { SupportChatWidget } from "@/components/SupportChatWidget";
-import { TopNav } from "@/components/TopNav";
+import { TopNav, UiThemePreset } from "@/components/TopNav";
 import { CATALOG_PLANS } from "@/lib/catalog";
 import {
   NavTab,
@@ -35,6 +35,24 @@ interface PaymentSessionInfo {
 
 const LOCAL_ORDERS_KEY = "orbitpay.my_order_nos";
 const LOCAL_ORDER_CLAIMS_KEY = "orbitpay.order_claims";
+const LOCAL_THEME_KEY = "orbitpay.user_theme";
+const LOCAL_BRANDING_CACHE_KEY = "orbitpay.site_branding";
+
+interface SiteBrandingInfo {
+  brandName: string;
+  logoUrl: string;
+  defaultTheme: UiThemePreset;
+}
+
+// 【功能】校验主题标识是否合法
+function isValidThemePreset(val: unknown): val is UiThemePreset {
+  return (
+    val === "obsidian" ||
+    val === "stone" ||
+    val === "emerald" ||
+    val === "dafeiyu"
+  );
+}
 
 // 【功能】读取浏览器本地保存的订单归属权凭证表
 function readSavedOrderClaims(): Record<string, string> {
@@ -125,6 +143,13 @@ export default function HomePage() {
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [payingOrder, setPayingOrder] = useState(false);
   const [cancellingOrderNo, setCancellingOrderNo] = useState<string | null>(null);
+  const [theme, setTheme] = useState<UiThemePreset>("obsidian");
+  const [siteBranding, setSiteBranding] = useState<SiteBrandingInfo>({
+    brandName: "",
+    logoUrl: "",
+    defaultTheme: "obsidian",
+  });
+  const [redeemModalTrigger, setRedeemModalTrigger] = useState<number>(0);
 
   const trackEvent = useCallback(
     (payload: {
@@ -163,12 +188,50 @@ export default function HomePage() {
       .then((r) => r.json())
       .then(
         (data: {
+          branding?: {
+            brandName?: string;
+            logoUrl?: string;
+            defaultTheme?: string;
+          };
           contacts?: SiteContactItem[];
           epayConfigured?: boolean;
           epayChannels?: Array<"alipay" | "wxpay">;
           cryptoConfigured?: boolean;
           allowMockPayment?: boolean;
         }) => {
+          if (data.branding && typeof data.branding === "object") {
+            const nextBranding: SiteBrandingInfo = {
+              brandName:
+                typeof data.branding.brandName === "string"
+                  ? data.branding.brandName
+                  : "",
+              logoUrl:
+                typeof data.branding.logoUrl === "string"
+                  ? data.branding.logoUrl
+                  : "",
+              defaultTheme: isValidThemePreset(data.branding.defaultTheme)
+                ? data.branding.defaultTheme
+                : "obsidian",
+            };
+            setSiteBranding(nextBranding);
+            if (typeof window !== "undefined") {
+              try {
+                window.localStorage.setItem(
+                  LOCAL_BRANDING_CACHE_KEY,
+                  JSON.stringify(nextBranding)
+                );
+              } catch {
+              }
+              const userChosen = window.localStorage.getItem(LOCAL_THEME_KEY);
+              if (!isValidThemePreset(userChosen)) {
+                setTheme(nextBranding.defaultTheme);
+                document.documentElement.setAttribute(
+                  "data-theme",
+                  nextBranding.defaultTheme
+                );
+              }
+            }
+          }
           if (Array.isArray(data.contacts)) {
             setSiteContacts(data.contacts);
           }
@@ -219,6 +282,29 @@ export default function HomePage() {
       });
 
     if (typeof window !== "undefined") {
+      let cachedDefault: UiThemePreset = "obsidian";
+      try {
+        const rawBrand = window.localStorage.getItem(LOCAL_BRANDING_CACHE_KEY);
+        if (rawBrand) {
+          const parsedBrand = JSON.parse(rawBrand) as Partial<SiteBrandingInfo>;
+          if (isValidThemePreset(parsedBrand.defaultTheme)) {
+            cachedDefault = parsedBrand.defaultTheme;
+          }
+          setSiteBranding({
+            brandName: parsedBrand.brandName || "",
+            logoUrl: parsedBrand.logoUrl || "",
+            defaultTheme: cachedDefault,
+          });
+        }
+      } catch {
+      }
+      const savedUserTheme = window.localStorage.getItem(LOCAL_THEME_KEY);
+      const initialTheme = isValidThemePreset(savedUserTheme)
+        ? savedUserTheme
+        : cachedDefault;
+      setTheme(initialTheme);
+      document.documentElement.setAttribute("data-theme", initialTheme);
+
       const sp = new URLSearchParams(window.location.search);
       const paidNo = sp.get("paidOrderNo")?.trim();
       if (paidNo) {
@@ -539,20 +625,58 @@ export default function HomePage() {
     [orders, upsertOrder, handleRemoveOrderLocally]
   );
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const resolvedName =
+      siteBranding.brandName.trim() ||
+      (theme === "dafeiyu" ? "大肥鱼代充" : "OrbitPay");
+    const resolvedIcon =
+      siteBranding.logoUrl.trim() ||
+      (theme === "dafeiyu" ? "/brand/dafeiyu-avatar.webp" : "/icon.svg");
+    document.title = `${resolvedName} · AI 官方会员自助直充`;
+    let link = document.querySelector("link[rel='icon']") as HTMLLinkElement | null;
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      document.head.appendChild(link);
+    }
+    link.href = resolvedIcon;
+  }, [siteBranding.brandName, siteBranding.logoUrl, theme]);
+
+  const handleSelectTheme = useCallback((next: UiThemePreset) => {
+    setTheme(next);
+    if (typeof window !== "undefined") {
+      document.documentElement.setAttribute("data-theme", next);
+      try {
+        window.localStorage.setItem(LOCAL_THEME_KEY, next);
+      } catch {
+      }
+    }
+  }, []);
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#f5f7f3]">
+    <div className="min-h-screen flex flex-col">
       <TopNav
         activeTab={activeTab}
         onChangeTab={setActiveTab}
         pendingCount={pendingCount}
         apiMode={apiMode}
+        theme={theme}
+        onSelectTheme={handleSelectTheme}
+        brandName={siteBranding.brandName}
+        logoUrl={siteBranding.logoUrl}
+        onOpenRedeem={() => {
+          setActiveTab("subscribe");
+          setRedeemModalTrigger((n) => n + 1);
+        }}
       />
 
-      <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 pt-2 pb-16 sm:px-6">
+      <main className="mx-auto w-full max-w-[1240px] flex-1 px-3.5 pt-5 pb-16 sm:px-6">
         {activeTab === "subscribe" && (
           <SubscribeWorkbench
             plans={plans}
             apiMode={apiMode}
+            redeemModalTrigger={redeemModalTrigger}
             onGoOrders={() => setActiveTab("orders")}
             onCreateOrder={handleCreateOrder}
             onRedeemCode={handleRedeemCode}
@@ -611,9 +735,9 @@ export default function HomePage() {
       </main>
 
       {siteContacts.length > 0 && (
-        <footer className="border-t border-[#e6ebe3] bg-white/80">
-          <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-neutral-600 sm:px-6">
-            <span className="font-semibold text-[#141915]">平台联系方式</span>
+        <footer className="border-t border-[var(--v-border)] bg-[var(--v-bg-subtle)]">
+          <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-xs text-[var(--v-fg-muted)] sm:px-6">
+            <span className="font-semibold text-[var(--v-fg)]">售后与客服联系</span>
             <div className="flex flex-wrap items-center gap-2">
               {siteContacts.map((c) => {
                 const isUrl = /^https?:\/\//i.test(c.value);
@@ -624,11 +748,11 @@ export default function HomePage() {
                       href={c.value}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#dce4d9] bg-[#f8faf7] px-3 py-1 text-xs font-medium text-[#141915] transition hover:border-emerald-500 hover:bg-emerald-50"
+                      className="v-card inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--v-fg)] transition hover:border-[var(--v-border-strong)]"
                     >
                       <span>{c.label}</span>
                       {c.note && (
-                        <span className="text-[11px] text-neutral-400">
+                        <span className="text-[11px] text-[var(--v-fg-faint)]">
                           · {c.note}
                         </span>
                       )}
@@ -644,12 +768,12 @@ export default function HomePage() {
                       setCopiedContactId(c.id);
                       setTimeout(() => setCopiedContactId(null), 1500);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#dce4d9] bg-[#f8faf7] px-3 py-1 text-xs text-[#141915] transition hover:border-emerald-500 hover:bg-emerald-50"
+                    className="v-card inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs text-[var(--v-fg)] transition hover:border-[var(--v-border-strong)]"
                   >
                     <span className="font-medium">{c.label}：</span>
                     <span className="font-mono">{c.value}</span>
                     {copiedContactId === c.id && (
-                      <span className="text-[10px] font-semibold text-emerald-700">
+                      <span className="text-[10px] font-semibold text-emerald-500">
                         已复制
                       </span>
                     )}
