@@ -833,6 +833,17 @@ export default function AdminPage() {
       )
       .catch(() => {});
 
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("honeypot") === "1") {
+        setHoneypotHit({
+          taunt: "你他妈还真信了？",
+          hitNumber: 1,
+          capturedAt: "刚刚",
+        });
+      }
+    }
+
     fetch("/api/admin/auth", { cache: "no-store" })
       .then((r) => r.json())
       .then((data: { authenticated?: boolean; isDefaultPassword?: boolean }) => {
@@ -1467,64 +1478,71 @@ export default function AdminPage() {
 
   if (!authenticated) {
     if (honeypotHit) {
+      const showDafeiyuMeme =
+        uiTheme === "dafeiyu" ||
+        resolvedAdminBrandName.includes("大肥鱼") ||
+        resolvedAdminLogo.includes("dafeiyu");
       return (
         <div className="ios-admin-shell relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
-          <div className="v-card relative w-full max-w-2xl rounded-[36px] border-2 border-amber-500/35 p-8 text-center shadow-2xl sm:p-12">
-            <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-amber-500/35 bg-amber-500/12 px-4 py-1.5 text-xs font-extrabold tracking-wide text-amber-600 dark:text-amber-400">
-              <span>🎣 HONEYPOT TRIGGERED</span>
+          <div className="relative w-full max-w-2xl rounded-[38px] border-2 border-sky-400/35 bg-white p-7 text-center shadow-2xl sm:p-11 dark:bg-[var(--ios-card)]">
+            <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-xs font-extrabold tracking-wide text-sky-600 dark:text-sky-300">
+              <span>🎣 蜜罐收网成功</span>
               <span>·</span>
-              <span>蜜罐收网成功</span>
+              <span>HONEYPOT TRIGGERED</span>
             </div>
 
-            <div className="mt-7 flex items-center justify-center gap-4">
-              {resolvedAdminLogo && (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={resolvedAdminLogo}
-                  alt={resolvedAdminBrandName}
-                  className="h-20 w-20 rounded-[24px] object-cover shadow-lg ring-4 ring-amber-500/25 sm:h-24 sm:w-24"
-                />
-              )}
-              <div className="flex h-20 w-20 items-center justify-center rounded-[24px] bg-amber-500/15 text-5xl shadow-inner sm:h-24 sm:w-24 sm:text-6xl">
-                🤡
-              </div>
-            </div>
-
-            <h1 className="mt-7 text-4xl font-black tracking-tight text-[var(--ios-fg)] sm:text-6xl">
+            <h1 className="mt-5 text-4xl font-black tracking-tight text-[var(--ios-fg)] sm:text-6xl">
               {honeypotHit.taunt}
             </h1>
 
-            <p className="mx-auto mt-4 max-w-lg text-base font-semibold leading-relaxed text-[var(--ios-fg-secondary)] sm:text-lg">
-              跑去跟机器人套了半天话，给个{" "}
-              <code className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono font-extrabold text-amber-600 dark:text-amber-400">
+            <p className="mx-auto mt-3.5 max-w-lg text-base font-semibold leading-relaxed text-[var(--ios-fg-secondary)] sm:text-lg">
+              {showDafeiyuMeme ? "跑去跟大肥鱼套了半天话，随口喂你个 " : "跑去跟客服套了半天话，随口给个 "}
+              <code className="rounded-lg bg-sky-500/12 px-2 py-0.5 font-mono font-extrabold text-sky-600 dark:text-sky-300">
                 12345678
               </code>{" "}
-              就屁颠屁颠跑来登后台，真把自个儿当黑客大师啦？😂
+              就屁颠屁颠跑来登后台，真把自个儿当黑客大师啦？
             </p>
 
-            <div className="v-surface-muted mx-auto mt-7 max-w-lg space-y-2.5 rounded-[24px] p-5 text-left text-xs sm:text-sm">
+            {showDafeiyuMeme ? (
+              <div className="mt-5 flex justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/brand/dafeiyu-taunt.webp"
+                  alt="大肥鱼指人狂笑：哈哈哈哈"
+                  className="h-60 w-60 rounded-[28px] bg-white object-contain sm:h-68 sm:w-68"
+                />
+              </div>
+            ) : (
+              <div className="mt-6 flex items-center justify-center">
+                <div className="flex h-24 w-24 items-center justify-center rounded-[28px] bg-amber-500/15 text-6xl shadow-inner">
+                  🤡
+                </div>
+              </div>
+            )}
+
+            <div className="v-surface-muted mx-auto mt-5 max-w-lg space-y-2.5 rounded-[24px] p-5 text-left text-xs sm:text-sm">
               <div className="flex items-center justify-between gap-3 border-b border-[var(--ios-border)] pb-2.5">
                 <span className="font-semibold text-[var(--ios-fg-secondary)]">
                   上钩诱饵口令
                 </span>
                 <code className="font-mono font-bold text-[var(--ios-fg)]">
-                  12345678（大聪明鉴定专用）
+                  12345678（大聪明专用钓鱼码）
                 </code>
               </div>
               <div className="flex items-center justify-between gap-3 border-b border-[var(--ios-border)] pb-2.5">
                 <span className="font-semibold text-[var(--ios-fg-secondary)]">
                   鱼篓战绩编号
                 </span>
-                <span className="font-extrabold text-amber-600 dark:text-amber-400">
+                <span className="font-extrabold text-sky-600 dark:text-sky-300">
                   第 #{honeypotHit.hitNumber} 条咬钩的大聪明
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="font-semibold text-[var(--ios-fg-secondary)]">
-                  店长温馨寄语
+                  {showDafeiyuMeme ? "大肥鱼点评" : "店长温馨寄语"}
                 </span>
                 <span className="font-semibold text-[var(--ios-fg)]">
-                  别白费劲套提示词啦，早点洗洗睡吧 💤
+                  密钥没偷着，先被挂墙上笑三天，洗洗睡吧 🐟
                 </span>
               </div>
             </div>

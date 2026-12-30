@@ -57,17 +57,44 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const body = await parseJsonObject(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
+  const candidate =
+    typeof body.password === "string" ? body.password.slice(0, 256) : "";
+  const honeypot = getAdminHoneypotConfig();
+
   const lock = checkAdminLoginLock(ip);
   if (lock.locked) {
+    if (honeypot.enabled && candidate) {
+      const hpCandidate = Buffer.from(candidate, "utf8");
+      const hpTarget = Buffer.from(honeypot.baitPassword, "utf8");
+      if (
+        hpCandidate.length === hpTarget.length &&
+        crypto.timingSafeEqual(hpCandidate, hpTarget)
+      ) {
+        const ua = request.headers.get("user-agent") || "";
+        const hit = recordAdminHoneypotHit(ip, ua);
+        console.warn(
+          `[honeypot] Locked IP triggered admin bait password (#${hit.hitNumber}) from IP=${ip}`
+        );
+        return NextResponse.json(
+          {
+            authenticated: false,
+            honeypot: true,
+            taunt: honeypot.tauntHeadline,
+            hitNumber: hit.hitNumber,
+            capturedAt: hit.capturedAt,
+          },
+          { status: 418 }
+        );
+      }
+    }
     return NextResponse.json(
       { error: `密码连续错误次数过多，请 ${Math.ceil(lock.retryAfterSec / 60)} 分钟后再试` },
       { status: 429 }
     );
-  }
-
-  const body = await parseJsonObject(request);
-  if (!body) {
-    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
   const { password, isDefaultPassword, loginDisabled } = getAdminPasswordConfig();
@@ -77,8 +104,6 @@ export async function POST(request: NextRequest) {
       { status: 503 }
     );
   }
-  const candidate =
-    typeof body.password === "string" ? body.password.slice(0, 256) : "";
 
   const a = Buffer.from(candidate, "utf8");
   const b = Buffer.from(password, "utf8");
@@ -86,7 +111,6 @@ export async function POST(request: NextRequest) {
 
   if (!candidate || !matched) {
     recordAdminLoginFailure(ip);
-    const honeypot = getAdminHoneypotConfig();
     if (honeypot.enabled && candidate) {
       const hpCandidate = Buffer.from(candidate, "utf8");
       const hpTarget = Buffer.from(honeypot.baitPassword, "utf8");
