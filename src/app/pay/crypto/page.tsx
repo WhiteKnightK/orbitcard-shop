@@ -10,22 +10,13 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  useAppKit,
-  useAppKitState,
-  useDisconnect as useAppKitDisconnect,
-} from "@reown/appkit/react";
 import { QRCodeSVG } from "qrcode.react";
-import { erc20Abi, formatUnits, getAddress, parseUnits } from "viem";
-import { useAccount, useSwitchChain, useWriteContract } from "wagmi";
-import { getPublicClient } from "wagmi/actions";
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Check,
   CheckCircle2,
-  ChevronDown,
   CircleAlert,
   Clock,
   Copy,
@@ -34,8 +25,6 @@ import {
   ShieldAlert,
   Wallet,
 } from "lucide-react";
-import { CryptoWalletProvider } from "@/components/CryptoWalletProvider";
-import { wagmiConfig } from "@/lib/wagmi-config";
 
 interface CryptoTokenItem {
   symbol: "USDT" | "USDC" | string;
@@ -142,7 +131,6 @@ const NETWORK_ICONS: Record<string, string> = {
   linea: "/brand/payout/linea.svg",
 };
 
-const PENDING_TX_STORAGE_KEY = "orbitcard.crypto_pending_txs_v2";
 const MIN_VISIBLE_DEPOSIT_USD = 0.01;
 
 // 【功能】获取指定链 ID 对应的官方图标路径
@@ -157,65 +145,18 @@ function tokenIcon(symbol: string): string {
     : "/brand/payout/usdc.svg";
 }
 
-// 【功能】缩短链上地址或交易哈希用于界面展示
-function shortHex(hex: string): string {
-  const s = (hex || "").trim();
+// 【功能】缩短链上交易哈希用于收据行内展示
+function shortTxHash(hash: string): string {
+  const s = (hash || "").trim();
   if (s.length <= 14) return s;
   return `${s.slice(0, 6)}…${s.slice(-4)}`;
 }
 
-// 【功能】渲染三钱包叠层徽标（MetaMask + OKX + Binance）
-function WalletProviderStack() {
-  return (
-    <span className="flex shrink-0 items-center">
-      <span className="relative z-30 flex size-[22px] items-center justify-center overflow-hidden rounded-full bg-[#fffaf5] ring-1 ring-zinc-200">
-        <img src="/brand/wallets/metamask-fox.svg" width={14} height={13} alt="" />
-      </span>
-      <span className="relative z-20 -ml-2 flex size-[22px] overflow-hidden rounded-full ring-1 ring-white">
-        <img src="/brand/wallets/okx.svg" width={22} height={22} alt="" />
-      </span>
-      <span className="relative z-10 -ml-2 flex size-[22px] overflow-hidden rounded-full ring-1 ring-white">
-        <img src="/brand/wallets/binance.svg" width={22} height={22} alt="" />
-      </span>
-    </span>
-  );
-}
-
-// 【功能】将钱包错误对象转换为面向普通用户的简洁中文提示
-function formatWalletError(err: unknown): string {
-  const raw =
-    err && typeof err === "object" && "shortMessage" in err
-      ? String((err as { shortMessage?: unknown }).shortMessage || "")
-      : err instanceof Error
-      ? err.message
-      : String(err || "");
-  const lower = raw.toLowerCase();
-  if (
-    lower.includes("user rejected") ||
-    lower.includes("user denied") ||
-    lower.includes("cancelled") ||
-    lower.includes("canceled")
-  ) {
-    return "已取消钱包请求";
-  }
-  if (lower.includes("insufficient funds") || lower.includes("exceeds balance")) {
-    return "当前钱包代币余额或链上 Gas 手续费不足";
-  }
-  return raw || "钱包调用未完成，请检查当前网络与余额";
-}
-
-// 【功能】渲染原版左右分栏加密货币收银台（专属地址二维码 + Web3 钱包连接器 + 8 链检测表 + 归集满额校验）
+// 【功能】渲染独立的左右分栏加密货币专属地址扫码/复制转账收银台（免连接钱包）
 function CryptoPayCheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const orderNo = (searchParams.get("orderNo") || "").trim();
-
-  const account = useAccount();
-  const { open: openAppKit } = useAppKit();
-  const { open: modalOpen } = useAppKitState();
-  const { disconnect: disconnectAppKit } = useAppKitDisconnect();
-  const { switchChainAsync, isPending: isSwitchingChain } = useSwitchChain();
-  const { writeContractAsync, isPending: isWritingContract } = useWriteContract();
 
   const [session, setSession] = useState<CryptoCheckoutPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -225,14 +166,6 @@ function CryptoPayCheckoutContent() {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [confirming, setConfirming] = useState<boolean>(false);
   const [showBreakdown, setShowBreakdown] = useState<boolean>(false);
-  const [walletDrawerOpen, setWalletDrawerOpen] = useState<boolean>(false);
-
-  const [selectedToken, setSelectedToken] = useState<"USDC" | "USDT">("USDT");
-  const [selectedChainId, setSelectedChainId] = useState<number | null>(null);
-  const [walletAmount, setWalletAmount] = useState<string>("");
-  const [userEditedAmount, setUserEditedAmount] = useState<boolean>(false);
-  const [tokenBalance, setTokenBalance] = useState<string | null>(null);
-  const [walletBusy, setWalletBusy] = useState<boolean>(false);
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmNotice, setConfirmNotice] = useState<string | null>(null);
@@ -258,34 +191,8 @@ function CryptoPayCheckoutContent() {
   const pollInFlightRef = useRef<boolean>(false);
   const lastChainScanAtRef = useRef<number>(0);
   const lastUserActivityAtRef = useRef<number>(Date.now());
-  const replayedPendingRef = useRef<boolean>(false);
 
   const backHref = orderNo ? `/?paidOrderNo=${encodeURIComponent(orderNo)}` : "/";
-
-  const submitTxToBackend = useCallback(
-    async (chainId: number, txHash: string) => {
-      if (!orderNo) return;
-      try {
-        const res = await fetch(
-          `/api/orders/${encodeURIComponent(orderNo)}/crypto`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ chainId, txHash }),
-            cache: "no-store",
-          }
-        );
-        const data = (await res.json()) as CryptoCheckoutPayload;
-        if (res.ok && data && !data.error) {
-          setSession((prev) => ({ ...(prev ?? data), ...data }));
-          setUserEditedAmount(false);
-        }
-      } catch {
-        return;
-      }
-    },
-    [orderNo]
-  );
 
   const loadSession = useCallback(
     async (
@@ -362,26 +269,6 @@ function CryptoPayCheckoutContent() {
     })();
   }, [orderNo, loadSession]);
 
-  useEffect(() => {
-    if (!session || !orderNo || replayedPendingRef.current) return;
-    replayedPendingRef.current = true;
-    try {
-      const raw = window.localStorage.getItem(PENDING_TX_STORAGE_KEY);
-      if (!raw) return;
-      const map = JSON.parse(raw) as Record<
-        string,
-        Array<{ chainId: number; txHash: string }>
-      >;
-      for (const item of map[orderNo] || []) {
-        if (item?.chainId && item?.txHash) {
-          void submitTxToBackend(item.chainId, item.txHash);
-        }
-      }
-    } catch {
-      return;
-    }
-  }, [session, orderNo, submitTxToBackend]);
-
   const isSettledPaid = Boolean(
     session &&
       (session.status === "paid" ||
@@ -400,12 +287,6 @@ function CryptoPayCheckoutContent() {
     }, 3_000);
     return () => window.clearInterval(timer);
   }, [orderNo, session, isSettledPaid, loadSession]);
-
-  useEffect(() => {
-    if (account.isConnected) {
-      setWalletDrawerOpen(true);
-    }
-  }, [account.isConnected]);
 
   const networks = useMemo(() => session?.networks ?? [], [session?.networks]);
   const deposits = useMemo(() => session?.deposits ?? [], [session?.deposits]);
@@ -434,89 +315,6 @@ function CryptoPayCheckoutContent() {
     return baseUsd.toFixed(2);
   }, [session, baseUsd, totalDetectedUsd, shortfallUsd]);
 
-  useEffect(() => {
-    if (!userEditedAmount && recommendedPayStr) {
-      setWalletAmount(recommendedPayStr);
-    }
-  }, [recommendedPayStr, userEditedAmount]);
-
-  const availableNetworksForToken = useMemo(
-    () =>
-      networks
-        .filter((n) =>
-          n.tokens.some((t) => t.symbol.toUpperCase() === selectedToken)
-        )
-        .sort((a, b) =>
-          a.chain_id === 8453 ? -1 : b.chain_id === 8453 ? 1 : a.chain_id - b.chain_id
-        ),
-    [networks, selectedToken]
-  );
-
-  useEffect(() => {
-    if (availableNetworksForToken.length === 0) return;
-    if (
-      account.chainId &&
-      selectedChainId === null &&
-      availableNetworksForToken.some((n) => n.chain_id === account.chainId)
-    ) {
-      setSelectedChainId(account.chainId);
-      return;
-    }
-    if (
-      selectedChainId === null ||
-      !availableNetworksForToken.some((n) => n.chain_id === selectedChainId)
-    ) {
-      setSelectedChainId(availableNetworksForToken[0].chain_id);
-    }
-  }, [availableNetworksForToken, selectedChainId, account.chainId]);
-
-  const activeNet = useMemo(
-    () =>
-      availableNetworksForToken.find((n) => n.chain_id === selectedChainId) ??
-      availableNetworksForToken[0] ??
-      null,
-    [availableNetworksForToken, selectedChainId]
-  );
-
-  const activeTok = useMemo(
-    () =>
-      activeNet?.tokens.find((t) => t.symbol.toUpperCase() === selectedToken) ??
-      null,
-    [activeNet, selectedToken]
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    async function readBal() {
-      if (!account.address || !activeNet || !activeTok) {
-        setTokenBalance(null);
-        return;
-      }
-      try {
-        const client = getPublicClient(wagmiConfig, {
-          chainId: activeNet.chain_id as 1 | 10 | 56 | 137 | 8453 | 42161 | 43114 | 59144,
-        });
-        if (!client) return;
-        const raw = await client.readContract({
-          address: getAddress(activeTok.address),
-          abi: erc20Abi,
-          functionName: "balanceOf",
-          args: [getAddress(account.address)],
-        });
-        if (!cancelled) {
-          const val = Number(formatUnits(raw, activeTok.decimals));
-          setTokenBalance(Number.isFinite(val) ? val.toFixed(2) : "0.00");
-        }
-      } catch {
-        if (!cancelled) setTokenBalance(null);
-      }
-    }
-    void readBal();
-    return () => {
-      cancelled = true;
-    };
-  }, [account.address, activeNet, activeTok, session?.detectedTotalUsd]);
-
   const allChainsBreakdown = useMemo(() => {
     const map = new Map<
       number,
@@ -541,12 +339,19 @@ function CryptoPayCheckoutContent() {
         hasSubThreshold: false,
       });
     }
-    const bucketSums = new Map<string, { chainId: number; sum: number; confirmed: number }>();
+    const bucketSums = new Map<
+      string,
+      { chainId: number; sum: number; confirmed: number }
+    >();
     for (const d of deposits) {
       if (d.risk_status !== "allow" || d.status === "failed") continue;
       const amt = Number(d.amount_usd) || 0;
       const key = `${d.chain_id}:${d.token_symbol.toUpperCase()}`;
-      const b = bucketSums.get(key) ?? { chainId: d.chain_id, sum: 0, confirmed: 0 };
+      const b = bucketSums.get(key) ?? {
+        chainId: d.chain_id,
+        sum: 0,
+        confirmed: 0,
+      };
       b.sum += amt;
       if (d.status === "confirmed" || d.status === "settled") {
         b.confirmed += amt;
@@ -564,8 +369,13 @@ function CryptoPayCheckoutContent() {
       }
     }
     return Array.from(map.values()).sort((a, b) => {
-      if (a.detectedUsd > 0 !== b.detectedUsd > 0) return a.detectedUsd > 0 ? -1 : 1;
-      return a.chainId === 8453 ? -1 : b.chainId === 8453 ? 1 : a.chainId - b.chainId;
+      if (a.detectedUsd > 0 !== b.detectedUsd > 0)
+        return a.detectedUsd > 0 ? -1 : 1;
+      return a.chainId === 8453
+        ? -1
+        : b.chainId === 8453
+        ? 1
+        : a.chainId - b.chainId;
     });
   }, [networks, deposits]);
 
@@ -574,7 +384,10 @@ function CryptoPayCheckoutContent() {
     [deposits]
   );
   const confirmedDeposits = useMemo(
-    () => deposits.filter((d) => d.status === "confirmed" || d.status === "settled"),
+    () =>
+      deposits.filter(
+        (d) => d.status === "confirmed" || d.status === "settled"
+      ),
     [deposits]
   );
   const hasRiskDeposit = useMemo(
@@ -601,73 +414,6 @@ function CryptoPayCheckoutContent() {
     lastUserActivityAtRef.current = Date.now();
     setActionError(null);
     await loadSession("GET", "force", true);
-  }
-
-  function handleOpenWallet() {
-    lastUserActivityAtRef.current = Date.now();
-    setActionError(null);
-    setWalletDrawerOpen(true);
-    void openAppKit({
-      view: account.isConnected ? "Account" : "Connect",
-    }).catch((err) => {
-      setActionError(formatWalletError(err));
-    });
-  }
-
-  async function handleWalletTransfer() {
-    if (!session || !activeNet || !activeTok) return;
-    lastUserActivityAtRef.current = Date.now();
-    setActionError(null);
-    setConfirmNotice(null);
-
-    if (!account.isConnected || !account.address) {
-      handleOpenWallet();
-      return;
-    }
-    const cleanAmt = walletAmount.trim();
-    if (!/^\d+(\.\d{1,4})?$/.test(cleanAmt) || Number(cleanAmt) <= 0) {
-      setActionError("请输入有效的转账金额");
-      return;
-    }
-
-    setWalletBusy(true);
-    try {
-      if (account.chainId !== activeNet.chain_id) {
-        await switchChainAsync({ chainId: activeNet.chain_id });
-      }
-      const atomic = parseUnits(cleanAmt, activeTok.decimals);
-      const txHash = await writeContractAsync({
-        chainId: activeNet.chain_id,
-        address: getAddress(activeTok.address),
-        abi: erc20Abi,
-        functionName: "transfer",
-        args: [getAddress(session.depositAddress), atomic],
-      });
-
-      try {
-        const raw = window.localStorage.getItem(PENDING_TX_STORAGE_KEY);
-        const map = raw
-          ? (JSON.parse(raw) as Record<
-              string,
-              Array<{ chainId: number; txHash: string }>
-            >)
-          : {};
-        const list = map[orderNo] || [];
-        list.push({ chainId: activeNet.chain_id, txHash });
-        map[orderNo] = list.slice(-10);
-        window.localStorage.setItem(PENDING_TX_STORAGE_KEY, JSON.stringify(map));
-      } catch {
-        void 0;
-      }
-
-      setConfirmNotice("钱包转账已广播，正在自动确认区块并累计金额…");
-      await submitTxToBackend(activeNet.chain_id, txHash);
-      void loadSession("GET", "force", true);
-    } catch (err) {
-      setActionError(formatWalletError(err));
-    } finally {
-      setWalletBusy(false);
-    }
   }
 
   async function executeConfirmPayment() {
@@ -725,7 +471,8 @@ function CryptoPayCheckoutContent() {
         setUnconfirmedDialogOpen(true);
       } else if (st?.outcome === "underpaid") {
         setShortfallModal({
-          confirmedUsd: st.confirmed_total_usd || data.confirmedTotalUsd || "0.00",
+          confirmedUsd:
+            st.confirmed_total_usd || data.confirmedTotalUsd || "0.00",
           baseUsd: st.base_amount_usd || data.baseAmountUsd,
           shortfallUsd: st.shortfall_usd || data.shortfallUsd || "0.00",
         });
@@ -843,19 +590,19 @@ function CryptoPayCheckoutContent() {
           <li className="flex items-start gap-2">
             <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
             <span>
-              全部支持链共用同一个以太坊收款地址，无需选择网络或代币；既可连接钱包直转，也可从以上任意网络转入 USDC / USDT（含多链分笔转入），系统均可自动扫描识别。
+              全部支持链共用同一个以太坊收款地址，无需连接钱包、无需选择网络或代币；从以上任意网络扫码或复制地址转入 USDC / USDT（含多链分笔转入），系统均可自动扫描识别。
             </span>
           </li>
           <li className="flex items-start gap-2">
             <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
             <span>
-              单笔转多少都可扫描入库（交易所扣手续费也不受影响）；全部转完后点击「确认入账」归集结算：满订单金额立即开通（多付部分可联系管理员退回），未满订单金额会提示补齐差额。
+              单笔转多少都可扫描入库（交易所扣提币手续费也不受影响）；全部转完后点击「确认入账」归集结算：满订单金额立即开通（多付部分可联系管理员退回），未满订单金额会提示补齐差额。
             </span>
           </li>
           <li className="flex items-start gap-2">
             <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
             <span>
-              该收款地址为本订单专属绑定。转入该地址的支持网络 USDC / USDT 均以链上记录为准，即便关闭页面或遇到网络延迟，资金也绝不会丢失。
+              该收款地址为本订单专属绑定。转入该地址的支持网络 USDC / USDT 均以链上记录为准，即便关闭页面、未点确认或遇到网络延迟，资金也绝不会丢失。
             </span>
           </li>
         </ul>
@@ -884,7 +631,9 @@ function CryptoPayCheckoutContent() {
               </p>
               <p className="mt-0.5 text-xs text-zinc-400 lg:hidden">
                 {session.order?.planName
-                  ? `${session.order.planName} · ¥${session.order.amountCny.toFixed(2)}`
+                  ? `${session.order.planName} · ¥${session.order.amountCny.toFixed(
+                      2
+                    )}`
                   : session.orderNo}
               </p>
             </div>
@@ -934,7 +683,7 @@ function CryptoPayCheckoutContent() {
           ) : null}
 
           <p className="mt-auto hidden pt-10 text-xs leading-5 text-zinc-500 lg:block">
-            从你自己的钱包连接或扫码转账，本站不接触你的私钥。
+            从你自己的钱包扫码转账，本站不接触你的私钥。
           </p>
         </div>
       </section>
@@ -1040,7 +789,7 @@ function CryptoPayCheckoutContent() {
                                 rel="noreferrer"
                                 className="mt-0.5 inline-flex items-center gap-0.5 font-mono text-[11px] text-zinc-400 hover:text-zinc-800"
                               >
-                                <span>{shortHex(dep.tx_hash)}</span>
+                                <span>{shortTxHash(dep.tx_hash)}</span>
                                 <ArrowUpRight className="size-3" />
                               </a>
                             ) : (
@@ -1112,138 +861,8 @@ function CryptoPayCheckoutContent() {
                 <p className="text-center text-xs text-zinc-500">
                   请向该地址转入约 $
                   {recommendedPayStr || Number(session.baseAmountUsd).toFixed(2)}{" "}
-                  USDC / USDT（支持多链分笔累计）
+                  USDC / USDT（任意实收金额均可扫描累计）
                 </p>
-              </div>
-
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <WalletProviderStack />
-                    <div className="min-w-0 text-xs">
-                      {account.isConnected && account.address ? (
-                        <span className="font-mono font-semibold text-zinc-900">
-                          {shortHex(account.address)}
-                          {tokenBalance !== null && activeTok
-                            ? ` · ${tokenBalance} ${activeTok.symbol}`
-                            : ""}
-                        </span>
-                      ) : (
-                        <span className="font-medium text-zinc-700">
-                          或使用钱包连接器直接付款
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {account.isConnected ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setWalletDrawerOpen((v) => !v)}
-                          className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
-                        >
-                          {walletDrawerOpen ? "收起" : "展开"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void disconnectAppKit({ namespace: "eip155" }).catch(
-                              () => undefined
-                            )
-                          }
-                          className="rounded-lg px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-700"
-                        >
-                          断开
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleOpenWallet}
-                        disabled={modalOpen}
-                        className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
-                      >
-                        {modalOpen ? "连接中…" : "连接钱包"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {walletDrawerOpen && (
-                  <div className="mt-3 space-y-2.5 border-t border-zinc-200/80 pt-3">
-                    <div className="grid grid-cols-12 gap-2">
-                      <div className="col-span-4 grid grid-cols-2 gap-1">
-                        {(["USDT", "USDC"] as const).map((sym) => (
-                          <button
-                            key={sym}
-                            type="button"
-                            onClick={() => setSelectedToken(sym)}
-                            className={`rounded-lg border py-1.5 text-[11px] font-semibold ${
-                              selectedToken === sym
-                                ? "border-zinc-900 bg-zinc-900 text-white"
-                                : "border-zinc-200 bg-white text-zinc-700"
-                            }`}
-                          >
-                            {sym}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="relative col-span-4">
-                        <select
-                          value={activeNet?.chain_id ?? ""}
-                          onChange={(e) =>
-                            setSelectedChainId(Number(e.target.value))
-                          }
-                          className="h-full w-full appearance-none rounded-lg border border-zinc-200 bg-white pr-6 pl-2 text-[11px] font-medium text-zinc-900 focus:outline-none"
-                        >
-                          {availableNetworksForToken.map((n) => (
-                            <option key={n.chain_id} value={n.chain_id}>
-                              {n.name}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown className="pointer-events-none absolute top-1/2 right-1.5 size-3 -translate-y-1/2 text-zinc-400" />
-                      </div>
-                      <div className="relative col-span-4">
-                        <span className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-[11px] text-zinc-400">
-                          $
-                        </span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={walletAmount}
-                          onChange={(e) => {
-                            setWalletAmount(e.target.value);
-                            setUserEditedAmount(true);
-                          }}
-                          className="h-full w-full rounded-lg border border-zinc-200 bg-white pr-2 pl-4 font-mono text-xs font-semibold text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={walletBusy || isSwitchingChain || isWritingContract}
-                      onClick={() => void handleWalletTransfer()}
-                      className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
-                    >
-                      {walletBusy || isSwitchingChain || isWritingContract ? (
-                        <>
-                          <Loader2 className="size-3.5 animate-spin" />
-                          <span>等待钱包确认…</span>
-                        </>
-                      ) : !account.isConnected ? (
-                        <span>选择钱包并继续</span>
-                      ) : (
-                        <span>
-                          通过 {activeNet?.name} 转入 ${walletAmount || recommendedPayStr}{" "}
-                          {selectedToken}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                )}
               </div>
 
               {hasRiskDeposit ? (
@@ -1292,7 +911,7 @@ function CryptoPayCheckoutContent() {
                 </div>
 
                 {showBreakdown && (
-                  <div className="border-t border-zinc-100 bg-zinc-950 p-3 text-[11px] text-zinc-100 rounded-b-xl">
+                  <div className="rounded-b-xl border-t border-zinc-100 bg-zinc-950 p-3 text-[11px] text-zinc-100">
                     <div className="flex items-center justify-between border-b border-white/10 pb-1.5 font-medium text-zinc-300">
                       <span>网络</span>
                       <span>链上金额 / 本次计入</span>
@@ -1353,7 +972,7 @@ function CryptoPayCheckoutContent() {
                   ) : null}
                   <span>
                     {confirming
-                      ? "正在扫描并归集核对，请稍候…"
+                      ? "正在入账中，请稍候…"
                       : confirmedDeposits.length > 0 &&
                         totalConfirmedUsd >= MIN_VISIBLE_DEPOSIT_USD
                       ? `确认入账（${confirmedDeposits.length} 笔 · $${totalConfirmedUsd.toFixed(
@@ -1377,7 +996,7 @@ function CryptoPayCheckoutContent() {
               </div>
 
               <p className="text-center text-xs text-zinc-400">
-                可单笔或多链分笔转入，全部转完后点击上方按钮归集结算（满 ${session.baseAmountUsd} USD 即可开通）
+                可单笔或多链分笔转入，全部转完后点击上方按钮合并归集（满 ${session.baseAmountUsd} USD 即可开通）
               </p>
 
               {deposits.length > 0 ? (
@@ -1441,7 +1060,7 @@ function CryptoPayCheckoutContent() {
             <div className="mt-6 lg:hidden">{networksCard}</div>
           ) : null}
           <p className="mt-5 text-center text-xs leading-5 text-zinc-500 lg:hidden">
-            从你自己的钱包连接或扫码转账，本站不接触你的私钥。
+            从你自己的钱包扫码转账，本站不接触你的私钥。
           </p>
         </div>
       </section>
@@ -1451,10 +1070,10 @@ function CryptoPayCheckoutContent() {
           <div className="w-full max-w-[420px] space-y-4 rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-900 shadow-2xl">
             <div className="space-y-1.5">
               <h3 className="text-base font-semibold tracking-tight text-zinc-900">
-                未达到该网络最小归集限额
+                未达到该网络最小限额
               </h3>
               <p className="text-xs leading-5 text-zinc-500">
-                这笔资金会继续保存在您的专属地址中不会丢失，但未满该网络最小限额暂无法归集。
+                这笔资金会继续保存在您的专属充值地址中，不会丢失，但本次暂无法归集。
               </p>
             </div>
             <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-xs">
@@ -1506,7 +1125,7 @@ function CryptoPayCheckoutContent() {
                 金额未满订单总额，暂无法归集入账
               </h3>
               <p className="text-xs leading-5 text-zinc-500">
-                归集结算要求累计有效到账金额达到订单应付金额；已转入资金安全保存在本单专属地址中，请补转剩余差额后再点击确认入账。
+                归集结算要求累计有效到账金额达到订单应付金额；已转入资金安全保存在本单专属地址中，请继续扫码或复制地址补转差额后再点确认入账。
               </p>
             </div>
             <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs">
@@ -1529,27 +1148,13 @@ function CryptoPayCheckoutContent() {
                 </span>
               </div>
             </div>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setWalletDrawerOpen(true);
-                  setWalletAmount(shortfallModal.shortfallUsd);
-                  setUserEditedAmount(false);
-                  setShortfallModal(null);
-                }}
-                className="h-11 w-full rounded-xl bg-zinc-900 text-xs font-medium text-white hover:bg-zinc-800"
-              >
-                用钱包连接器补转差额（${shortfallModal.shortfallUsd} USD）
-              </button>
-              <button
-                type="button"
-                onClick={() => setShortfallModal(null)}
-                className="h-10 w-full rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50"
-              >
-                我知道了，直接扫码或复制地址补转
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShortfallModal(null)}
+              className="h-11 w-full rounded-xl bg-zinc-900 text-sm font-medium text-white hover:bg-zinc-800"
+            >
+              我知道了，继续补转差额
+            </button>
           </div>
         </div>
       )}
@@ -1566,7 +1171,7 @@ function CryptoPayCheckoutContent() {
               </h3>
             </div>
             <p className="text-xs leading-5 text-zinc-500">
-              已检测到您的转账，正在等待区块确认完成以便合并归集入账，页面自动刷新进度中。
+              已检测到您的转账，正在等待区块确认完成才能归集入账，页面正在自动刷新进度。
             </p>
             {liveDetectedDeposits.length > 0 ? (
               <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-xs">
@@ -1629,19 +1234,17 @@ function CryptoPayCheckoutContent() {
   );
 }
 
-// 【功能】导出包裹在 Wagmi + Reown AppKit 多钱包上下文中的加密收银台页面
+// 【功能】导出纯扫码/复制专属地址收款的加密收银台页面组件
 export default function CryptoPayPage() {
   return (
-    <CryptoWalletProvider>
-      <Suspense
-        fallback={
-          <div className="flex min-h-svh items-center justify-center bg-white">
-            <Loader2 className="size-6 animate-spin text-zinc-400" />
-          </div>
-        }
-      >
-        <CryptoPayCheckoutContent />
-      </Suspense>
-    </CryptoWalletProvider>
+    <Suspense
+      fallback={
+        <div className="flex min-h-svh items-center justify-center bg-white">
+          <Loader2 className="size-6 animate-spin text-zinc-400" />
+        </div>
+      }
+    >
+      <CryptoPayCheckoutContent />
+    </Suspense>
   );
 }

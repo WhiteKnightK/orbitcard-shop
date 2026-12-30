@@ -1771,12 +1771,12 @@ export function SubscribeWorkbench({
                             )}`}
                             className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#141915] px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-neutral-800"
                           >
-                            <span>前往加密收银台（连接钱包 / 多链转入）</span>
+                            <span>前往加密收银台扫码付款</span>
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>
 
                           <p className="text-center text-[11px] text-neutral-500">
-                            支持 MetaMask / OKX / Binance / WalletConnect 钱包直连与 8 条 EVM 链多笔累计（少付可补差，多付可退差）。
+                            免连接钱包，直接使用交易所或任意手机钱包扫码/复制专属地址转入（8 链通用多笔累计，少付可补差，多付可退差）。
                           </p>
                         </div>
                       ) : (
