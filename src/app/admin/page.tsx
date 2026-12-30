@@ -2726,10 +2726,10 @@ export default function AdminPage() {
                       }
                       className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none"
                     >
-                      <option value="obsidian">曜石极简（开源默认）</option>
-                      <option value="dafeiyu">大肥鱼 · 深海蓝韵</option>
-                      <option value="stone">暖石浅色</option>
-                      <option value="emerald">翡翠清爽</option>
+                      <option value="stone">极简亮白（开源默认）</option>
+                      <option value="dafeiyu">大肥鱼 · 晴空亮蓝</option>
+                      <option value="emerald">翡翠薄荷白</option>
+                      <option value="obsidian">夜间暗黑</option>
                     </select>
                   </div>
 

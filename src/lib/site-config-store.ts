@@ -326,16 +326,16 @@ export function findFixedQrCode(
   return list.find((item) => item.channel === channel && item.amount === norm) ?? null;
 }
 
-// 【功能】校验并规范化站点主题预设标识（默认回退开源中性 obsidian 曜石主题）
+// 【功能】校验并规范化站点主题预设标识（默认回退清爽亮白 stone 主题）
 export function normalizeSiteThemePreset(raw: unknown): SiteThemePreset {
   const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  if (s === "stone" || s === "light") return "stone";
+  if (s === "obsidian" || s === "dark") return "obsidian";
   if (s === "emerald") return "emerald";
   if (s === "dafeiyu") return "dafeiyu";
-  return "obsidian";
+  return "stone";
 }
 
-// 【功能】读取站点白标品牌与默认主题配置（未自定义时开源默认使用中性 OrbitPay + obsidian 主题）
+// 【功能】读取站点白标品牌与默认主题配置（未自定义时开源默认使用中性 OrbitPay + stone 极简亮白主题）
 export function getSiteBrandingConfig(): SiteBrandingConfig {
   const db = getDb();
   const row = db
@@ -352,7 +352,7 @@ export function getSiteBrandingConfig(): SiteBrandingConfig {
   }
 
   const defaultTheme = normalizeSiteThemePreset(
-    stored.defaultTheme || process.env.SITE_DEFAULT_THEME || "obsidian"
+    stored.defaultTheme || process.env.SITE_DEFAULT_THEME || "stone"
   );
   const rawBrandName = (
     stored.brandName ??

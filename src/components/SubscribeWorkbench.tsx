@@ -898,23 +898,20 @@ export function SubscribeWorkbench({
 
   return (
     <div className="space-y-7">
-      {/* Versine-style Compact Editorial Hero + 4 Minimal Trust Cards */}
-      <section className="pt-2">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      {/* Big-Tech Daylight Hero + 4 Crisp Trust Cards */}
+      <section className="pt-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-medium tracking-wider uppercase text-[var(--v-fg-faint)]">
-              24/7 Official Auto-Recharge Storefront
-            </p>
-            <h1 className="font-editorial mt-1 text-2xl font-normal tracking-tight text-[var(--v-fg)] sm:text-3xl">
+            <h1 className="font-editorial text-2xl font-bold tracking-tight text-[var(--v-fg)] sm:text-[28px]">
               AI 官方会员自助直充商城
             </h1>
+            <p className="mt-1 text-xs text-[var(--v-fg-muted)] sm:text-[13px]">
+              选商品直接扫码付款 → 付完按引导粘贴一次性凭证 → 30 秒全自动开通到账
+            </p>
           </div>
-          <p className="text-xs text-[var(--v-fg-muted)]">
-            选商品直接扫码付款 → 付完按引导粘贴一次性凭证 → 30 秒全自动到账
-          </p>
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
             {
               icon: Lock,
@@ -941,10 +938,12 @@ export function SubscribeWorkbench({
             return (
               <div
                 key={item.title}
-                className="v-card flex flex-col justify-between rounded-2xl p-3.5 sm:p-4"
+                className="v-card flex items-start gap-3 rounded-2xl p-3.5 sm:p-4"
               >
-                <Icon className="h-4 w-4 text-[var(--v-fg-muted)]" />
-                <div className="mt-3">
+                <span className="v-badge-sage flex h-8 w-8 shrink-0 items-center justify-center rounded-xl">
+                  <Icon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
                   <div className="text-xs font-semibold text-[var(--v-fg)] sm:text-[13px]">
                     {item.title}
                   </div>
@@ -1032,7 +1031,7 @@ export function SubscribeWorkbench({
             <section key={section.id} className="space-y-3.5">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--v-border)] pb-2.5">
                 <div className="flex flex-wrap items-baseline gap-2.5">
-                  <h2 className="font-editorial text-lg font-normal tracking-tight text-[var(--v-fg)] sm:text-xl">
+                  <h2 className="font-editorial text-lg font-bold tracking-tight text-[var(--v-fg)] sm:text-[19px]">
                     {section.title}
                   </h2>
                   <span className="text-xs text-[var(--v-fg-muted)]">
@@ -1075,8 +1074,8 @@ export function SubscribeWorkbench({
                             <span className="v-surface-muted rounded-md px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[var(--v-fg-muted)]">
                               {section.brand}
                             </span>
-                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                            <span className="v-badge-ok inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                               <span>自动直充 · 有货</span>
                             </span>
                           </div>
@@ -1100,20 +1099,20 @@ export function SubscribeWorkbench({
 
                       <div className="mt-4 flex items-end justify-between border-t border-[var(--v-border)] pt-3.5">
                         <div>
-                          <div className="flex items-baseline gap-1">
-                            <span className="text-xs font-semibold text-[var(--v-fg)]">
+                          <div className="flex items-baseline gap-0.5">
+                            <span className="text-sm font-bold text-[var(--v-fg)]">
                               ¥
                             </span>
-                            <span className="font-editorial text-2xl font-semibold tabular-nums text-[var(--v-fg)]">
+                            <span className="font-editorial text-2xl font-bold tabular-nums text-[var(--v-fg)]">
                               {minPrice}
                             </span>
                             {hasMultiplePrices && (
-                              <span className="text-[11px] text-[var(--v-fg-muted)]">
+                              <span className="ml-0.5 text-[11px] font-medium text-[var(--v-fg-muted)]">
                                 起
                               </span>
                             )}
                             {plan.billingCycle && (
-                              <span className="text-[11px] text-[var(--v-fg-faint)]">
+                              <span className="ml-0.5 text-[11px] text-[var(--v-fg-faint)]">
                                 / {plan.billingCycle}
                               </span>
                             )}
@@ -1125,7 +1124,7 @@ export function SubscribeWorkbench({
                           )}
                         </div>
 
-                        <span className="v-pill-primary inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold">
+                        <span className="v-pill-primary inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-xs font-semibold shadow-2xs">
                           <span>立即购买</span>
                           <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                         </span>
@@ -1942,20 +1941,20 @@ export function SubscribeWorkbench({
                 return (
                   <div className="mt-5 space-y-3.5">
                     {isRetry ? (
-                      <div className="flex items-start gap-2.5 rounded-2xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-400">
-                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <div className="flex items-start gap-2.5 rounded-2xl border border-red-300 bg-red-50 p-3.5 text-xs text-red-800">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
                         <div>
                           <div className="font-semibold">
                             上次激活未成功（本单已付款，无需重复支付）
                           </div>
-                          <p className="mt-0.5 text-[11px] opacity-90">
+                          <p className="mt-0.5 text-[11px]">
                             原因：{activeOrder.failureMessage || "账号凭证无效或已过期"}
                             。请重新复制完整 {orderMeta.credentialBarLabel} 粘贴重试。
                           </p>
                         </div>
                       </div>
                     ) : (
-                      <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-400">
+                      <div className="v-badge-ok flex items-start gap-2.5 rounded-2xl p-3.5 text-xs">
                         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                         <div>
                           <div className="font-semibold">
@@ -1966,7 +1965,7 @@ export function SubscribeWorkbench({
                           </p>
                           {Number(activeOrder.cryptoOverpaidUsd || "0") >
                             0.01 && (
-                            <p className="mt-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-400">
+                            <p className="mt-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
                               多付退差提醒：链上实收 ${activeOrder.cryptoPaidUsd} USD（多付 +$
                               {Number(activeOrder.cryptoOverpaidUsd).toFixed(2)}{" "}
                               USD），可凭订单号联系客服退回差额。

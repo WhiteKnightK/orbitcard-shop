@@ -35,8 +35,8 @@ interface PaymentSessionInfo {
 
 const LOCAL_ORDERS_KEY = "orbitpay.my_order_nos";
 const LOCAL_ORDER_CLAIMS_KEY = "orbitpay.order_claims";
-const LOCAL_THEME_KEY = "orbitpay.user_theme";
-const LOCAL_BRANDING_CACHE_KEY = "orbitpay.site_branding";
+const LOCAL_THEME_KEY = "orbitpay.user_theme_v2";
+const LOCAL_BRANDING_CACHE_KEY = "orbitpay.site_branding_v2";
 
 interface SiteBrandingInfo {
   brandName: string;
@@ -143,11 +143,11 @@ export default function HomePage() {
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [payingOrder, setPayingOrder] = useState(false);
   const [cancellingOrderNo, setCancellingOrderNo] = useState<string | null>(null);
-  const [theme, setTheme] = useState<UiThemePreset>("obsidian");
+  const [theme, setTheme] = useState<UiThemePreset>("stone");
   const [siteBranding, setSiteBranding] = useState<SiteBrandingInfo>({
     brandName: "",
     logoUrl: "",
-    defaultTheme: "obsidian",
+    defaultTheme: "stone",
   });
   const [redeemModalTrigger, setRedeemModalTrigger] = useState<number>(0);
 
@@ -211,7 +211,7 @@ export default function HomePage() {
                   : "",
               defaultTheme: isValidThemePreset(data.branding.defaultTheme)
                 ? data.branding.defaultTheme
-                : "obsidian",
+                : "stone",
             };
             setSiteBranding(nextBranding);
             if (typeof window !== "undefined") {
@@ -282,7 +282,7 @@ export default function HomePage() {
       });
 
     if (typeof window !== "undefined") {
-      let cachedDefault: UiThemePreset = "obsidian";
+      let cachedDefault: UiThemePreset = "stone";
       try {
         const rawBrand = window.localStorage.getItem(LOCAL_BRANDING_CACHE_KEY);
         if (rawBrand) {

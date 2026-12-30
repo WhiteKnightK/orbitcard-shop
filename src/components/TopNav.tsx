@@ -1,10 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, History, LayoutGrid, Palette, Sparkles, Ticket } from "lucide-react";
+import {
+  Check,
+  History,
+  LayoutGrid,
+  Palette,
+  Sparkles,
+  Ticket,
+} from "lucide-react";
 import { NavTab } from "@/types/subscription";
 
-export type UiThemePreset = "obsidian" | "stone" | "emerald" | "dafeiyu";
+export type UiThemePreset = "stone" | "dafeiyu" | "emerald" | "obsidian";
 
 interface TopNavProps {
   activeTab: NavTab;
@@ -23,7 +30,7 @@ const NAV_ITEMS: {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: "subscribe", label: "商品分类", icon: LayoutGrid },
+  { id: "subscribe", label: "商品大厅", icon: LayoutGrid },
   { id: "orders", label: "查单 / 激活", icon: History },
   { id: "assistant", label: "账号检测", icon: Sparkles },
 ];
@@ -33,13 +40,13 @@ export const THEME_OPTIONS: Array<{
   label: string;
   swatch: string;
 }> = [
-  { id: "obsidian", label: "曜石极简（默认）", swatch: "#1f2020" },
-  { id: "stone", label: "暖石浅色", swatch: "#f5f4ef" },
-  { id: "emerald", label: "翡翠清爽", swatch: "#14532d" },
-  { id: "dafeiyu", label: "大肥鱼 · 深海蓝", swatch: "#2563eb" },
+  { id: "stone", label: "极简亮白（默认）", swatch: "#111827" },
+  { id: "dafeiyu", label: "大肥鱼 · 晴空蓝", swatch: "#2563eb" },
+  { id: "emerald", label: "翡翠薄荷白", swatch: "#059669" },
+  { id: "obsidian", label: "夜间暗黑", swatch: "#1a1c20" },
 ];
 
-// 【功能】渲染支持多主题切换与开源白标品牌 Logo 的悬浮胶囊顶部导航栏
+// 【功能】渲染大厂毛玻璃亮色悬浮顶栏、分段导航与多主题切换菜单
 export function TopNav({
   activeTab,
   onChangeTab,
@@ -72,14 +79,8 @@ export function TopNav({
     (theme === "dafeiyu" ? "/brand/dafeiyu-avatar.webp" : "");
 
   return (
-    <header className="sticky top-0 z-40 w-full px-3 pt-3 sm:px-6 sm:pt-4">
-      <div
-        style={{
-          background: "var(--v-nav-bg)",
-          borderColor: "var(--v-nav-border)",
-        }}
-        className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-[#f3f2ed] shadow-lg backdrop-blur-md sm:px-5"
-      >
+    <header className="sticky top-0 z-40 w-full border-b border-[var(--v-nav-border)] bg-[var(--v-nav-bg)] backdrop-blur-xl">
+      <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -91,10 +92,16 @@ export function TopNav({
               <img
                 src={effectiveLogoUrl}
                 alt={effectiveBrandName}
-                className="h-7.5 w-7.5 rounded-lg object-cover ring-1 ring-white/20"
+                className="h-8 w-8 rounded-xl object-cover shadow-xs ring-1 ring-black/10"
               />
             ) : (
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#e2e5cf] text-[#141513]">
+              <span
+                style={{
+                  background: "var(--v-pill-bg)",
+                  color: "var(--v-pill-fg)",
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-xl shadow-xs"
+              >
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -125,24 +132,27 @@ export function TopNav({
                 </svg>
               </span>
             )}
-            <span className="text-[15px] font-semibold tracking-tight text-white">
+            <span className="text-base font-bold tracking-tight text-[var(--v-nav-fg)]">
               {effectiveBrandName}
             </span>
           </button>
 
-          <span className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-[#d6d8c8] md:inline-flex">
+          <span className="v-badge-ok hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium md:inline-flex">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                apiMode === "live" ? "bg-emerald-400" : "bg-amber-400"
+                apiMode === "live" ? "bg-emerald-500" : "bg-amber-500"
               }`}
             />
             <span>
-              {apiMode === "live" ? "24h 自动发卡直充" : "本地预览模式"}
+              {apiMode === "live" ? "24h 自动直充在线" : "本地预览模式"}
             </span>
           </span>
         </div>
 
-        <nav className="order-3 flex w-full items-center justify-center gap-1 border-t border-white/10 pt-2 sm:order-2 sm:w-auto sm:border-t-0 sm:pt-0">
+        <nav
+          style={{ background: "var(--v-nav-track)" }}
+          className="order-3 flex w-full items-center justify-center gap-1 rounded-full p-1 sm:order-2 sm:w-auto"
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -151,10 +161,18 @@ export function TopNav({
                 key={item.id}
                 type="button"
                 onClick={() => onChangeTab(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition sm:text-[13px] ${
+                style={
                   active
-                    ? "bg-white/14 text-white"
-                    : "text-[#a9a8a1] hover:bg-white/[0.06] hover:text-white"
+                    ? {
+                        background: "var(--v-nav-active-bg)",
+                        color: "var(--v-nav-active-fg)",
+                      }
+                    : { color: "var(--v-nav-muted)" }
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition sm:text-[13px] ${
+                  active
+                    ? "font-semibold shadow-2xs"
+                    : "hover:text-[var(--v-nav-fg)]"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -181,14 +199,14 @@ export function TopNav({
               type="button"
               onClick={() => setThemeMenuOpen((v) => !v)}
               title="切换界面主题"
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 text-xs text-[#d6d5ce] transition hover:bg-white/12 hover:text-white"
+              className="v-surface-subtle inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--v-fg-muted)] transition hover:border-[var(--v-border-strong)] hover:text-[var(--v-fg)]"
             >
               <Palette className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">主题</span>
             </button>
 
             {themeMenuOpen && (
-              <div className="absolute right-0 mt-2 w-44 rounded-2xl border border-white/12 bg-[#1b1d21] p-1.5 text-xs text-white shadow-2xl">
+              <div className="v-card absolute right-0 mt-2 w-48 rounded-2xl p-1.5 text-xs shadow-xl">
                 {THEME_OPTIONS.map((opt) => {
                   const active = theme === opt.id;
                   return (
@@ -199,16 +217,16 @@ export function TopNav({
                         onSelectTheme(opt.id);
                         setThemeMenuOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition ${
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition ${
                         active
-                          ? "bg-white/12 font-semibold text-white"
-                          : "text-neutral-300 hover:bg-white/[0.06] hover:text-white"
+                          ? "v-badge-sage font-semibold"
+                          : "text-[var(--v-fg-muted)] hover:bg-[var(--v-bg-muted)] hover:text-[var(--v-fg)]"
                       }`}
                     >
                       <span className="flex items-center gap-2">
                         <span
                           style={{ background: opt.swatch }}
-                          className="h-3 w-3 rounded-full ring-1 ring-white/30"
+                          className="h-3 w-3 rounded-full ring-1 ring-black/15"
                         />
                         <span>{opt.label}</span>
                       </span>
@@ -223,11 +241,7 @@ export function TopNav({
           <button
             type="button"
             onClick={onOpenRedeem}
-            style={{
-              background: "var(--v-pill-bg)",
-              color: "var(--v-pill-fg)",
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition hover:opacity-90"
+            className="v-pill-primary inline-flex h-8.5 items-center gap-1.5 rounded-full px-4 text-xs font-semibold shadow-2xs"
           >
             <Ticket className="h-3.5 w-3.5" />
             <span>卡密兑换</span>
