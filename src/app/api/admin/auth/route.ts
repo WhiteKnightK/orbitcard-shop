@@ -5,9 +5,11 @@ import {
   ADMIN_PREAUTH_COOKIE_NAME,
   createAdminPreAuthToken,
   createAdminSessionToken,
+  getAdminHoneypotConfig,
   getAdminPasswordConfig,
   isAdminRequest,
   isSameOriginMutation,
+  recordAdminHoneypotHit,
   verifyAdminPreAuthToken,
 } from "@/lib/admin-auth";
 import {
@@ -84,6 +86,31 @@ export async function POST(request: NextRequest) {
 
   if (!candidate || !matched) {
     recordAdminLoginFailure(ip);
+    const honeypot = getAdminHoneypotConfig();
+    if (honeypot.enabled && candidate) {
+      const hpCandidate = Buffer.from(candidate, "utf8");
+      const hpTarget = Buffer.from(honeypot.baitPassword, "utf8");
+      const isBaitMatched =
+        hpCandidate.length === hpTarget.length &&
+        crypto.timingSafeEqual(hpCandidate, hpTarget);
+      if (isBaitMatched) {
+        const ua = request.headers.get("user-agent") || "";
+        const hit = recordAdminHoneypotHit(ip, ua);
+        console.warn(
+          `[honeypot] Admin bait password triggered (#${hit.hitNumber}) from IP=${ip}`
+        );
+        return NextResponse.json(
+          {
+            authenticated: false,
+            honeypot: true,
+            taunt: honeypot.tauntHeadline,
+            hitNumber: hit.hitNumber,
+            capturedAt: hit.capturedAt,
+          },
+          { status: 418 }
+        );
+      }
+    }
     return NextResponse.json(
       { error: "管理员密码错误" },
       { status: 401 }

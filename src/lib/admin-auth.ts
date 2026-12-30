@@ -1,9 +1,10 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getInternalHmacSecret } from "@/lib/db";
+import { formatLocalTime, getDb, getInternalHmacSecret } from "@/lib/db";
 
 export const ADMIN_COOKIE_NAME = "orbit_admin_session";
 export const ADMIN_PREAUTH_COOKIE_NAME = "orbit_admin_preauth";
+const KEY_ADMIN_HONEYPOT_STATS = "admin_honeypot_stats";
 const SESSION_TTL_SEC = 7 * 24 * 60 * 60;
 const PREAUTH_TTL_SEC = 15 * 60;
 
@@ -198,4 +199,74 @@ export function unauthorizedAdminResponse() {
     { error: "Admin authentication required" },
     { status: 401 }
   );
+}
+
+// 【功能】读取管理后台反攻击蜜罐诱饵配置（默认开启诱饵口令 12345678）
+export function getAdminHoneypotConfig(): {
+  enabled: boolean;
+  baitPassword: string;
+  tauntHeadline: string;
+} {
+  const enabled = process.env.ADMIN_HONEYPOT_ENABLED !== "false";
+  const baitPassword =
+    (process.env.ADMIN_HONEYPOT_PASSWORD || "12345678").trim().slice(0, 128) ||
+    "12345678";
+  const tauntHeadline =
+    (process.env.ADMIN_HONEYPOT_TAUNT || "你他妈还真信了？")
+      .trim()
+      .slice(0, 120) || "你他妈还真信了？";
+  return {
+    enabled,
+    baitPassword,
+    tauntHeadline,
+  };
+}
+
+// 【功能】记录攻击者触发后台蜜罐诱饵口令的捕获计数与最近 30 条留底
+export function recordAdminHoneypotHit(
+  ip: string,
+  userAgent: string
+): { hitNumber: number; capturedAt: string } {
+  const capturedAt = formatLocalTime();
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value FROM app_settings WHERE key = ?")
+      .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
+    let totalHits = 0;
+    let recent: Array<{ ip: string; ua: string; at: string }> = [];
+    if (row?.value) {
+      try {
+        const parsed = JSON.parse(row.value) as {
+          totalHits?: number;
+          recent?: Array<{ ip: string; ua: string; at: string }>;
+        };
+        totalHits = Math.max(0, Number(parsed.totalHits || 0));
+        if (Array.isArray(parsed.recent)) {
+          recent = parsed.recent.slice(0, 29);
+        }
+      } catch {}
+    }
+    const hitNumber = totalHits + 1;
+    const nextRecent = [
+      {
+        ip: ip.slice(0, 64),
+        ua: userAgent.slice(0, 160),
+        at: capturedAt,
+      },
+      ...recent,
+    ].slice(0, 30);
+    db.prepare(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    ).run(
+      KEY_ADMIN_HONEYPOT_STATS,
+      JSON.stringify({ totalHits: hitNumber, recent: nextRecent }),
+      capturedAt
+    );
+    return { hitNumber, capturedAt };
+  } catch {
+    return { hitNumber: 1, capturedAt };
+  }
 }

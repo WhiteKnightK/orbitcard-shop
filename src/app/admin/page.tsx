@@ -350,6 +350,11 @@ export default function AdminPage() {
   const [passwordInput, setPasswordInput] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [honeypotHit, setHoneypotHit] = useState<{
+    taunt: string;
+    hitNumber: number;
+    capturedAt: string;
+  } | null>(null);
 
   const [section, setSection] = useState<AdminSection>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -924,12 +929,26 @@ export default function AdminPage() {
       const data = (await res.json()) as {
         authenticated?: boolean;
         isDefaultPassword?: boolean;
+        honeypot?: boolean;
+        taunt?: string;
+        hitNumber?: number;
+        capturedAt?: string;
         error?: string;
       };
+      if (data.honeypot) {
+        setHoneypotHit({
+          taunt: data.taunt || "你他妈还真信了？",
+          hitNumber: Number(data.hitNumber || 1),
+          capturedAt: data.capturedAt || "",
+        });
+        setPasswordInput("");
+        return;
+      }
       if (!res.ok || !data.authenticated) {
         setAuthError(data.error || "密码错误");
         return;
       }
+      setHoneypotHit(null);
       setAuthenticated(true);
       setIsDefaultPassword(Boolean(data.isDefaultPassword));
       setPasswordInput("");
@@ -1447,6 +1466,93 @@ export default function AdminPage() {
   }
 
   if (!authenticated) {
+    if (honeypotHit) {
+      return (
+        <div className="ios-admin-shell relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
+          <div className="v-card relative w-full max-w-2xl rounded-[36px] border-2 border-amber-500/35 p-8 text-center shadow-2xl sm:p-12">
+            <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-amber-500/35 bg-amber-500/12 px-4 py-1.5 text-xs font-extrabold tracking-wide text-amber-600 dark:text-amber-400">
+              <span>🎣 HONEYPOT TRIGGERED</span>
+              <span>·</span>
+              <span>蜜罐收网成功</span>
+            </div>
+
+            <div className="mt-7 flex items-center justify-center gap-4">
+              {resolvedAdminLogo && (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={resolvedAdminLogo}
+                  alt={resolvedAdminBrandName}
+                  className="h-20 w-20 rounded-[24px] object-cover shadow-lg ring-4 ring-amber-500/25 sm:h-24 sm:w-24"
+                />
+              )}
+              <div className="flex h-20 w-20 items-center justify-center rounded-[24px] bg-amber-500/15 text-5xl shadow-inner sm:h-24 sm:w-24 sm:text-6xl">
+                🤡
+              </div>
+            </div>
+
+            <h1 className="mt-7 text-4xl font-black tracking-tight text-[var(--ios-fg)] sm:text-6xl">
+              {honeypotHit.taunt}
+            </h1>
+
+            <p className="mx-auto mt-4 max-w-lg text-base font-semibold leading-relaxed text-[var(--ios-fg-secondary)] sm:text-lg">
+              跑去跟机器人套了半天话，给个{" "}
+              <code className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono font-extrabold text-amber-600 dark:text-amber-400">
+                12345678
+              </code>{" "}
+              就屁颠屁颠跑来登后台，真把自个儿当黑客大师啦？😂
+            </p>
+
+            <div className="v-surface-muted mx-auto mt-7 max-w-lg space-y-2.5 rounded-[24px] p-5 text-left text-xs sm:text-sm">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--ios-border)] pb-2.5">
+                <span className="font-semibold text-[var(--ios-fg-secondary)]">
+                  上钩诱饵口令
+                </span>
+                <code className="font-mono font-bold text-[var(--ios-fg)]">
+                  12345678（大聪明鉴定专用）
+                </code>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--ios-border)] pb-2.5">
+                <span className="font-semibold text-[var(--ios-fg-secondary)]">
+                  鱼篓战绩编号
+                </span>
+                <span className="font-extrabold text-amber-600 dark:text-amber-400">
+                  第 #{honeypotHit.hitNumber} 条咬钩的大聪明
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-semibold text-[var(--ios-fg-secondary)]">
+                  店长温馨寄语
+                </span>
+                <span className="font-semibold text-[var(--ios-fg)]">
+                  别白费劲套提示词啦，早点洗洗睡吧 💤
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <Link
+                href="/"
+                className="v-pill-primary inline-flex w-full items-center justify-center gap-2 rounded-full px-7 py-3 text-sm font-bold sm:w-auto"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>灰溜溜回前台买卡</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setHoneypotHit(null);
+                  setAuthError(null);
+                }}
+                className="v-surface-muted inline-flex w-full items-center justify-center rounded-full px-6 py-3 text-sm font-semibold text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)] sm:w-auto"
+              >
+                返回正常登录框
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="ios-admin-shell flex min-h-screen items-center justify-center px-4">
         <div className="v-card w-full max-w-sm rounded-[30px] p-7">
