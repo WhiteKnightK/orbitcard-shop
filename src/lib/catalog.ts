@@ -44,9 +44,9 @@ export const SERVICE_META: Record<
     credentialPlaceholder: "粘贴 Grok sso / sso-rw Cookie 或凭据 JSON",
     guideTitle: "如何获取 Grok 凭据？",
     guideSteps: [
-      "在浏览器登录目标 Grok 账号（grok.com）。",
-      "打开开发者工具（F12）→ Application → Cookies → grok.com。",
-      "复制 sso / sso-rw 字段值，或使用导出工具导出凭据 JSON 粘贴到上方。",
+      "在浏览器登录目标 Grok 账号（grok.com），并确保停留在 grok.com 标签页内。",
+      "Windows 按 F12，Mac 在页面空白处双指点右键 → 选择「检查」（或按 ⌥+⌘+I），顶部点击 Application（应用）→ 左侧 Cookies → https://grok.com。",
+      "在右侧列表找到名称为 sso 的那一行，双击复制其 Value（值）粘贴到输入框即可。",
     ],
     supportsJsonFormat: false,
     quickLinkUrl: "https://grok.com",
