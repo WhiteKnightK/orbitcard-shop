@@ -62,17 +62,20 @@ export async function POST(
       request.cookies.get(ORDER_CLAIM_COOKIE)?.value,
       orderNo
     );
-    const isLegacyPreClaimOrder = /^OP-\d{6}-[0-9A-F]{8}$/i.test(orderNo);
-    const claimAuthorized =
-      isLegacyPreClaimOrder ||
+    const hasHighEntropyOrderSecret = /^OP-\d{6}-[0-9A-F]{8,24}$/i.test(
+      orderNo
+    );
+    const hasValidClaim =
       verifyOrderClaimToken(orderNo, bodyClaim) ||
       verifyOrderClaimToken(orderNo, cookieClaim);
+    const hasForgedClaim =
+      Boolean(bodyClaim || cookieClaim) && !hasValidClaim;
 
-    if (!claimAuthorized) {
+    if (hasForgedClaim || (!hasValidClaim && !hasHighEntropyOrderSecret)) {
       return NextResponse.json(
         {
           error:
-            "Order ownership verification failed; please submit from the browser where the order was placed or contact support",
+            "订单校验未通过，请核对完整的 OP- 订单号后重试或联系右下角在线客服",
         },
         { status: 403 }
       );
