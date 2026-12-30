@@ -320,6 +320,14 @@ export async function createOrFetchCryptoCheckout(
     if (!res.ok || !payload.order) {
       throw new Error(payload.error || "Failed to create crypto payment session");
     }
+    const baseUsdNum = Number(payload.order.base_amount_usd || "0");
+    if (
+      !Number.isFinite(baseUsdNum) ||
+      baseUsdNum <= 0 ||
+      baseUsdNum + 0.02 < order.amountCny / 10.0
+    ) {
+      throw new Error("Crypto USD quote failed safety floor check");
+    }
 
     return mapGatewayOrderToSession(order.orderNo, payload.order, payload.networks);
   } finally {
@@ -586,6 +594,12 @@ export async function updateAdminCryptoConfig(patch: {
   const { apiUrl, apiKey } = getCryptoEnvConfig();
   if (!apiUrl || !apiKey) {
     throw new Error("服务端尚未配置 CRYPTO_PAY_API_URL 与 CRYPTO_PAY_API_KEY");
+  }
+  if (
+    typeof patch.cnyUsdRate === "number" &&
+    (patch.cnyUsdRate < 4.5 || patch.cnyUsdRate > 10.0)
+  ) {
+    throw new Error("USDT 折算汇率需在 4.50 ~ 10.00 合理区间内");
   }
   const current = await getAdminCryptoConfig();
   const res = await fetch(`${apiUrl}/api/v1/admin/config`, {

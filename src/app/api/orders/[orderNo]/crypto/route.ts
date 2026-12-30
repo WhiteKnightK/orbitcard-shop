@@ -5,7 +5,6 @@ import {
   confirmCryptoOrderSettlement,
   createOrFetchCryptoCheckout,
   isCryptoPaymentReady,
-  submitCryptoOrderTransaction,
 } from "@/lib/crypto-pay";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
 import {
@@ -106,8 +105,6 @@ export async function POST(
 
     const body = (await request.json().catch(() => ({}))) as {
       action?: string;
-      chainId?: number;
-      txHash?: string;
     };
 
     if (body.action === "confirm") {
@@ -120,29 +117,6 @@ export async function POST(
       const latestOrder = getStoredOrder(orderNo) ?? existing;
       return NextResponse.json(
         { ...confirmedSession, order: toPublicOrder(latestOrder) },
-        { headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
-    if (
-      typeof body.chainId === "number" &&
-      body.chainId > 0 &&
-      typeof body.txHash === "string" &&
-      /^0x[0-9a-fA-F]{64}$/.test(body.txHash.trim())
-    ) {
-      const verifiedSession = await submitCryptoOrderTransaction(
-        orderNo,
-        body.chainId,
-        body.txHash.trim()
-      );
-      await finalizeCryptoPaidOrderIfNeeded(
-        orderNo,
-        verifiedSession,
-        "crypto_wallet_tx"
-      );
-      const latestOrder = getStoredOrder(orderNo) ?? existing;
-      return NextResponse.json(
-        { ...verifiedSession, order: toPublicOrder(latestOrder) },
         { headers: { "Cache-Control": "no-store" } }
       );
     }

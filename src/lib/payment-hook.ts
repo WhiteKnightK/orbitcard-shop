@@ -69,7 +69,7 @@ function buildAlipayUniversalWakeupUrl(
       scheme
     )}`;
   }
-  if (scheme && !/^https?:\/\//i.test(scheme)) {
+  if (!/^https?:\/\//i.test(scheme)) {
     return undefined;
   }
   return scheme;
@@ -226,7 +226,7 @@ export async function createEpayQrOrder(
 
   if (
     type === "wxpay" &&
-    ((qrcodeText && /alipay\.com/i.test(qrcodeText)) ||
+    ((qrcodeText && /^https?:\/\/([a-z0-9-]+\.)*alipay\.com(\/|$)/i.test(qrcodeText.trim())) ||
       (urlscheme && /^alipays:\/\//i.test(urlscheme)))
   ) {
     throw new Error("WeChat Pay channel is currently unavailable");

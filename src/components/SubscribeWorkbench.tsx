@@ -144,7 +144,6 @@ export function SubscribeWorkbench({
   const [copiedQuickLink, setCopiedQuickLink] = useState<boolean>(false);
   const [copiedOrderNo, setCopiedOrderNo] = useState<boolean>(false);
   const [copiedMoney, setCopiedMoney] = useState<boolean>(false);
-  const [copiedCryptoAddr, setCopiedCryptoAddr] = useState<boolean>(false);
   const [isMobileDevice, setIsMobileDevice] = useState<boolean>(false);
   const [epayChannel, setEpayChannel] = useState<"alipay" | "wxpay" | "crypto">("alipay");
   const [cryptoSessionCache, setCryptoSessionCache] = useState<
@@ -171,8 +170,6 @@ export function SubscribeWorkbench({
       }
     >
   >({});
-  const [loadingCryptoQr, setLoadingCryptoQr] = useState<boolean>(false);
-  const [cryptoQrError, setCryptoQrError] = useState<string | null>(null);
   const [epayQrCache, setEpayQrCache] = useState<
     Record<
       string,
@@ -394,16 +391,11 @@ export function SubscribeWorkbench({
       !cryptoConfigured ||
       epayChannel !== "crypto"
     ) {
-      setCryptoQrError(null);
       return;
     }
 
     let cancelled = false;
     const orderNo = activeOrder.orderNo;
-    if (!hasCurrentCryptoCache) {
-      setLoadingCryptoQr(true);
-    }
-    setCryptoQrError(null);
 
     const loadCrypto = async (isInitial: boolean) => {
       try {
@@ -434,9 +426,6 @@ export function SubscribeWorkbench({
         };
         if (cancelled) return;
         if (!res.ok || data.error || !data.depositAddress) {
-          if (isInitial) {
-            setCryptoQrError(data.error || "加密货币通道暂不可用");
-          }
           return;
         }
         setCryptoSessionCache((prev) => ({
@@ -458,11 +447,7 @@ export function SubscribeWorkbench({
           },
         }));
       } catch {
-        if (!cancelled && isInitial) {
-          setCryptoQrError("网络异常，未能获取加密货币收款地址");
-        }
-      } finally {
-        if (!cancelled) setLoadingCryptoQr(false);
+        return;
       }
     };
 

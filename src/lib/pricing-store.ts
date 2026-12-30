@@ -32,8 +32,11 @@ export function getPriceOverrides(): PriceOverridesMap {
   if (!row?.value) return {};
   try {
     const parsed = JSON.parse(row.value) as Record<string, unknown>;
-    const out: PriceOverridesMap = {};
+    const out: PriceOverridesMap = Object.create(null);
     for (const [k, v] of Object.entries(parsed)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") {
+        continue;
+      }
       const n = Number(v);
       if (Number.isFinite(n) && n >= 0) {
         out[k] = Number(n.toFixed(2));
@@ -51,6 +54,14 @@ export function savePriceOverrides(
 ): PriceOverridesMap {
   const current = getPriceOverrides();
   for (const [key, val] of Object.entries(patch)) {
+    if (
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype" ||
+      !/^[a-zA-Z0-9_.:-]{2,80}$/.test(key)
+    ) {
+      continue;
+    }
     if (val === null) {
       delete current[key];
     } else if (Number.isFinite(val) && val >= 0) {

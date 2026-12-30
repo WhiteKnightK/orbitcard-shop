@@ -87,7 +87,10 @@ export function isEpayConfigured(): boolean {
 
 // 【功能】校验并规范化外部网关 URL（阻断内网回环地址防 SSRF）
 function sanitizeExternalHttpUrl(raw: string, allowEmpty = true): string {
-  const trimmed = raw.trim().replace(/\/+$/, "");
+  let trimmed = raw.trim();
+  while (trimmed.endsWith("/")) {
+    trimmed = trimmed.slice(0, -1);
+  }
   if (!trimmed) {
     if (allowEmpty) return "";
     throw new Error("Gateway URL cannot be empty");
