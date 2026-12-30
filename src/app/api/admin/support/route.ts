@@ -19,7 +19,6 @@ export async function GET(request: NextRequest) {
   const sessionId = searchParams.get("sessionId")?.trim();
 
   if (sessionId) {
-    markHumanAdminTakeover(sessionId);
     markSessionReadByAdmin(sessionId);
     const messages = listSessionMessages(sessionId);
     return NextResponse.json(

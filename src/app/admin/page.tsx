@@ -675,8 +675,10 @@ export default function AdminPage() {
           sessions?: SupportSessionSummary[];
           unreadTotal?: number;
         };
-        setSupportSessions(data.sessions || []);
+        const list = data.sessions || [];
+        setSupportSessions(list);
         setUnreadSupport(Number(data.unreadTotal || 0));
+        setActiveSessionId((prev) => prev || list[0]?.sessionId || null);
       }
     } catch {
       // Ignore transient network error
@@ -841,6 +843,27 @@ export default function AdminPage() {
       void refreshAll();
     }
   }, [authenticated, refreshAll]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const timer = setInterval(() => {
+      void loadSupportSessions();
+      if (section === "support" && activeSessionId) {
+        void loadSessionMessages(activeSessionId);
+      }
+      if (section === "orders") {
+        void loadOrders();
+      }
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [
+    authenticated,
+    section,
+    activeSessionId,
+    loadSupportSessions,
+    loadSessionMessages,
+    loadOrders,
+  ]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2836,8 +2859,12 @@ export default function AdminPage() {
                               </span>
                             </div>
                           </div>
-                          <div className="mt-1 truncate text-xs text-neutral-600">
-                            {s.lastSender === "admin" ? "客服：" : "客户："}
+                          <div className="mt-1 truncate text-xs text-[var(--ios-fg-secondary)]">
+                            {s.lastSender === "admin"
+                              ? uiTheme === "dafeiyu"
+                                ? "大肥鱼/店长："
+                                : "客服："
+                              : "客户："}
                             {s.lastMessage}
                           </div>
                           {s.orderNo && (
@@ -2890,9 +2917,13 @@ export default function AdminPage() {
                             >
                               {msg.content}
                             </div>
-                            <span className="mt-1 px-1 text-[10px] text-neutral-400">
-                              {isAdmin ? "我（客服）" : "客户"} ·{" "}
-                              {msg.createdAt}
+                            <span className="mt-1 px-1 text-[10px] text-[var(--ios-fg-tertiary)]">
+                              {isAdmin
+                                ? uiTheme === "dafeiyu"
+                                  ? "大肥鱼 / 店长客服"
+                                  : "平台客服"
+                                : "访客"}{" "}
+                              · {msg.createdAt}
                             </span>
                           </div>
                         );
