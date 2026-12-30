@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { formatLocalTime, getDb } from "@/lib/db";
+import { formatLocalTime, getDb, getInternalHmacSecret } from "@/lib/db";
 import { getEffectiveFxRate } from "@/lib/pricing-store";
 import {
   AdminOrderRecord,
@@ -484,22 +484,14 @@ export function listStoredOrders(options?: {
 
 export const ORDER_CLAIM_COOKIE = "orbit_order_claims";
 
-// 【功能】收集所有可用的订单归属权签名密钥（优先独立密钥与上游密钥，兼容历史管理员密码签名，避免轮换后台密码导致买家凭证失效）
+// 【功能】收集所有可用的订单归属权签名密钥（首选独立密钥与 256 位内部随机密钥，隔离管理员密码防离线爆破，同时兼容历史订单）
 function getOrderClaimSecrets(): string[] {
   const candidates = [
     process.env.ORDER_CLAIM_SECRET?.trim(),
+    getInternalHmacSecret(),
     process.env.ORBITCARD_API_SECRET?.trim(),
-    process.env.ADMIN_PASSWORD?.trim(),
   ].filter((v): v is string => Boolean(v));
-  if (candidates.length > 0) {
-    return Array.from(new Set(candidates));
-  }
-  if (!globalStore.__orbitEphemeralClaimKey) {
-    globalStore.__orbitEphemeralClaimKey = crypto
-      .randomBytes(32)
-      .toString("hex");
-  }
-  return [globalStore.__orbitEphemeralClaimKey];
+  return Array.from(new Set(candidates));
 }
 
 // 【功能】使用指定密钥计算订单归属权 HMAC 摘要

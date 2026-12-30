@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { getInternalHmacSecret } from "@/lib/db";
 
 export const ADMIN_COOKIE_NAME = "orbit_admin_session";
 export const ADMIN_PREAUTH_COOKIE_NAME = "orbit_admin_preauth";
@@ -48,13 +49,15 @@ export function getAdminPasswordConfig(): {
   };
 }
 
-// 【功能】生成管理会话签名令牌
+// 【功能】生成管理会话签名令牌（结合服务端 256 位内部随机密钥与密码摘要，改密即自动吊销旧会话）
 export function createAdminSessionToken(): string {
   const { password } = getAdminPasswordConfig();
+  const internalKey = getInternalHmacSecret();
+  const pwdDigest = crypto.createHash("sha256").update(password).digest("hex");
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
   const payload = String(expiresAt);
   const sig = crypto
-    .createHmac("sha256", `orbitcard-admin:${password}`)
+    .createHmac("sha256", `orbitcard-admin:${internalKey}:${pwdDigest}`)
     .update(payload)
     .digest("hex");
   return `${payload}.${sig}`;
@@ -73,8 +76,10 @@ export function verifyAdminSessionToken(token: string | undefined): boolean {
     return false;
   }
 
+  const internalKey = getInternalHmacSecret();
+  const pwdDigest = crypto.createHash("sha256").update(password).digest("hex");
   const expected = crypto
-    .createHmac("sha256", `orbitcard-admin:${password}`)
+    .createHmac("sha256", `orbitcard-admin:${internalKey}:${pwdDigest}`)
     .update(payload)
     .digest("hex");
 
@@ -135,19 +140,34 @@ export function isAdminRequest(request: NextRequest): boolean {
   return verifyAdminSessionToken(token);
 }
 
-// 【功能】生成绑定客户端 IP 的登录前置防爆破挑战令牌
+// 【功能】提取客户端 IP 网段前缀（IPv4 取 /24、IPv6 取前 3 组），兼顾防跨网段住宅代理池重放与管理员同运营商出口微漂移
+function normalizeIpPrefixForPreAuth(ip: string): string {
+  const trimmed = ip.trim().toLowerCase();
+  if (trimmed.includes(".")) {
+    const octets = trimmed.split(".");
+    if (octets.length === 4) {
+      return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
+    }
+  }
+  if (trimmed.includes(":")) {
+    return trimmed.split(":").slice(0, 3).join(":");
+  }
+  return trimmed;
+}
+
+// 【功能】生成绑定客户端网段的登录前置挑战令牌（使用 256 位随机内部密钥，与 ADMIN_PASSWORD 完全零关联）
 export function createAdminPreAuthToken(ip: string): string {
-  const { password } = getAdminPasswordConfig();
+  const secret = getInternalHmacSecret();
   const expiresAt = Math.floor(Date.now() / 1000) + PREAUTH_TTL_SEC;
-  const payload = `${ip}|${expiresAt}`;
+  const prefix = normalizeIpPrefixForPreAuth(ip);
   const sig = crypto
-    .createHmac("sha256", `orbitcard-admin-preauth:${password}`)
-    .update(payload)
+    .createHmac("sha256", `orbitcard-admin-preauth:${secret}`)
+    .update(`${prefix}|${expiresAt}`)
     .digest("hex");
   return `${expiresAt}.${sig}`;
 }
 
-// 【功能】校验登录前置挑战令牌是否与当前客户端 IP 匹配且在有效期内
+// 【功能】校验登录前置挑战令牌是否与当前客户端网段匹配且在有效期内
 export function verifyAdminPreAuthToken(
   token: string | undefined,
   ip: string
@@ -160,10 +180,11 @@ export function verifyAdminPreAuthToken(
   if (!Number.isFinite(expiresAt) || expiresAt < Math.floor(Date.now() / 1000)) {
     return false;
   }
-  const { password } = getAdminPasswordConfig();
+  const secret = getInternalHmacSecret();
+  const prefix = normalizeIpPrefixForPreAuth(ip);
   const expected = crypto
-    .createHmac("sha256", `orbitcard-admin-preauth:${password}`)
-    .update(`${ip}|${expiresAt}`)
+    .createHmac("sha256", `orbitcard-admin-preauth:${secret}`)
+    .update(`${prefix}|${expiresAt}`)
     .digest("hex");
   const sigBuf = Buffer.from(sig, "utf8");
   const expBuf = Buffer.from(expected, "utf8");

@@ -119,7 +119,7 @@ const SHOP_CATEGORIES: CategorySectionMeta[] = [
     tabLabel: "ChatGPT",
     title: "ChatGPT 会员直充",
     brand: "OpenAI",
-    subtitle: "官方独立卡段直付 · 不限原注册地区 · 30 秒自动到账",
+    subtitle: "GPT-6.3 Astra / GPT-6.2 Sol 旗舰直充 · 官方独立卡段 · 30 秒到账",
     match: (p) =>
       p.serviceCode === "chatgpt" &&
       p.category === "subscription" &&
@@ -130,7 +130,7 @@ const SHOP_CATEGORIES: CategorySectionMeta[] = [
     tabLabel: "Grok",
     title: "xAI Grok 会员直充",
     brand: "xAI",
-    subtitle: "Grok 深度思考与实时联网搜索订阅 · 自动直充",
+    subtitle: "Grok 4.7 深度推理、Grok Build 与实时联网搜索 · 自动直充",
     match: (p) => p.serviceCode === "grok",
   },
   {
@@ -138,7 +138,7 @@ const SHOP_CATEGORIES: CategorySectionMeta[] = [
     tabLabel: "Gemini",
     title: "Gemini / Google One",
     brand: "Google",
-    subtitle: "Gemini Advanced 旗舰模型与 Google 云端存储空间",
+    subtitle: "Gemini 4（Neon / Carbon / Helium）旗舰模型与 Google 云端存储空间",
     match: (p) => p.serviceCode === "google-one",
   },
   {
@@ -146,7 +146,7 @@ const SHOP_CATEGORIES: CategorySectionMeta[] = [
     tabLabel: "点数包",
     title: "ChatGPT 官方点数包",
     brand: "OpenAI Credits",
-    subtitle: "一次性补充账号官方点数额度 · 即充即到",
+    subtitle: "一次性补充官方点数 · 畅用 GPT-6.3 Astra 与 Codex 高级算力",
     match: (p) => p.serviceCode === "chatgpt" && p.category === "credits",
   },
 ];
@@ -174,100 +174,100 @@ const PLAN_CARD_COPY: Record<
 > = {
   "gpt-plus": {
     displayTitle: "ChatGPT Plus 月卡",
-    summary: "GPT-5 / o3 全系旗舰模型畅享，全球任意账号免密秒充",
+    summary: "GPT-6.3 Astra / GPT-6.2 Sol 全系新模型畅享，任意账号免密秒充",
     tag: "主推热销",
     officialUsd: "$20/月",
   },
   "gpt-go": {
     displayTitle: "ChatGPT Go 月卡",
-    summary: "官方轻量订阅入门首选，日常对话高性价比直充",
+    summary: "GPT-6 Luna 日常高速对话首选，官方轻量高性价比直充",
     tag: "特惠入门",
     officialUsd: "$5/月",
   },
   "chatgptplusplan-50pct-off": {
     displayTitle: "ChatGPT Plus 半价",
-    summary: "仅限登录官网已弹出 50% Off 半价活动横幅的账号",
+    summary: "GPT-6.3 Astra / Sol 全套 Plus 权益，限官网已弹 50% Off 账号",
     tag: "需半价资格",
     officialUsd: "$10/月",
   },
   "gpt-pro-5x": {
     displayTitle: "ChatGPT Pro $100",
-    summary: "5 倍 Pro 高级算力配额，独立新卡一卡一付零关联",
+    summary: "5 倍 GPT-6.3 Astra Pro 推理与 Codex 配额，独立新卡一卡一付",
     tag: "一卡一付",
     officialUsd: "$100/月",
   },
   "gpt-pro-20x": {
     displayTitle: "ChatGPT Pro $200",
-    summary: "20 倍满血 Pro 深度研究算力，独立新卡一卡一付",
+    summary: "20 倍满血 GPT-6.3 Astra Pro 深度研究算力，独立新卡一卡一付",
     tag: "一卡一付",
     officialUsd: "$200/月",
   },
   "gpt-pro-25x": {
     displayTitle: "ChatGPT Pro $500",
-    summary: "25 倍顶配科研级算力上限，独立新卡一卡一付专属保障",
+    summary: "25 倍顶配 GPT-6.3 Astra Pro 科研级算力上限，独立新卡一卡一付",
     tag: "一卡一付",
     officialUsd: "$500/月",
   },
   "gpt-credits-250": {
     displayTitle: "250 官方点数充值包",
-    summary: "一次性补充 250 官方账号额度，即充即到账",
+    summary: "补充 250 官方点数，用于 GPT-6.3 Astra / Codex 扩展额度",
     officialUsd: "$10",
   },
   "gpt-credits-500": {
     displayTitle: "500 官方点数充值包",
-    summary: "一次性补充 500 官方账号额度，即充即到账",
+    summary: "补充 500 官方点数，用于 GPT-6.3 Astra / Codex 扩展额度",
     officialUsd: "$20",
   },
   "gpt-credits-1000": {
     displayTitle: "1000 官方点数充值包",
-    summary: "一次性补充 1000 官方账号额度，即充即到账",
+    summary: "补充 1000 官方点数，用于 GPT-6.3 Astra / Codex 扩展额度",
     officialUsd: "$40",
   },
   "gpt-credits-2500": {
     displayTitle: "2500 官方点数充值包",
-    summary: "一次性补充 2500 官方账号额度，即充即到账",
+    summary: "补充 2500 官方点数，用于 GPT-6.3 Astra / Codex 扩展额度",
     officialUsd: "$95",
   },
   "grok-plus-monthly": {
     displayTitle: "Grok Plus 月卡",
-    summary: "xAI Grok 高级模型与实时联网搜索权益",
+    summary: "Grok 4 系列高速推理模型与实时全网搜索基础订阅",
     officialUsd: "$8/月",
   },
   "grok-premium-monthly": {
     displayTitle: "Grok Premium 月卡",
-    summary: "更高频对话配额与多模态图像生成权益",
+    summary: "Grok 4.7 更高频对话配额、多模态生图与实时联网权益",
     officialUsd: "$16/月",
   },
   "grok-super-monthly": {
     displayTitle: "SuperGrok 会员月卡",
-    summary: "SuperGrok 深度思考推理与高优先级算力通道",
+    summary: "Grok 4.7 Expert / Heavy 深度思考推理与高优先级算力通道",
     tag: "热门",
     officialUsd: "$30/月",
   },
   "grok-ultra-monthly": {
     displayTitle: "Grok Ultra 旗舰月卡",
-    summary: "xAI 最高规格旗舰算力订阅套餐",
+    summary: "Grok 4.7 Heavy 顶配算力上限与 Grok Build 旗舰工作流",
     officialUsd: "$250/月",
   },
   "google-one-ai-plus-monthly": {
     displayTitle: "Google AI Plus 月卡",
-    summary: "Gemini 进阶 AI 模型与 Google 云端空间",
+    summary: "Gemini 4 Helium / Carbon 高效模型与 Google 云端存储空间",
     officialUsd: "$7.99/月",
   },
   "google-one-ai-pro-monthly": {
     displayTitle: "Google AI Pro 月卡",
-    summary: "Gemini Advanced Pro 旗舰模型 + 2TB 云盘空间",
+    summary: "Gemini 4 Neon / Helium 旗舰推理模型 + 2TB Google 云盘空间",
     tag: "热门",
     officialUsd: "$19.99/月",
   },
   "google-one-ai-ultra-20tb-monthly": {
     displayTitle: "Google AI Ultra 5x",
-    summary: "Google 顶配 AI Ultra 5x 算力与 20TB 云空间",
+    summary: "5 倍 Gemini 4 Neon / Hydrogen 顶配算力与 20TB 云空间",
     officialUsd: "$220/月",
   },
   "google-one-ai-ultra-monthly": {
     displayTitle: "Google AI Ultra 20x",
-    summary: "Google 满血 AI Ultra 20x 旗舰算力与 30TB 云空间",
+    summary: "20 倍满血 Gemini 4 Neon / Hydrogen 旗舰算力与 30TB 云空间",
     officialUsd: "$249.99/月",
   },
 };

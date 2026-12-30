@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { formatLocalTime, getDb } from "@/lib/db";
+import { formatLocalTime, getDb, getInternalHmacSecret } from "@/lib/db";
 import {
   RedeemCodeRecord,
   RedeemCodeStatus,
@@ -48,22 +48,14 @@ const globalRedeemState = globalThis as unknown as {
   __orbitEphemeralRedeemKey?: string;
 };
 
-// 【功能】收集所有可用的卡密 HMAC 校验密钥（优先固定密钥并兼容后台密码轮换）
+// 【功能】收集所有可用的卡密 HMAC 校验密钥（新卡密默认使用 256 位内部随机密钥签名，并向下兼容历史密钥）
 function getRedeemHmacSecrets(): string[] {
   const candidates = [
     process.env.REDEEM_HMAC_SECRET?.trim(),
+    getInternalHmacSecret(),
     process.env.ORBITCARD_API_SECRET?.trim(),
-    process.env.ADMIN_PASSWORD?.trim(),
   ].filter((v): v is string => Boolean(v));
-  if (candidates.length > 0) {
-    return Array.from(new Set(candidates));
-  }
-  if (!globalRedeemState.__orbitEphemeralRedeemKey) {
-    globalRedeemState.__orbitEphemeralRedeemKey = crypto
-      .randomBytes(32)
-      .toString("hex");
-  }
-  return [globalRedeemState.__orbitEphemeralRedeemKey];
+  return Array.from(new Set(candidates));
 }
 
 // 【功能】使用指定密钥为卡密主体计算 4 位 Base32 HMAC-SHA256 防伪校验尾码

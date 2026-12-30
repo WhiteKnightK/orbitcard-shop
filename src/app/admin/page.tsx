@@ -810,11 +810,19 @@ export default function AdminPage() {
     setSigningIn(true);
     setAuthError(null);
     try {
-      const res = await fetch("/api/admin/auth", {
+      let res = await fetch("/api/admin/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: passwordInput }),
       });
+      if (res.status === 403) {
+        await fetch("/api/admin/auth", { cache: "no-store" });
+        res = await fetch("/api/admin/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: passwordInput }),
+        });
+      }
       const data = (await res.json()) as {
         authenticated?: boolean;
         isDefaultPassword?: boolean;

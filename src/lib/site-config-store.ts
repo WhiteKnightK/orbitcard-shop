@@ -335,6 +335,15 @@ export function normalizeSiteThemePreset(raw: unknown): SiteThemePreset {
   return "stone";
 }
 
+// 【功能】校验自定义品牌 Logo 地址是否安全（仅允许站内单斜杠相对路径、HTTPS/HTTP 图片或位图 Data URL，拦截协议相对路径 // 与 SVG 脚本）
+function isSafeBrandLogoUrl(url: string): boolean {
+  if (!url) return true;
+  if (url.startsWith("/") && !url.startsWith("//")) return true;
+  if (/^https?:\/\//i.test(url)) return true;
+  if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(url)) return true;
+  return false;
+}
+
 // 【功能】读取站点白标品牌与默认主题配置（未自定义时开源默认使用中性 OrbitPay + stone 极简亮白主题）
 export function getSiteBrandingConfig(): SiteBrandingConfig {
   const db = getDb();
@@ -350,7 +359,6 @@ export function getSiteBrandingConfig(): SiteBrandingConfig {
       stored = {};
     }
   }
-
   const defaultTheme = normalizeSiteThemePreset(
     stored.defaultTheme || process.env.SITE_DEFAULT_THEME || "stone"
   );
@@ -367,7 +375,7 @@ export function getSiteBrandingConfig(): SiteBrandingConfig {
 
   return {
     brandName: rawBrandName,
-    logoUrl: rawLogoUrl,
+    logoUrl: isSafeBrandLogoUrl(rawLogoUrl) ? rawLogoUrl : "",
     defaultTheme,
   };
 }
@@ -385,13 +393,7 @@ export function saveSiteBrandingConfig(
     patch.logoUrl !== undefined
       ? String(patch.logoUrl).trim().slice(0, 300_000)
       : current.logoUrl;
-  const safeLogo =
-    !rawLogo ||
-    rawLogo.startsWith("/") ||
-    /^https?:\/\//i.test(rawLogo) ||
-    /^data:image\/(png|jpeg|webp|gif);base64,/i.test(rawLogo)
-      ? rawLogo
-      : current.logoUrl;
+  const safeLogo = isSafeBrandLogoUrl(rawLogo) ? rawLogo : current.logoUrl;
   const defaultTheme =
     patch.defaultTheme !== undefined
       ? normalizeSiteThemePreset(patch.defaultTheme)

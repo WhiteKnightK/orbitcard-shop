@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
@@ -5,9 +6,11 @@ import path from "path";
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "shop.db");
 const LEGACY_ORDERS_FILE = path.join(DATA_DIR, "orders.json");
+const INTERNAL_HMAC_KEY = "__internal_hmac_secret_v1";
 
 const globalDb = globalThis as unknown as {
   __orbitSqliteDb?: Database.Database;
+  __orbitInternalHmacSecret?: string;
 };
 
 // 【功能】格式化本地时间字符串（YYYY-MM-DD HH:mm:ss）
@@ -22,8 +25,26 @@ export function formatLocalTime(date = new Date()): string {
 
 // 【功能】读取记账用美元兑人民币汇率
 export function getAccountingFxRate(): number {
-  const raw = Number(process.env.USD_TO_CNY_RATE || "7.25");
-  return Number.isFinite(raw) && raw > 0 ? raw : 7.25;
+  const raw = Number(process.env.USD_TO_CNY_RATE || "6.63");
+  return Number.isFinite(raw) && raw > 0 ? raw : 6.63;
+}
+
+// 【功能】获取或初始化持久化在服务端 SQLite 中的 256 位随机内部签名密钥（与管理员口令彻底隔离，消除离线撞库预言机）
+export function getInternalHmacSecret(): string {
+  if (globalDb.__orbitInternalHmacSecret) {
+    return globalDb.__orbitInternalHmacSecret;
+  }
+  const db = getDb();
+  const generated = crypto.randomBytes(32).toString("hex");
+  db.prepare(
+    `INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`
+  ).run(INTERNAL_HMAC_KEY, generated, formatLocalTime());
+  const row = db
+    .prepare(`SELECT value FROM app_settings WHERE key = ?`)
+    .get(INTERNAL_HMAC_KEY) as { value?: string } | undefined;
+  const secret = row?.value && row.value.length >= 32 ? row.value : generated;
+  globalDb.__orbitInternalHmacSecret = secret;
+  return secret;
 }
 
 // 【功能】初始化 SQLite 数据库与表结构，并兼容迁移历史 JSON 订单

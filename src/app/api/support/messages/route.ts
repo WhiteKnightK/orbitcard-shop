@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminPasswordConfig } from "@/lib/admin-auth";
+import { getInternalHmacSecret } from "@/lib/db";
 import { notifySupportVisitorMessage } from "@/lib/pushplus";
 import {
   checkRateLimit,
@@ -15,12 +15,11 @@ import {
 
 const SUPPORT_COOKIE_NAME = "orbit_support_token";
 
-// 【功能】获取客服会话签名候选密钥列表（兼容后台密码轮换）
+// 【功能】获取客服会话签名密钥列表（首选 256 位随机内部密钥，绝不暴露管理员口令，同时兼容历史签名）
 function getSupportSignSecrets(): string[] {
-  const { password } = getAdminPasswordConfig();
   const candidates = [
+    getInternalHmacSecret(),
     process.env.ORBITCARD_API_SECRET?.trim(),
-    password,
   ].filter((v): v is string => Boolean(v));
   return Array.from(new Set(candidates));
 }
