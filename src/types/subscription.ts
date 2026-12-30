@@ -82,6 +82,8 @@ export interface SubscriptionOrder {
   targetEmail?: string;
   captcha?: CaptchaTask;
   failureMessage?: string;
+  cryptoPaidUsd?: string;
+  cryptoOverpaidUsd?: string;
   createdAt: string;
   updatedAt: string;
 }

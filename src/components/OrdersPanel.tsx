@@ -279,6 +279,12 @@ export function OrdersPanel({
                   </div>
                 </div>
 
+                {Number(order.cryptoOverpaidUsd || "0") > 0.01 && (
+                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900">
+                    多付退差提醒：本单链上累计实收 ${order.cryptoPaidUsd} USD（多付 +${Number(order.cryptoOverpaidUsd).toFixed(2)} USD），可凭订单号联系在线客服或管理员退回差额。
+                  </div>
+                )}
+
                 {order.status === "awaiting_credential" && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
                     <span>

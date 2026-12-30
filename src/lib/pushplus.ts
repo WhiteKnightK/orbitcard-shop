@@ -107,7 +107,7 @@ export async function sendPushPlusMessage(
   return { sent, failed };
 }
 
-// 【功能】触发“新付款 / 卡密核销”PushPlus 推送
+// 【功能】触发“新付款 / 卡密核销”PushPlus 推送（若加密货币超付则醒目提醒管理员备查退差）
 export function notifyPaymentReceived(params: {
   orderNo: string;
   planName: string;
@@ -116,10 +116,20 @@ export function notifyPaymentReceived(params: {
   paymentMethod: PaymentMethod;
   redeemCode?: string;
   targetEmail?: string;
+  cryptoPaidUsd?: string;
+  cryptoOverpaidUsd?: string;
 }): void {
   const methodLabel =
-    params.paymentMethod === "redeem_code" ? "卡密兑换" : "平台直付";
-  const title = `[AI代充] 新付款 ¥${params.amountCny.toFixed(2)} · ${params.planName}`;
+    params.paymentMethod === "redeem_code"
+      ? "卡密兑换"
+      : params.cryptoPaidUsd
+      ? "加密货币 (USDT/USDC)"
+      : "平台直付";
+  const overpaidNum = Number(params.cryptoOverpaidUsd || "0");
+  const hasOverpay = Number.isFinite(overpaidNum) && overpaidNum > 0.01;
+  const title = hasOverpay
+    ? `[AI代充·超付提醒] 新付款 ¥${params.amountCny.toFixed(2)} (+$${overpaidNum.toFixed(2)}) · ${params.planName}`
+    : `[AI代充] 新付款 ¥${params.amountCny.toFixed(2)} · ${params.planName}`;
   const lines = [
     `### 收到新订单付款`,
     `- **订单号**：\`${params.orderNo}\``,
@@ -127,7 +137,16 @@ export function notifyPaymentReceived(params: {
     `- **支付方式**：${methodLabel}${
       params.redeemCode ? `（\`${params.redeemCode}\`）` : ""
     }`,
-    `- **成交金额**：¥${params.amountCny.toFixed(2)}`,
+    `- **成交金额**：¥${params.amountCny.toFixed(2)}${
+      params.cryptoPaidUsd ? `（链上实收 **$${params.cryptoPaidUsd} USD**）` : ""
+    }`,
+    ...(hasOverpay
+      ? [
+          `- **⚠️ 客户多付提醒**：多付 **+$${overpaidNum.toFixed(
+            2
+          )} USD**（如客户联系管理员请核实后退还差额）`,
+        ]
+      : []),
     `- **目标账号**：${params.targetEmail || "未解析"}`,
     `- **时间**：${formatLocalTime()}`,
   ];

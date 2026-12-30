@@ -1771,12 +1771,12 @@ export function SubscribeWorkbench({
                             )}`}
                             className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#141915] px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-neutral-800"
                           >
-                            <span>前往加密收银台连接钱包支付</span>
+                            <span>前往加密收银台（连接钱包 / 多链转入）</span>
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>
 
                           <p className="text-center text-[11px] text-neutral-500">
-                            下一页选择代币与网络后直接在 OKX / MetaMask 等钱包弹窗确认付款，本站不接触私钥。
+                            支持 MetaMask / OKX / Binance / WalletConnect 钱包直连与 8 条 EVM 链多笔累计（少付可补差，多付可退差）。
                           </p>
                         </div>
                       ) : (
@@ -1974,6 +1974,11 @@ export function SubscribeWorkbench({
                       <p className="mt-0.5 text-[11px] text-emerald-800/90">
                         请按下面 2 步获取并粘贴 {orderMeta.credentialBarLabel}，点击激活即刻 30 秒自动开通（关闭页面也可随时凭订单号在「订单查询」回来激活）。
                       </p>
+                      {Number(activeOrder.cryptoOverpaidUsd || "0") > 0.01 && (
+                        <p className="mt-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                          多付退差提醒：本单链上累计实收 ${activeOrder.cryptoPaidUsd} USD（多付 +${Number(activeOrder.cryptoOverpaidUsd).toFixed(2)} USD），如需退回多付差额请凭订单号联系右下角在线客服或 Telegram 管理员。
+                        </p>
+                      )}
                     </div>
                   </div>
                   )}

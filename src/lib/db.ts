@@ -137,9 +137,24 @@ export function getDb(): Database.Database {
   `);
 
   migrateLegacyJsonOrders(db);
+  ensureOrdersExtraColumns(db);
 
   globalDb.__orbitSqliteDb = db;
   return db;
+}
+
+// 【功能】幂等补齐 orders 表的新增加密货币实收与超付字段
+function ensureOrdersExtraColumns(db: Database.Database): void {
+  const cols = db
+    .prepare("PRAGMA table_info(orders)")
+    .all() as Array<{ name: string }>;
+  const existing = new Set(cols.map((c) => c.name));
+  if (!existing.has("crypto_paid_usd")) {
+    db.exec("ALTER TABLE orders ADD COLUMN crypto_paid_usd TEXT");
+  }
+  if (!existing.has("crypto_overpaid_usd")) {
+    db.exec("ALTER TABLE orders ADD COLUMN crypto_overpaid_usd TEXT");
+  }
 }
 
 // 【功能】将旧版 data/orders.json 一次性导入 SQLite（幂等忽略已存在记录）

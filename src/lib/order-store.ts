@@ -44,6 +44,8 @@ interface OrderRow {
   subscription_cancelled: number | null;
   target_email: string | null;
   failure_message: string | null;
+  crypto_paid_usd: string | null;
+  crypto_overpaid_usd: string | null;
   estimated_usd: number;
   actual_cost_usd: number | null;
   service_fee_usdt: string | null;
@@ -149,6 +151,8 @@ function mapOrderRow(row: OrderRow): StoredOrder {
     targetEmail: row.target_email ?? undefined,
     captcha: cachedCaptcha,
     failureMessage: row.failure_message ?? undefined,
+    cryptoPaidUsd: row.crypto_paid_usd ?? undefined,
+    cryptoOverpaidUsd: row.crypto_overpaid_usd ?? undefined,
     estimatedUsd: row.estimated_usd,
     actualCostUsd: row.actual_cost_usd ?? undefined,
     serviceFeeUsdt: row.service_fee_usdt ?? undefined,
@@ -327,6 +331,8 @@ export function updateStoredOrder(
       subscription_cancelled = @subscription_cancelled,
       target_email = @target_email,
       failure_message = @failure_message,
+      crypto_paid_usd = @crypto_paid_usd,
+      crypto_overpaid_usd = @crypto_overpaid_usd,
       actual_cost_usd = @actual_cost_usd,
       service_fee_usdt = @service_fee_usdt,
       fee_status = @fee_status,
@@ -359,6 +365,8 @@ export function updateStoredOrder(
         : 0,
     target_email: merged.targetEmail ?? null,
     failure_message: merged.failureMessage ?? null,
+    crypto_paid_usd: merged.cryptoPaidUsd ?? null,
+    crypto_overpaid_usd: merged.cryptoOverpaidUsd ?? null,
     actual_cost_usd: merged.actualCostUsd ?? null,
     service_fee_usdt: merged.serviceFeeUsdt ?? null,
     fee_status: merged.feeStatus ?? null,
@@ -589,6 +597,8 @@ export function toPublicOrder(
     targetEmail: maskEmailForPublic(order.targetEmail),
     captcha: ephemeralCaptcha ?? order.captcha,
     failureMessage: order.failureMessage,
+    cryptoPaidUsd: order.cryptoPaidUsd,
+    cryptoOverpaidUsd: order.cryptoOverpaidUsd,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };

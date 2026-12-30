@@ -890,6 +890,12 @@ export async function syncOrderWithUpstream(
       cryptoCheck.paidUsd + 0.01 >= cryptoCheck.baseUsd;
 
     if (epayPaidValid || cryptoPaidValid) {
+      if (cryptoPaidValid && cryptoCheck.paidUsdText) {
+        updateStoredOrder(orderNo, {
+          cryptoPaidUsd: cryptoCheck.paidUsdText,
+          cryptoOverpaidUsd: cryptoCheck.overpaidUsdText || "0.00",
+        });
+      }
       const claimedFirstPay = claimOrderPaymentTransition(orderNo);
       const fulfilled = await fulfillPaidOrder(orderNo);
       if (claimedFirstPay) {
@@ -913,6 +919,8 @@ export async function syncOrderWithUpstream(
           paymentMethod: latest.paymentMethod,
           redeemCode: latest.redeemCode,
           targetEmail: latest.targetEmail,
+          cryptoPaidUsd: latest.cryptoPaidUsd,
+          cryptoOverpaidUsd: latest.cryptoOverpaidUsd,
         });
       }
       return fulfilled.order;

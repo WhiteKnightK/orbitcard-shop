@@ -13,8 +13,61 @@ export interface CryptoNetworkSpec {
   name: string;
   native_symbol: string;
   required_confirmations: number;
+  min_sweep_usd?: string;
   explorer_tx_url: string;
   tokens: CryptoNetworkToken[];
+}
+
+export interface CryptoDepositRecord {
+  id: number;
+  order_id: string;
+  merchant_order_no: string;
+  deposit_address: string;
+  derivation_index: number;
+  chain_id: number;
+  network: string;
+  token_symbol: string;
+  token_address: string;
+  token_decimals: number;
+  from_address: string;
+  tx_hash: string;
+  log_index: number;
+  block_number: number;
+  confirmations: number;
+  required_confirmations: number;
+  amount_atomic: string;
+  amount_usd: string;
+  status: string;
+  risk_status: string;
+  risk_reason?: string;
+  explorer_url?: string;
+  sweep_status?: string;
+  sweep_tx_hash?: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CryptoSettlementCheck {
+  outcome:
+    | "paid"
+    | "paid_overpaid"
+    | "underpaid"
+    | "confirming"
+    | "awaiting_transfer"
+    | "risk_blocked"
+    | string;
+  enough: boolean;
+  just_paid: boolean;
+  base_amount_usd: string;
+  detected_total_usd: string;
+  confirmed_total_usd: string;
+  unconfirmed_total_usd: string;
+  shortfall_usd: string;
+  overpaid_usd: string;
+  confirmed_count: number;
+  confirming_count: number;
+  risk_blocked_count: number;
+  deposits: CryptoDepositRecord[];
 }
 
 export interface CryptoGatewayOrder {
@@ -26,13 +79,27 @@ export interface CryptoGatewayOrder {
   base_amount_usd: string;
   pay_amount_usd: string;
   amount_cny?: number;
-  status: "pending" | "confirming" | "paid" | "expired" | "risk_blocked" | string;
+  status:
+    | "pending"
+    | "confirming"
+    | "underpaid"
+    | "paid"
+    | "expired"
+    | "risk_blocked"
+    | string;
   detected_chain_id?: number;
   detected_network?: string;
   detected_token?: string;
   tx_hash?: string;
   from_address?: string;
   paid_amount_usd?: string;
+  detected_total_usd?: string;
+  confirmed_total_usd?: string;
+  unconfirmed_total_usd?: string;
+  shortfall_usd?: string;
+  overpaid_usd?: string;
+  deposit_count?: number;
+  deposits?: CryptoDepositRecord[];
   confirmations: number;
   required_confirmations: number;
   explorer_url?: string;
@@ -46,6 +113,14 @@ export interface CryptoCheckoutSession {
   depositAddress: string;
   baseAmountUsd: string;
   payAmountUsd: string;
+  paidAmountUsd?: string;
+  detectedTotalUsd: string;
+  confirmedTotalUsd: string;
+  unconfirmedTotalUsd: string;
+  shortfallUsd: string;
+  overpaidUsd: string;
+  depositCount: number;
+  deposits: CryptoDepositRecord[];
   status: string;
   confirmations: number;
   requiredConfirmations: number;
@@ -56,6 +131,7 @@ export interface CryptoCheckoutSession {
   explorerUrl?: string;
   expiresAt: number;
   networks: CryptoNetworkSpec[];
+  settlement?: CryptoSettlementCheck;
 }
 
 export interface CryptoAdminRuntimeConfig {
@@ -73,7 +149,9 @@ let cachedHealth: { configured: boolean; expiresAt: number } | null = null;
 
 // 【功能】读取服务端环境变量中的 evm-crypto-hook 网关连接配置
 function getCryptoEnvConfig() {
-  const apiUrl = (process.env.CRYPTO_PAY_API_URL || "").trim().replace(/\/+$/, "");
+  const apiUrl = (process.env.CRYPTO_PAY_API_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
   const apiKey = (process.env.CRYPTO_PAY_API_KEY || "").trim();
   const webhookSecret = (process.env.CRYPTO_PAY_WEBHOOK_SECRET || "").trim();
   return { apiUrl, apiKey, webhookSecret };
@@ -85,14 +163,54 @@ export function hasCryptoGatewayEnv(): boolean {
   return Boolean(apiUrl && apiKey && webhookSecret);
 }
 
-// 【功能】带 10 秒短缓存探测 evm-crypto-hook 是否在线且已配置收款钱包地址或 xpub
+// 【功能】将网关原始订单对象标准化为前端统一的收银台会话结构
+function mapGatewayOrderToSession(
+  orderNo: string,
+  gwOrder: CryptoGatewayOrder,
+  networks?: CryptoNetworkSpec[],
+  settlement?: CryptoSettlementCheck
+): CryptoCheckoutSession {
+  return {
+    orderNo,
+    mode: gwOrder.mode,
+    depositAddress: gwOrder.deposit_address,
+    baseAmountUsd: gwOrder.base_amount_usd,
+    payAmountUsd: gwOrder.pay_amount_usd,
+    paidAmountUsd: gwOrder.paid_amount_usd || undefined,
+    detectedTotalUsd: gwOrder.detected_total_usd || "0.00",
+    confirmedTotalUsd: gwOrder.confirmed_total_usd || "0.00",
+    unconfirmedTotalUsd: gwOrder.unconfirmed_total_usd || "0.00",
+    shortfallUsd: gwOrder.shortfall_usd ?? gwOrder.base_amount_usd,
+    overpaidUsd: gwOrder.overpaid_usd || "0.00",
+    depositCount: gwOrder.deposit_count ?? (gwOrder.deposits?.length || 0),
+    deposits: Array.isArray(gwOrder.deposits) ? gwOrder.deposits : [],
+    status: gwOrder.status,
+    confirmations: gwOrder.confirmations ?? 0,
+    requiredConfirmations: gwOrder.required_confirmations ?? 0,
+    detectedChainId: gwOrder.detected_chain_id || undefined,
+    detectedNetwork: gwOrder.detected_network || undefined,
+    detectedToken: gwOrder.detected_token || undefined,
+    txHash: gwOrder.tx_hash || undefined,
+    explorerUrl: gwOrder.explorer_url || undefined,
+    expiresAt: gwOrder.expires_at,
+    networks: Array.isArray(networks) ? networks : [],
+    settlement,
+  };
+}
+
+// 【功能】带 10 秒正向缓存探测 evm-crypto-hook 是否在线且已配置收款钱包地址或 xpub
 export async function isCryptoPaymentReady(force = false): Promise<boolean> {
   if (!hasCryptoGatewayEnv()) {
     return false;
   }
   const now = Date.now();
-  if (!force && cachedHealth && now < cachedHealth.expiresAt) {
-    return cachedHealth.configured;
+  if (
+    !force &&
+    cachedHealth &&
+    cachedHealth.configured &&
+    now < cachedHealth.expiresAt
+  ) {
+    return true;
   }
   const { apiUrl } = getCryptoEnvConfig();
   const controller = new AbortController();
@@ -104,25 +222,26 @@ export async function isCryptoPaymentReady(force = false): Promise<boolean> {
       cache: "no-store",
     });
     if (!res.ok) {
-      cachedHealth = { configured: false, expiresAt: now + 5_000 };
+      cachedHealth = null;
       return false;
     }
     const data = (await res.json()) as { ok?: boolean; configured?: boolean };
     const ready = Boolean(data.ok && data.configured);
-    cachedHealth = { configured: ready, expiresAt: now + 10_000 };
+    cachedHealth = ready ? { configured: true, expiresAt: now + 10_000 } : null;
     return ready;
   } catch {
-    cachedHealth = { configured: false, expiresAt: now + 5_000 };
+    cachedHealth = null;
     return false;
   } finally {
     clearTimeout(timer);
   }
 }
 
-// 【功能】向 evm-crypto-hook 创建或幂等获取订单收款地址、USDT/USDC 金额与二维码
+// 【功能】向 evm-crypto-hook 创建或查询订单专属收款地址及多链分笔存款累计明细
 export async function createOrFetchCryptoCheckout(
   order: SubscriptionOrder,
-  method: "POST" | "GET" = "POST"
+  method: "POST" | "GET" = "POST",
+  scanMode: "none" | "auto" | "force" = "none"
 ): Promise<CryptoCheckoutSession> {
   const { apiUrl, apiKey } = getCryptoEnvConfig();
   if (!apiUrl || !apiKey) {
@@ -138,13 +257,20 @@ export async function createOrFetchCryptoCheckout(
     .replace(/\/+$/, "");
   const notifyUrl = `${notifyBase}/api/payment/crypto-webhook`;
 
+  const timeoutMs = scanMode === "force" || scanMode === "auto" ? 12_000 : 8_000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let res: Response;
     if (method === "GET") {
+      const qs =
+        scanMode === "force"
+          ? "?scan=force"
+          : scanMode === "auto"
+          ? "?scan=1"
+          : "";
       res = await fetch(
-        `${apiUrl}/api/v1/orders/${encodeURIComponent(order.orderNo)}`,
+        `${apiUrl}/api/v1/orders/${encodeURIComponent(order.orderNo)}${qs}`,
         {
           method: "GET",
           headers: { "X-Api-Key": apiKey },
@@ -153,7 +279,7 @@ export async function createOrFetchCryptoCheckout(
         }
       );
       if (res.status === 404) {
-        return createOrFetchCryptoCheckout(order, "POST");
+        return createOrFetchCryptoCheckout(order, "POST", "none");
       }
     } else {
       res = await fetch(`${apiUrl}/api/v1/orders`, {
@@ -182,31 +308,13 @@ export async function createOrFetchCryptoCheckout(
       throw new Error(payload.error || "Failed to create crypto payment session");
     }
 
-    const gwOrder = payload.order;
-
-    return {
-      orderNo: order.orderNo,
-      mode: gwOrder.mode,
-      depositAddress: gwOrder.deposit_address,
-      baseAmountUsd: gwOrder.base_amount_usd,
-      payAmountUsd: gwOrder.pay_amount_usd,
-      status: gwOrder.status,
-      confirmations: gwOrder.confirmations ?? 0,
-      requiredConfirmations: gwOrder.required_confirmations ?? 0,
-      detectedChainId: gwOrder.detected_chain_id || undefined,
-      detectedNetwork: gwOrder.detected_network || undefined,
-      detectedToken: gwOrder.detected_token || undefined,
-      txHash: gwOrder.tx_hash || undefined,
-      explorerUrl: gwOrder.explorer_url || undefined,
-      expiresAt: gwOrder.expires_at,
-      networks: Array.isArray(payload.networks) ? payload.networks : [],
-    };
+    return mapGatewayOrderToSession(order.orderNo, payload.order, payload.networks);
   } finally {
     clearTimeout(timer);
   }
 }
 
-// 【功能】将前端钱包广播成功的 tx_hash 提交给 evm-crypto-hook 立即拉取链上回执验真
+// 【功能】将前端钱包连接器广播成功的 tx_hash 提交给 evm-crypto-hook 立即拉取链上回执累加验真
 export async function submitCryptoOrderTransaction(
   orderNo: string,
   chainId: number,
@@ -217,7 +325,7 @@ export async function submitCryptoOrderTransaction(
     throw new Error("Crypto payment gateway is not configured");
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
+  const timer = setTimeout(() => controller.abort(), 14_000);
   try {
     const res = await fetch(
       `${apiUrl}/api/v1/orders/${encodeURIComponent(orderNo)}/submit-tx`,
@@ -243,39 +351,70 @@ export async function submitCryptoOrderTransaction(
     if (!res.ok || !payload.order) {
       throw new Error(payload.error || "Failed to verify crypto transaction");
     }
-    const gwOrder = payload.order;
-    return {
-      orderNo,
-      mode: gwOrder.mode,
-      depositAddress: gwOrder.deposit_address,
-      baseAmountUsd: gwOrder.base_amount_usd,
-      payAmountUsd: gwOrder.pay_amount_usd,
-      status: gwOrder.status,
-      confirmations: gwOrder.confirmations ?? 0,
-      requiredConfirmations: gwOrder.required_confirmations ?? 0,
-      detectedChainId: gwOrder.detected_chain_id || undefined,
-      detectedNetwork: gwOrder.detected_network || undefined,
-      detectedToken: gwOrder.detected_token || undefined,
-      txHash: gwOrder.tx_hash || undefined,
-      explorerUrl: gwOrder.explorer_url || undefined,
-      expiresAt: gwOrder.expires_at,
-      networks: Array.isArray(payload.networks) ? payload.networks : [],
+    return mapGatewayOrderToSession(orderNo, payload.order, payload.networks);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 【功能】用户点击确认结算时触发全链扫描与归集金额充足性校验（少付提示补差，多付记录退差并核销）
+export async function confirmCryptoOrderSettlement(
+  orderNo: string
+): Promise<CryptoCheckoutSession> {
+  const { apiUrl, apiKey } = getCryptoEnvConfig();
+  if (!apiUrl || !apiKey) {
+    throw new Error("Crypto payment gateway is not configured");
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const res = await fetch(
+      `${apiUrl}/api/v1/orders/${encodeURIComponent(orderNo)}/confirm`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Api-Key": apiKey,
+        },
+        body: "{}",
+        signal: controller.signal,
+        cache: "no-store",
+      }
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      order?: CryptoGatewayOrder;
+      settlement?: CryptoSettlementCheck;
+      networks?: CryptoNetworkSpec[];
+      error?: string;
     };
+    if (!res.ok || !payload.order) {
+      throw new Error(payload.error || "Failed to confirm crypto settlement");
+    }
+    return mapGatewayOrderToSession(
+      orderNo,
+      payload.order,
+      payload.networks,
+      payload.settlement
+    );
   } finally {
     clearTimeout(timer);
   }
 }
 
 // 【功能】主动向 evm-crypto-hook 查询订单是否已链上确认到账（作为 Webhook 的兜底同步通道）
-export async function queryCryptoOrderPaid(
-  orderNo: string
-): Promise<{ paid: boolean; baseUsd?: number; paidUsd?: number }> {
+export async function queryCryptoOrderPaid(orderNo: string): Promise<{
+  paid: boolean;
+  baseUsd?: number;
+  paidUsd?: number;
+  paidUsdText?: string;
+  overpaidUsdText?: string;
+}> {
   const { apiUrl, apiKey } = getCryptoEnvConfig();
   if (!apiUrl || !apiKey) {
     return { paid: false };
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4_000);
+  const timer = setTimeout(() => controller.abort(), 5_000);
   try {
     const res = await fetch(
       `${apiUrl}/api/v1/orders/${encodeURIComponent(orderNo)}`,
@@ -293,6 +432,8 @@ export async function queryCryptoOrderPaid(
         paid: true,
         baseUsd: Number(data.order.base_amount_usd || "0"),
         paidUsd: Number(data.order.paid_amount_usd || "0"),
+        paidUsdText: data.order.paid_amount_usd || undefined,
+        overpaidUsdText: data.order.overpaid_usd || "0.00",
       };
     }
     return { paid: false };
@@ -348,7 +489,7 @@ export async function getAdminCryptoConfig(): Promise<CryptoAdminRuntimeConfig> 
       mode: "unconfigured",
       treasuryAddress: "",
       accountXpub: "",
-      enabledChains: "bsc,arbitrum,base,polygon",
+      enabledChains: "all",
       cnyUsdRate: 7.2,
       orderTtlSeconds: 1800,
     };
@@ -382,7 +523,7 @@ export async function getAdminCryptoConfig(): Promise<CryptoAdminRuntimeConfig> 
       mode: data.mode || "unconfigured",
       treasuryAddress: data.config?.treasury_address || "",
       accountXpub: data.config?.account_xpub || "",
-      enabledChains: data.config?.enabled_chains || "bsc,arbitrum,base,polygon",
+      enabledChains: data.config?.enabled_chains || "all",
       cnyUsdRate: Number(data.config?.cny_usd_rate || 7.2),
       orderTtlSeconds: Number(data.config?.order_ttl_seconds || 1800),
     };
@@ -393,7 +534,7 @@ export async function getAdminCryptoConfig(): Promise<CryptoAdminRuntimeConfig> 
       mode: "unconfigured",
       treasuryAddress: "",
       accountXpub: "",
-      enabledChains: "bsc,arbitrum,base,polygon",
+      enabledChains: "all",
       cnyUsdRate: 7.2,
       orderTtlSeconds: 1800,
     };

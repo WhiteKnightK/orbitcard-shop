@@ -5,6 +5,7 @@ import { fulfillPaidOrder } from "@/lib/fulfillment";
 import {
   claimOrderPaymentTransition,
   getStoredOrder,
+  updateStoredOrder,
 } from "@/lib/order-store";
 import { notifyPaymentReceived } from "@/lib/pushplus";
 
@@ -69,6 +70,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const paidUsdText =
+      typeof payload.paid_amount_usd === "string"
+        ? payload.paid_amount_usd.trim()
+        : paidUsd.toFixed(2);
+    const overpaidUsdText =
+      typeof payload.overpaid_usd === "string"
+        ? payload.overpaid_usd.trim()
+        : Math.max(0, paidUsd - baseUsd).toFixed(2);
+
+    updateStoredOrder(orderNo, {
+      cryptoPaidUsd: paidUsdText,
+      cryptoOverpaidUsd: overpaidUsdText,
+    });
+
     const claimedFirstPay = claimOrderPaymentTransition(orderNo);
     const result = await fulfillPaidOrder(orderNo);
 
@@ -93,6 +108,8 @@ export async function POST(request: NextRequest) {
         paymentMethod: latest.paymentMethod,
         redeemCode: latest.redeemCode,
         targetEmail: latest.targetEmail,
+        cryptoPaidUsd: latest.cryptoPaidUsd || paidUsdText,
+        cryptoOverpaidUsd: latest.cryptoOverpaidUsd || overpaidUsdText,
       });
     }
 
