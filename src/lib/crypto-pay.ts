@@ -623,3 +623,303 @@ export async function updateAdminCryptoConfig(patch: {
   await isCryptoPaymentReady(true);
   return getAdminCryptoConfig();
 }
+
+export interface CryptoAdminChainGasRow {
+  chain_id: number;
+  network: string;
+  name: string;
+  native_symbol: string;
+  hot_wallet_address: string;
+  native_balance_wei: string;
+  native_balance_text: string;
+  is_primary_pool: boolean;
+  low_gas_warning: boolean;
+  treasury_address: string;
+  explorer_url: string;
+  error?: string;
+}
+
+export interface CryptoAdminChildWalletRow {
+  order_id: string;
+  merchant_order_no: string;
+  order_status: string;
+  derivation_index: number;
+  deposit_address: string;
+  base_amount_usd: string;
+  paid_amount_usd: string;
+  overpaid_usd: string;
+  uncollected_usd: string;
+  risk_held_usd: string;
+  swept_usd: string;
+  deposit_count: number;
+  pending_sweep_count: number;
+  uncollected_breakdown: string;
+  created_at: number;
+  paid_at: number;
+  customer_account?: string;
+  plan_name?: string;
+}
+
+export interface CryptoAdminDepositLedgerRow {
+  id: number;
+  order_id: string;
+  merchant_order_no: string;
+  order_status: string;
+  order_base_amount_usd: string;
+  order_overpaid_usd: string;
+  derivation_index: number;
+  deposit_address: string;
+  chain_id: number;
+  network: string;
+  token_symbol: string;
+  token_address: string;
+  from_address: string;
+  tx_hash: string;
+  confirmations: number;
+  required_confirmations: number;
+  amount_usd: string;
+  status: string;
+  risk_status: string;
+  risk_reason?: string;
+  sweep_status: string;
+  sweep_tx_hash?: string;
+  gas_topup_tx_hash?: string;
+  gas_topup_attempts: number;
+  last_error?: string;
+  explorer_url?: string;
+  created_at: number;
+  updated_at: number;
+  customer_account?: string;
+  plan_name?: string;
+}
+
+export interface CryptoChainAssetBalanceView {
+  chain_id: number;
+  network: string;
+  name: string;
+  token_symbol: string;
+  token_balance: string;
+  native_symbol: string;
+  native_balance: string;
+}
+
+export interface CryptoLiveChildWalletHit {
+  merchant_order_no: string;
+  order_status: string;
+  derivation_index: number;
+  deposit_address: string;
+  total_live_usd: string;
+  assets: CryptoChainAssetBalanceView[];
+}
+
+export interface CryptoAdminWalletOverview {
+  connected: boolean;
+  configured: boolean;
+  mode: string;
+  treasury: {
+    address: string;
+    base_usdc_balance: string;
+    base_usdt_balance: string;
+    base_eth_balance: string;
+    explorer_url: string;
+  };
+  hot_wallet: {
+    address: string;
+    keystore_loaded: boolean;
+    base_eth_balance: string;
+    base_usdc_balance: string;
+    low_gas_warning: boolean;
+    explorer_url: string;
+    chains: CryptoAdminChainGasRow[];
+  };
+  stats: {
+    total_addresses: number;
+    non_zero_addresses: number;
+    total_uncollected_usd: string;
+    total_risk_held_usd: string;
+    total_swept_usd: string;
+    total_paid_usd: string;
+    total_overpaid_usd: string;
+    overpaid_orders_count: number;
+    pending_sweep_count: number;
+  };
+  child_wallets: CryptoAdminChildWalletRow[];
+  recent_deposits: CryptoAdminDepositLedgerRow[];
+  networks: CryptoNetworkSpec[];
+}
+
+// 【功能】拉取 evm-crypto-hook 钱包管理全景（主金库、Base 热钱包 8 链 Gas、子钱包明细与归集流水）
+export async function getAdminWalletOverview(opts?: {
+  limit?: number;
+  search?: string;
+  onlyNonZero?: boolean;
+}): Promise<CryptoAdminWalletOverview> {
+  const { apiUrl, apiKey } = getCryptoEnvConfig();
+  const empty: CryptoAdminWalletOverview = {
+    connected: false,
+    configured: false,
+    mode: "unconfigured",
+    treasury: {
+      address: "",
+      base_usdc_balance: "0.00",
+      base_usdt_balance: "0.00",
+      base_eth_balance: "0.000000",
+      explorer_url: "",
+    },
+    hot_wallet: {
+      address: "",
+      keystore_loaded: false,
+      base_eth_balance: "0.000000",
+      base_usdc_balance: "0.00",
+      low_gas_warning: false,
+      explorer_url: "",
+      chains: [],
+    },
+    stats: {
+      total_addresses: 0,
+      non_zero_addresses: 0,
+      total_uncollected_usd: "0.00",
+      total_risk_held_usd: "0.00",
+      total_swept_usd: "0.00",
+      total_paid_usd: "0.00",
+      total_overpaid_usd: "0.00",
+      overpaid_orders_count: 0,
+      pending_sweep_count: 0,
+    },
+    child_wallets: [],
+    recent_deposits: [],
+    networks: [],
+  };
+  if (!apiUrl || !apiKey) {
+    return empty;
+  }
+
+  const qs = new URLSearchParams();
+  qs.set("limit", String(opts?.limit || 150));
+  if (opts?.search?.trim()) qs.set("search", opts.search.trim());
+  if (opts?.onlyNonZero) qs.set("only_non_zero", "1");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(
+      `${apiUrl}/api/v1/admin/wallet/overview?${qs.toString()}`,
+      {
+        method: "GET",
+        headers: { "X-Api-Key": apiKey },
+        signal: controller.signal,
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) {
+      return empty;
+    }
+    const raw = (await res.json()) as Partial<CryptoAdminWalletOverview>;
+    return {
+      connected: true,
+      configured: Boolean(raw.configured),
+      mode: raw.mode || "unconfigured",
+      treasury: raw.treasury || empty.treasury,
+      hot_wallet: {
+        ...(raw.hot_wallet || empty.hot_wallet),
+        chains: Array.isArray(raw.hot_wallet?.chains)
+          ? raw.hot_wallet!.chains
+          : [],
+      },
+      stats: raw.stats || empty.stats,
+      child_wallets: Array.isArray(raw.child_wallets) ? raw.child_wallets : [],
+      recent_deposits: Array.isArray(raw.recent_deposits)
+        ? raw.recent_deposits
+        : [],
+      networks: Array.isArray(raw.networks) ? raw.networks : [],
+    };
+  } catch {
+    return empty;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 【功能】按派生序号查询单个 HD 子钱包在 8 条 EVM 链上的实时稳定币与原生 Gas 余额
+export async function getAdminChildWalletBalances(derivationIndex: number): Promise<{
+  derivation_index: number;
+  merchant_order_no: string;
+  deposit_address: string;
+  balances: CryptoChainAssetBalanceView[];
+}> {
+  const { apiUrl, apiKey } = getCryptoEnvConfig();
+  if (!apiUrl || !apiKey) {
+    throw new Error("Crypto gateway is not configured");
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14_000);
+  try {
+    const res = await fetch(
+      `${apiUrl}/api/v1/admin/wallet/children/${derivationIndex}/balances`,
+      {
+        method: "GET",
+        headers: { "X-Api-Key": apiKey },
+        signal: controller.signal,
+        cache: "no-store",
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      derivation_index?: number;
+      merchant_order_no?: string;
+      deposit_address?: string;
+      balances?: CryptoChainAssetBalanceView[];
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to inspect child wallet balances");
+    }
+    return {
+      derivation_index: data.derivation_index ?? derivationIndex,
+      merchant_order_no: data.merchant_order_no || "",
+      deposit_address: data.deposit_address || "",
+      balances: Array.isArray(data.balances) ? data.balances : [],
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 【功能】调用 evm-crypto-hook 管理端运维动作（全量扫链核实、触发归集、回收闲置 Gas、重试归集、风控放行/拦截）
+export async function invokeAdminWalletAction(
+  path: string,
+  body?: Record<string, unknown>,
+  timeoutMs = 25_000
+): Promise<Record<string, unknown>> {
+  const { apiUrl, apiKey } = getCryptoEnvConfig();
+  if (!apiUrl || !apiKey) {
+    throw new Error("Crypto gateway is not configured");
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${apiUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-Key": apiKey,
+      },
+      body: JSON.stringify(body || {}),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    if (!res.ok) {
+      throw new Error(
+        typeof data.error === "string"
+          ? data.error
+          : `Gateway HTTP ${res.status}`
+      );
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}

@@ -34,6 +34,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { SERVICE_META } from "@/lib/catalog";
+import { AdminWalletPanel } from "@/components/AdminWalletPanel";
 import {
   AdminOrderRecord,
   OrderStatus,
@@ -47,6 +48,7 @@ import {
 type AdminSection =
   | "overview"
   | "orders"
+  | "wallet"
   | "codes"
   | "pricing"
   | "support"
@@ -221,6 +223,10 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
   orders: {
     title: "订单管理",
     subtitle: "查看全部直付与卡密订单，核对单笔利润与上游状态",
+  },
+  wallet: {
+    title: "钱包管理",
+    subtitle: "主收款金库、Base 归集热钱包 8 链 Gas 监控、HD 子钱包扫链核实与归集运维",
   },
   codes: {
     title: "卡密发卡",
@@ -1215,6 +1221,13 @@ export default function AdminPage() {
           label: "订单管理",
           icon: ShoppingBag,
           badge: dashboard?.allTime.ordersTotal || undefined,
+        },
+        {
+          id: "wallet",
+          label: "钱包管理",
+          icon: Wallet,
+          badge: settingsData?.cryptoPay?.pendingSweepCount || undefined,
+          badgeGreen: Boolean(settingsData?.cryptoPay?.hotWalletLowGas),
         },
       ],
     },
@@ -2648,6 +2661,12 @@ export default function AdminPage() {
             </div>
           )}
 
+          {section === "wallet" && (
+            <AdminWalletPanel
+              onOpenCryptoSettings={() => setSection("settings")}
+            />
+          )}
+
           {/* ==================== 6. SETTINGS ==================== */}
           {section === "settings" && settingsData && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -2931,23 +2950,33 @@ export default function AdminPage() {
                       </p>
                     </div>
                   </div>
-                  <span
-                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                      settingsData.cryptoPay?.configured
-                        ? "bg-emerald-50 text-emerald-700"
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSection("wallet")}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#dce4d9] bg-white px-3 py-1 text-xs font-semibold text-[#141915] hover:bg-neutral-50"
+                    >
+                      <Wallet className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>进入钱包管理</span>
+                    </button>
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        settingsData.cryptoPay?.configured
+                          ? "bg-emerald-50 text-emerald-700"
+                          : settingsData.cryptoPay?.connected
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-neutral-100 text-neutral-600"
+                      }`}
+                    >
+                      {settingsData.cryptoPay?.configured
+                        ? settingsData.cryptoPay.mode === "hd_xpub"
+                          ? "已开启 · HD 一单一址"
+                          : "已开启 · 单钱包直收"
                         : settingsData.cryptoPay?.connected
-                        ? "bg-amber-50 text-amber-700"
-                        : "bg-neutral-100 text-neutral-600"
-                    }`}
-                  >
-                    {settingsData.cryptoPay?.configured
-                      ? settingsData.cryptoPay.mode === "hd_xpub"
-                        ? "已开启 · HD 一单一址"
-                        : "已开启 · 单钱包直收"
-                      : settingsData.cryptoPay?.connected
-                      ? "服务在线 · 待填收款地址"
-                      : "未连接本地网关"}
-                  </span>
+                        ? "服务在线 · 待填收款地址"
+                        : "未连接本地网关"}
+                    </span>
+                  </div>
                 </div>
 
                 {settingsData.cryptoPay?.mode === "hd_xpub" &&
