@@ -204,6 +204,7 @@ const ORDER_STATUS_BADGE: Record<OrderStatus, { label: string; cls: string }> = 
   captcha_submitted: { label: "已提交验证", cls: "bg-[#141915] text-white" },
   succeeded: { label: "成功", cls: "bg-emerald-50 text-emerald-700" },
   failed: { label: "失败", cls: "bg-neutral-100 text-neutral-500 line-through" },
+  cancelled: { label: "已取消", cls: "bg-neutral-100 text-neutral-400" },
 };
 
 const CODE_STATUS_BADGE: Record<
@@ -1823,6 +1824,7 @@ export default function AdminPage() {
                     <option value="pending_payment">待支付</option>
                     <option value="awaiting_credential">已付待激活</option>
                     <option value="failed">失败</option>
+                    <option value="cancelled">已取消</option>
                   </select>
                   <button
                     type="button"

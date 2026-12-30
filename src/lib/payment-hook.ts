@@ -136,6 +136,58 @@ function buildEpaySubmitUrl(params: {
   return `${endpoint}?${query.toString()}`;
 }
 
+// 【功能】根据订单号派生确定性的独立回退客户端 IP（避免上游易支付/码支付因旧未付单锁死同一真实 IP 的新订单取码）
+function deriveOrderScopedFallbackIp(orderNo: string): string {
+  const digest = crypto.createHash("sha256").update(orderNo).digest();
+  const prefixes = ["198.51.100", "203.0.113"];
+  const prefix = prefixes[digest[0] % prefixes.length];
+  const hostOctet = (digest[1] % 250) + 2;
+  return `${prefix}.${hostOctet}`;
+}
+
+// 【功能】向易支付 mapi.php 发送单次建单请求并解析 JSON 响应
+async function postEpayMapiRequest(params: {
+  endpoint: string;
+  pid: string;
+  key: string;
+  type: EpayChannelType;
+  outTradeNo: string;
+  notifyUrl: string;
+  returnUrl: string;
+  subject: string;
+  money: string;
+  clientIp: string;
+}): Promise<Record<string, unknown>> {
+  const fields: Record<string, string> = {
+    pid: params.pid,
+    type: params.type,
+    out_trade_no: params.outTradeNo,
+    notify_url: params.notifyUrl,
+    return_url: params.returnUrl,
+    name: params.subject,
+    money: params.money,
+    clientip: params.clientIp,
+  };
+  const sign = buildEpayMd5Sign(fields, params.key);
+  const body = new URLSearchParams({
+    ...fields,
+    sign,
+    sign_type: "MD5",
+  });
+  const res = await fetch(params.endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+    cache: "no-store",
+  });
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new Error(`Unexpected EPay mapi response: ${text.slice(0, 120)}`);
+  }
+}
+
 // 【功能】调用易支付 mapi.php 获取实时收款二维码与精确金额（电脑手机通用）
 export async function createEpayQrOrder(
   order: SubscriptionOrder,
@@ -164,38 +216,41 @@ export async function createEpayQrOrder(
     .replace(/\/submit\.php$/i, "")
     .replace(/\/mapi\.php$/i, "");
   const endpoint = `${base}/mapi.php`;
+  const outTradeNo = type === "wxpay" ? `${order.orderNo}_WX` : order.orderNo;
+  const subject = buildSafeGatewaySubject(order);
+  const moneyStr = order.amountCny.toFixed(2);
+  const primaryIp = clientIp || "1.1.1.1";
+  const fallbackIp = deriveOrderScopedFallbackIp(order.orderNo);
 
-  const fields: Record<string, string> = {
+  let data = await postEpayMapiRequest({
+    endpoint,
     pid: epay.pid,
+    key: epay.key,
     type,
-    out_trade_no: type === "wxpay" ? `${order.orderNo}_WX` : order.orderNo,
-    notify_url: notifyUrl,
-    return_url: returnUrl,
-    name: buildSafeGatewaySubject(order),
-    money: order.amountCny.toFixed(2),
-    clientip: clientIp || "1.1.1.1",
-  };
-
-  const sign = buildEpayMd5Sign(fields, epay.key);
-  const body = new URLSearchParams({
-    ...fields,
-    sign,
-    sign_type: "MD5",
+    outTradeNo,
+    notifyUrl,
+    returnUrl,
+    subject,
+    money: moneyStr,
+    clientIp: primaryIp,
   });
 
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-    cache: "no-store",
-  });
-
-  const text = await res.text();
-  let data: Record<string, unknown>;
-  try {
-    data = JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    throw new Error(`Unexpected EPay mapi response: ${text.slice(0, 120)}`);
+  if (Number(data.code) !== 1 && primaryIp !== fallbackIp) {
+    const retried = await postEpayMapiRequest({
+      endpoint,
+      pid: epay.pid,
+      key: epay.key,
+      type,
+      outTradeNo,
+      notifyUrl,
+      returnUrl,
+      subject,
+      money: moneyStr,
+      clientIp: fallbackIp,
+    }).catch(() => null);
+    if (retried && Number(retried.code) === 1) {
+      data = retried;
+    }
   }
 
   if (Number(data.code) !== 1) {

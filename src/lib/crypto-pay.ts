@@ -465,6 +465,67 @@ export async function queryCryptoOrderPaid(orderNo: string): Promise<{
   }
 }
 
+// 【功能】只读检查订单在 evm-crypto-hook 中是否已有链上存款或已支付（不自动新建子地址，供取消订单安全校验使用）
+export async function peekCryptoOrderDepositState(orderNo: string): Promise<{
+  exists: boolean;
+  paid: boolean;
+  hasDeposits: boolean;
+  baseUsd?: number;
+  paidUsd?: number;
+  paidUsdText?: string;
+  overpaidUsdText?: string;
+  detectedTotalUsd?: number;
+}> {
+  const { apiUrl, apiKey } = getCryptoEnvConfig();
+  if (!apiUrl || !apiKey) {
+    return { exists: false, paid: false, hasDeposits: false };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const res = await fetch(
+      `${apiUrl}/api/v1/orders/${encodeURIComponent(orderNo)}`,
+      {
+        method: "GET",
+        headers: { "X-Api-Key": apiKey },
+        signal: controller.signal,
+        cache: "no-store",
+      }
+    );
+    if (res.status === 404 || !res.ok) {
+      return { exists: false, paid: false, hasDeposits: false };
+    }
+    const data = (await res.json()) as { order?: CryptoGatewayOrder };
+    const gw = data.order;
+    if (!gw) {
+      return { exists: false, paid: false, hasDeposits: false };
+    }
+    const depositCount = Number(gw.deposit_count ?? gw.deposits?.length ?? 0);
+    const detectedUsd = Number(gw.detected_total_usd || "0");
+    const unconfirmedUsd = Number(gw.unconfirmed_total_usd || "0");
+    const paid = gw.status === "paid";
+    const hasDeposits =
+      paid ||
+      depositCount > 0 ||
+      (Number.isFinite(detectedUsd) && detectedUsd > 0) ||
+      (Number.isFinite(unconfirmedUsd) && unconfirmedUsd > 0);
+    return {
+      exists: true,
+      paid,
+      hasDeposits,
+      baseUsd: Number(gw.base_amount_usd || "0"),
+      paidUsd: Number(gw.paid_amount_usd || "0"),
+      paidUsdText: gw.paid_amount_usd || undefined,
+      overpaidUsdText: gw.overpaid_usd || "0.00",
+      detectedTotalUsd: Number.isFinite(detectedUsd) ? detectedUsd : 0,
+    };
+  } catch {
+    return { exists: false, paid: false, hasDeposits: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // 【功能】恒定时间校验 evm-crypto-hook 发送的 HMAC-SHA256 Webhook 签名与防重放时间窗
 export function verifyCryptoWebhookSignature(
   rawBody: string,

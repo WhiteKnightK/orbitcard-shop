@@ -89,6 +89,8 @@ interface SubscribeWorkbenchProps {
   submittingOrder: boolean;
   payingOrder: boolean;
   onDismissActiveOrder: () => void;
+  onCancelOrder?: (orderNo: string) => Promise<void>;
+  cancellingOrderNo?: string | null;
   onConfirmPayment: (orderNo: string) => Promise<void>;
   onCompleteCaptcha: (orderNo: string, url: string) => Promise<void>;
 }
@@ -116,6 +118,8 @@ export function SubscribeWorkbench({
   submittingOrder,
   payingOrder,
   onDismissActiveOrder,
+  onCancelOrder,
+  cancellingOrderNo,
   onConfirmPayment,
   onActivateOrder,
   onCompleteCaptcha,
@@ -186,6 +190,7 @@ export function SubscribeWorkbench({
   >({});
   const [loadingEpayQr, setLoadingEpayQr] = useState<boolean>(false);
   const [epayQrError, setEpayQrError] = useState<string | null>(null);
+  const [epayRetryTick, setEpayRetryTick] = useState<number>(0);
   const [activateCredential, setActivateCredential] = useState<string>("");
   const [activateFeedback, setActivateFeedback] = useState<{
     type: "error" | "info";
@@ -375,6 +380,7 @@ export function SubscribeWorkbench({
     isEpayActive,
     epayChannel,
     epayQrCache,
+    epayRetryTick,
   ]);
 
   const currentCryptoSession = activeOrder
@@ -1793,8 +1799,18 @@ export function SubscribeWorkbench({
                             </div>
                           </>
                         ) : epayQrError ? (
-                          <div className="px-2 text-center text-[11px] text-neutral-600">
-                            {epayQrError}
+                          <div className="flex flex-col items-center gap-2 px-2 text-center text-[11px] text-neutral-600">
+                            <span>{epayQrError}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEpayQrError(null);
+                                setEpayRetryTick((n) => n + 1);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#dce4d9] bg-[#f8faf7] px-2.5 py-1 text-[11px] font-medium text-[#141915] hover:bg-neutral-100"
+                            >
+                              <span>重新获取收款码</span>
+                            </button>
                           </div>
                         ) : (
                           <span className="text-[11px] text-neutral-500">
@@ -1923,6 +1939,37 @@ export function SubscribeWorkbench({
                     </span>
                   </button>
                 )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  {onCancelOrder ? (
+                    <button
+                      type="button"
+                      disabled={cancellingOrderNo === activeOrder.orderNo}
+                      onClick={() => void onCancelOrder(activeOrder.orderNo)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2e7df] bg-white px-3.5 py-2 text-xs font-medium text-neutral-600 transition hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                    >
+                      {cancellingOrderNo === activeOrder.orderNo ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {cancellingOrderNo === activeOrder.orderNo
+                          ? "正在取消…"
+                          : "取消此订单"}
+                      </span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={onDismissActiveOrder}
+                    className="rounded-xl border border-[#e2e7df] bg-[#f8faf7] px-3.5 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100"
+                  >
+                    暂不支付，换个套餐
+                  </button>
+                </div>
               </div>
             )}
 

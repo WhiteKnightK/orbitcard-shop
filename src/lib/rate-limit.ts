@@ -113,6 +113,22 @@ export function checkRateLimit(
   return { allowed: true, retryAfterSec: 0 };
 }
 
+// 【功能】在买家主动取消未支付订单后释放一次建单/取码限流配额
+export function releaseRateLimitSlot(bucket: string, ip: string): void {
+  const key = `${bucket}:${ip}`;
+  const map = getBuckets();
+  const entry = map.get(key);
+  if (!entry || entry.timestamps.length === 0) {
+    return;
+  }
+  entry.timestamps.pop();
+  if (entry.timestamps.length === 0) {
+    map.delete(key);
+  } else {
+    map.set(key, entry);
+  }
+}
+
 // 【功能】检查管理员登录是否处于单 IP 或全局防爆破锁定期
 export function checkAdminLoginLock(ip: string): {
   locked: boolean;

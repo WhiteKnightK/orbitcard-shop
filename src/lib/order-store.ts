@@ -278,14 +278,14 @@ export function getStoredOrder(orderNo: string): StoredOrder | null {
   return row ? mapOrderRow(row) : null;
 }
 
-// 【功能】原子抢占订单“待支付 → 已支付待填凭证”状态跃迁（防并发回调与主动查单重复触发通知）
+// 【功能】原子抢占订单“待支付/已取消 → 已支付待填凭证”状态跃迁（防并发回调重复触发通知，并兜底保护取消后延迟到账回调）
 export function claimOrderPaymentTransition(orderNo: string): boolean {
   const db = getDb();
   const res = db
     .prepare(
       `UPDATE orders
-       SET status = 'awaiting_credential', updated_at = ?
-       WHERE order_no = ? AND status = 'pending_payment'`
+       SET status = 'awaiting_credential', failure_message = NULL, updated_at = ?
+       WHERE order_no = ? AND status IN ('pending_payment', 'cancelled')`
     )
     .run(formatLocalTime(), orderNo);
   return res.changes === 1;
@@ -484,29 +484,37 @@ export function listStoredOrders(options?: {
 
 export const ORDER_CLAIM_COOKIE = "orbit_order_claims";
 
-// 【功能】获取订单归属权签名密钥（未配置固定密钥时使用进程级随机熵，杜绝硬编码回退）
-function getOrderClaimSecret(): string {
-  const configured =
-    process.env.ADMIN_PASSWORD?.trim() ||
-    process.env.ORBITCARD_API_SECRET?.trim();
-  if (configured) {
-    return configured;
+// 【功能】收集所有可用的订单归属权签名密钥（优先独立密钥与上游密钥，兼容历史管理员密码签名，避免轮换后台密码导致买家凭证失效）
+function getOrderClaimSecrets(): string[] {
+  const candidates = [
+    process.env.ORDER_CLAIM_SECRET?.trim(),
+    process.env.ORBITCARD_API_SECRET?.trim(),
+    process.env.ADMIN_PASSWORD?.trim(),
+  ].filter((v): v is string => Boolean(v));
+  if (candidates.length > 0) {
+    return Array.from(new Set(candidates));
   }
   if (!globalStore.__orbitEphemeralClaimKey) {
     globalStore.__orbitEphemeralClaimKey = crypto
       .randomBytes(32)
       .toString("hex");
   }
-  return globalStore.__orbitEphemeralClaimKey;
+  return [globalStore.__orbitEphemeralClaimKey];
+}
+
+// 【功能】使用指定密钥计算订单归属权 HMAC 摘要
+function computeOrderClaimDigest(orderNo: string, secret: string): string {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`order-claim:${orderNo.trim().toUpperCase()}`)
+    .digest("hex")
+    .slice(0, 24);
 }
 
 // 【功能】签发绑定订单号的买家归属权凭证（防止订单号泄露后被他人抢先激活截胡）
 export function signOrderClaimToken(orderNo: string): string {
-  return crypto
-    .createHmac("sha256", getOrderClaimSecret())
-    .update(`order-claim:${orderNo.trim().toUpperCase()}`)
-    .digest("hex")
-    .slice(0, 24);
+  const secrets = getOrderClaimSecrets();
+  return computeOrderClaimDigest(orderNo, secrets[0]);
 }
 
 // 【功能】常量时间校验订单归属权凭证
@@ -517,11 +525,14 @@ export function verifyOrderClaimToken(
   if (!orderNo || !token || typeof token !== "string") return false;
   const clean = token.trim().toLowerCase();
   if (!/^[a-f0-9]{24}$/.test(clean)) return false;
-  const expected = signOrderClaimToken(orderNo);
-  return crypto.timingSafeEqual(
-    Buffer.from(clean, "utf8"),
-    Buffer.from(expected, "utf8")
-  );
+  const cleanBuf = Buffer.from(clean, "utf8");
+  for (const secret of getOrderClaimSecrets()) {
+    const expected = computeOrderClaimDigest(orderNo, secret);
+    if (crypto.timingSafeEqual(cleanBuf, Buffer.from(expected, "utf8"))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // 【功能】从买家 Cookie 中提取指定订单号的归属权凭证

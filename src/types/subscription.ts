@@ -36,7 +36,8 @@ export type OrderStatus =
   | "awaiting_captcha"
   | "captcha_submitted"
   | "succeeded"
-  | "failed";
+  | "failed"
+  | "cancelled";
 
 export interface CaptchaTask {
   id: string;

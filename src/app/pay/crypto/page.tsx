@@ -165,6 +165,7 @@ function CryptoPayCheckoutContent() {
   const [copied, setCopied] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [confirming, setConfirming] = useState<boolean>(false);
+  const [cancelling, setCancelling] = useState<boolean>(false);
   const [showBreakdown, setShowBreakdown] = useState<boolean>(false);
 
   const [actionError, setActionError] = useState<string | null>(null);
@@ -192,7 +193,10 @@ function CryptoPayCheckoutContent() {
   const lastChainScanAtRef = useRef<number>(0);
   const lastUserActivityAtRef = useRef<number>(Date.now());
 
-  const backHref = orderNo ? `/?paidOrderNo=${encodeURIComponent(orderNo)}` : "/";
+  const backHref =
+    orderNo && session?.status === "paid"
+      ? `/?paidOrderNo=${encodeURIComponent(orderNo)}`
+      : "/";
 
   const loadSession = useCallback(
     async (
@@ -496,6 +500,49 @@ function CryptoPayCheckoutContent() {
       return;
     }
     await executeConfirmPayment();
+  }
+
+  async function handleCancelCryptoOrder() {
+    if (!orderNo || cancelling) return;
+    setCancelling(true);
+    setActionError(null);
+    try {
+      let claimToken: string | undefined;
+      try {
+        const raw = window.localStorage.getItem("orbitpay.order_claims");
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, string>;
+          claimToken = parsed?.[orderNo];
+        }
+      } catch {
+      }
+      const res = await fetch(
+        `/api/orders/${encodeURIComponent(orderNo)}/cancel`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ claimToken }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        alreadyPaid?: boolean;
+        error?: string;
+      };
+      if (data.alreadyPaid) {
+        router.push(`/?paidOrderNo=${encodeURIComponent(orderNo)}`);
+        return;
+      }
+      if (!res.ok && res.status !== 403 && res.status !== 404) {
+        setActionError(data.error || "取消订单失败，请稍后重试");
+        return;
+      }
+      router.push("/");
+    } catch {
+      setActionError("网络异常，未能取消订单");
+    } finally {
+      setCancelling(false);
+    }
   }
 
   useEffect(() => {
@@ -983,6 +1030,21 @@ function CryptoPayCheckoutContent() {
                       : "我已转账，确认入账"}
                   </span>
                 </button>
+                {deposits.length === 0 && totalDetectedUsd <= 0 && (
+                  <button
+                    type="button"
+                    disabled={cancelling || confirming}
+                    onClick={() => void handleCancelCryptoOrder()}
+                    className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-600 transition hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                  >
+                    {cancelling ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : null}
+                    <span>
+                      {cancelling ? "正在取消订单…" : "取消此订单并返回重新选择"}
+                    </span>
+                  </button>
+                )}
                 {actionError ? (
                   <p className="text-center text-xs text-red-600" role="alert">
                     {actionError}

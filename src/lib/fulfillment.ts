@@ -555,6 +555,7 @@ export async function fulfillPaidOrder(
 
     if (
       existing.status !== "pending_payment" &&
+      existing.status !== "cancelled" &&
       existing.status !== "awaiting_credential"
     ) {
       return {

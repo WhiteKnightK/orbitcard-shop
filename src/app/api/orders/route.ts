@@ -66,14 +66,14 @@ export async function GET(request: NextRequest) {
 // 【功能】创建平台直付待支付订单（校验参数、服务端核价、单 IP 与全局建单防洪限流）
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit("create_order", ip, 4, 10 * 60_000);
+  const rl = checkRateLimit("create_order", ip, 15, 10 * 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: `建单过于频繁，请 ${rl.retryAfterSec} 秒后再试或先完成已有待支付订单` },
+      { error: `操作过于频繁，请 ${rl.retryAfterSec} 秒后再试，或在「订单查询」中取消不需要的待支付订单` },
       { status: 429 }
     );
   }
-  const rlGlobal = checkRateLimit("create_order_global", "all", 40, 60_000);
+  const rlGlobal = checkRateLimit("create_order_global", "all", 60, 60_000);
   if (!rlGlobal.allowed) {
     return NextResponse.json(
       { error: "当前下单人数较多，请稍后几秒重试" },

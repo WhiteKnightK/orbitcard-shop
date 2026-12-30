@@ -101,11 +101,11 @@ export function getDashboardMetrics(days = 7) {
       `SELECT
         substr(created_at, 1, 10) AS date,
         COUNT(*) AS orders_total,
-        SUM(CASE WHEN status != 'pending_payment' THEN 1 ELSE 0 END) AS orders_paid,
+        SUM(CASE WHEN status NOT IN ('pending_payment', 'cancelled') THEN 1 ELSE 0 END) AS orders_paid,
         SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS orders_succeeded,
         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS orders_failed,
-        SUM(CASE WHEN status != 'pending_payment' AND payment_method = 'direct' THEN 1 ELSE 0 END) AS direct_count,
-        SUM(CASE WHEN status != 'pending_payment' AND payment_method = 'redeem_code' THEN 1 ELSE 0 END) AS redeem_count,
+        SUM(CASE WHEN status NOT IN ('pending_payment', 'cancelled') AND payment_method = 'direct' THEN 1 ELSE 0 END) AS direct_count,
+        SUM(CASE WHEN status NOT IN ('pending_payment', 'cancelled') AND payment_method = 'redeem_code' THEN 1 ELSE 0 END) AS redeem_count,
         SUM(CASE WHEN status = 'succeeded' THEN amount_cny ELSE 0 END) AS revenue_cny,
         SUM(CASE WHEN status = 'succeeded' THEN cost_cny ELSE 0 END) AS cost_cny,
         SUM(CASE WHEN status = 'succeeded' THEN profit_cny ELSE 0 END) AS profit_cny
@@ -154,7 +154,7 @@ export function getDashboardMetrics(days = 7) {
     .prepare(
       `SELECT
         COUNT(*) AS orders_total,
-        SUM(CASE WHEN status != 'pending_payment' THEN 1 ELSE 0 END) AS orders_paid,
+        SUM(CASE WHEN status NOT IN ('pending_payment', 'cancelled') THEN 1 ELSE 0 END) AS orders_paid,
         SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS orders_succeeded,
         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS orders_failed,
         SUM(CASE WHEN status = 'succeeded' THEN amount_cny ELSE 0 END) AS revenue_cny,
@@ -223,7 +223,7 @@ export function getDashboardMetrics(days = 7) {
         service_code,
         plan_type,
         MAX(plan_name) AS plan_name,
-        SUM(CASE WHEN status != 'pending_payment' THEN 1 ELSE 0 END) AS orders_paid,
+        SUM(CASE WHEN status NOT IN ('pending_payment', 'cancelled') THEN 1 ELSE 0 END) AS orders_paid,
         SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS orders_succeeded,
         SUM(CASE WHEN status = 'succeeded' THEN amount_cny ELSE 0 END) AS revenue_cny,
         SUM(CASE WHEN status = 'succeeded' THEN profit_cny ELSE 0 END) AS profit_cny

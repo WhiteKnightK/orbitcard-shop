@@ -86,7 +86,21 @@ function saveOrderNoLocally(orderNo: string) {
     const next = [orderNo, ...existing.filter((x) => x !== orderNo)].slice(0, 50);
     window.localStorage.setItem(LOCAL_ORDERS_KEY, JSON.stringify(next));
   } catch {
-    // Ignore storage quota error
+  }
+}
+
+// 【功能】从浏览器本地移除已取消或失效的历史订单记录
+function removeOrderNoLocally(orderNo: string) {
+  if (typeof window === "undefined" || !orderNo) return;
+  try {
+    const next = readSavedOrderNos().filter((x) => x !== orderNo);
+    window.localStorage.setItem(LOCAL_ORDERS_KEY, JSON.stringify(next));
+    const claims = readSavedOrderClaims();
+    if (orderNo in claims) {
+      delete claims[orderNo];
+      window.localStorage.setItem(LOCAL_ORDER_CLAIMS_KEY, JSON.stringify(claims));
+    }
+  } catch {
   }
 }
 
@@ -110,6 +124,7 @@ export default function HomePage() {
   const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [payingOrder, setPayingOrder] = useState(false);
+  const [cancellingOrderNo, setCancellingOrderNo] = useState<string | null>(null);
 
   const trackEvent = useCallback(
     (payload: {
@@ -210,6 +225,10 @@ export default function HomePage() {
         saveOrderNoLocally(paidNo);
         setActiveOrderNo(paidNo);
         void syncSingleOrder(paidNo, true);
+        sp.delete("paidOrderNo");
+        const cleanQs = sp.toString();
+        const cleanUrl = `${window.location.pathname}${cleanQs ? `?${cleanQs}` : ""}${window.location.hash}`;
+        window.history.replaceState({}, "", cleanUrl);
       }
     }
   }, []);
@@ -451,6 +470,75 @@ export default function HomePage() {
     }
   };
 
+  const handleRemoveOrderLocally = useCallback((orderNo: string) => {
+    removeOrderNoLocally(orderNo);
+    setOrders((prev) => prev.filter((o) => o.orderNo !== orderNo));
+    setActiveOrderNo((prev) => (prev === orderNo ? null : prev));
+    setActivePaymentSession((prev) =>
+      prev && prev.orderNo === orderNo ? null : prev
+    );
+  }, []);
+
+  const handleCancelOrder = useCallback(
+    async (orderNo: string) => {
+      if (!orderNo) return;
+      setCancellingOrderNo(orderNo);
+      try {
+        const claimToken = readSavedOrderClaims()[orderNo];
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(orderNo)}/cancel`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ claimToken }),
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          alreadyPaid?: boolean;
+          order?: SubscriptionOrder;
+          error?: string;
+        };
+
+        if (data.alreadyPaid && data.order) {
+          upsertOrder(data.order);
+          setActiveOrderNo(data.order.orderNo);
+          setActiveTab("subscribe");
+          alert(
+            data.error ||
+              "检测到该订单已完成支付，系统已自动进入填写凭证激活步骤"
+          );
+          return;
+        }
+
+        if (res.ok && data.order) {
+          upsertOrder(data.order);
+          setActiveOrderNo((prev) => (prev === orderNo ? null : prev));
+          setActivePaymentSession((prev) =>
+            prev && prev.orderNo === orderNo ? null : prev
+          );
+          return;
+        }
+
+        if (res.status === 403 || res.status === 404) {
+          const localTarget = orders.find((o) => o.orderNo === orderNo);
+          if (!localTarget || localTarget.status === "pending_payment") {
+            handleRemoveOrderLocally(orderNo);
+            return;
+          }
+        }
+
+        if (data.order) {
+          upsertOrder(data.order);
+        }
+        alert(data.error || "取消订单失败，请稍后重试");
+      } finally {
+        setCancellingOrderNo((prev) => (prev === orderNo ? null : prev));
+      }
+    },
+    [orders, upsertOrder, handleRemoveOrderLocally]
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f5f7f3]">
       <TopNav
@@ -495,6 +583,8 @@ export default function HomePage() {
               setActiveOrderNo(null);
               setActivePaymentSession(null);
             }}
+            onCancelOrder={handleCancelOrder}
+            cancellingOrderNo={cancellingOrderNo}
             onConfirmPayment={handleConfirmPayment}
             onActivateOrder={handleActivateOrder}
             onCompleteCaptcha={handleCompleteCaptcha}
@@ -508,6 +598,9 @@ export default function HomePage() {
               setActiveOrderNo(orderNo);
               setActiveTab("subscribe");
             }}
+            onCancelOrder={handleCancelOrder}
+            onRemoveOrder={handleRemoveOrderLocally}
+            cancellingOrderNo={cancellingOrderNo}
             onRefreshOrder={(orderNo) => syncSingleOrder(orderNo, true)}
             onSearchRemoteOrder={handleSearchRemoteOrder}
             onCompleteCaptcha={handleCompleteCaptcha}

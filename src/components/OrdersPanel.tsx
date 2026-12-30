@@ -10,6 +10,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import {
@@ -21,6 +22,9 @@ import {
 interface OrdersPanelProps {
   orders: SubscriptionOrder[];
   onResumePayment: (orderNo: string) => void;
+  onCancelOrder: (orderNo: string) => Promise<void>;
+  onRemoveOrder?: (orderNo: string) => void;
+  cancellingOrderNo?: string | null;
   onRefreshOrder: (orderNo: string) => Promise<void>;
   onSearchRemoteOrder: (query: string) => Promise<void>;
   onCompleteCaptcha: (orderNo: string, url: string) => Promise<void>;
@@ -74,6 +78,11 @@ const STATUS_STYLE: Record<
     className: "bg-red-50 text-red-700",
     icon: XCircle,
   },
+  cancelled: {
+    label: "已取消",
+    className: "bg-neutral-100 text-neutral-400",
+    icon: XCircle,
+  },
 };
 
 const SERVICE_LABEL: Record<ServiceCode, string> = {
@@ -86,6 +95,9 @@ const SERVICE_LABEL: Record<ServiceCode, string> = {
 export function OrdersPanel({
   orders,
   onResumePayment,
+  onCancelOrder,
+  onRemoveOrder,
+  cancellingOrderNo,
   onRefreshOrder,
   onSearchRemoteOrder,
   onCompleteCaptcha,
@@ -303,15 +315,52 @@ export function OrdersPanel({
 
                 {order.status === "pending_payment" && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dfe5dc] bg-white px-3.5 py-2.5 text-xs text-neutral-700">
-                    <span>该订单尚未完成支付，支付完成后将立即自动开通。</span>
-                    <button
-                      type="button"
-                      onClick={() => onResumePayment(order.orderNo)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#141915] px-3 py-1.5 font-semibold text-white transition hover:bg-neutral-800"
-                    >
-                      <CreditCard className="h-3.5 w-3.5" />
-                      <span>继续支付</span>
-                    </button>
+                    <span>
+                      该订单尚未完成支付；若无需继续付款可直接取消，不影响重新下单。
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={cancellingOrderNo === order.orderNo}
+                        onClick={() => void onCancelOrder(order.orderNo)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#d8dfd5] bg-white px-3 py-1.5 font-medium text-neutral-600 transition hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                      >
+                        {cancellingOrderNo === order.orderNo ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {cancellingOrderNo === order.orderNo
+                            ? "取消中…"
+                            : "取消订单"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onResumePayment(order.orderNo)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#141915] px-3 py-1.5 font-semibold text-white transition hover:bg-neutral-800"
+                      >
+                        <CreditCard className="h-3.5 w-3.5" />
+                        <span>继续支付</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {order.status === "cancelled" && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-neutral-50 px-3.5 py-2 text-xs text-neutral-500">
+                    <span>该未支付订单已取消，您可随时在首页重新选择套餐下单。</span>
+                    {onRemoveOrder && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveOrder(order.orderNo)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-neutral-500 transition hover:bg-neutral-200/70 hover:text-neutral-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>移除记录</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
