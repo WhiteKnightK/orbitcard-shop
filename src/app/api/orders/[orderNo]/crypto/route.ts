@@ -1,18 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
+import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import {
   createOrFetchCryptoCheckout,
   isCryptoPaymentReady,
+  submitCryptoOrderTransaction,
 } from "@/lib/crypto-pay";
-import { getStoredOrder, toPublicOrder } from "@/lib/order-store";
+import { fulfillPaidOrder } from "@/lib/fulfillment";
+import {
+  claimOrderPaymentTransition,
+  getStoredOrder,
+  toPublicOrder,
+} from "@/lib/order-store";
+import { notifyPaymentReceived } from "@/lib/pushplus";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-// 【功能】为待支付订单创建或幂等获取多链 USDT/USDC 收款地址与二维码
+// 【功能】创建加密支付会话，或接收前端钱包广播的 txHash 立即触发链上回执核验与订单放行
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ orderNo: string }> }
 ) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit("crypto_qr_create", ip, 10, 5 * 60_000);
+  const rl = checkRateLimit("crypto_session_action", ip, 25, 5 * 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `请求过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
@@ -33,13 +41,68 @@ export async function POST(
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
+
+    const body = (await request.json().catch(() => ({}))) as {
+      chainId?: number;
+      txHash?: string;
+    };
+
+    if (
+      typeof body.chainId === "number" &&
+      body.chainId > 0 &&
+      typeof body.txHash === "string" &&
+      /^0x[0-9a-fA-F]{64}$/.test(body.txHash.trim())
+    ) {
+      const verifiedSession = await submitCryptoOrderTransaction(
+        orderNo,
+        body.chainId,
+        body.txHash.trim()
+      );
+      if (verifiedSession.status === "paid" && existing.status === "pending_payment") {
+        const claimed = claimOrderPaymentTransition(orderNo);
+        const fulfilled = await fulfillPaidOrder(orderNo);
+        if (claimed) {
+          recordAnalyticsEvent({
+            visitorId: "crypto_wallet_tx",
+            eventType: "order_paid",
+            serviceCode: fulfilled.order.serviceCode,
+            planType: fulfilled.order.planType,
+            planName: fulfilled.order.planName,
+            paymentRegion: fulfilled.order.paymentRegion,
+            amountCny: fulfilled.order.amountCny,
+            paymentMethod: fulfilled.order.paymentMethod,
+            path: "/pay/crypto",
+          });
+          const latest = getStoredOrder(orderNo) ?? existing;
+          notifyPaymentReceived({
+            orderNo: latest.orderNo,
+            planName: latest.planName,
+            paymentRegion: latest.paymentRegion,
+            amountCny: latest.amountCny,
+            paymentMethod: latest.paymentMethod,
+            redeemCode: latest.redeemCode,
+            targetEmail: latest.targetEmail,
+          });
+        }
+      }
+      const latestOrder = getStoredOrder(orderNo) ?? existing;
+      return NextResponse.json(
+        { ...verifiedSession, order: toPublicOrder(latestOrder) },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     if (existing.status !== "pending_payment") {
+      const snap = await createOrFetchCryptoCheckout(
+        toPublicOrder(existing),
+        "GET"
+      ).catch(() => null);
       return NextResponse.json(
         {
-          error: "Order is no longer awaiting payment",
+          ...(snap ?? {}),
           order: toPublicOrder(existing),
         },
-        { status: 409 }
+        { headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -47,31 +110,32 @@ export async function POST(
       toPublicOrder(existing),
       "POST"
     );
-    return NextResponse.json(session, {
-      headers: { "Cache-Control": "no-store" },
-    });
+    return NextResponse.json(
+      { ...session, order: toPublicOrder(existing) },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return NextResponse.json(
       {
         error:
           err instanceof Error
             ? err.message
-            : "获取加密货币收款码失败，请稍后重试",
+            : "初始化加密货币支付会话失败，请稍后重试",
       },
       { status: 502 }
     );
   }
 }
 
-// 【功能】实时轮询单笔订单的链上转账检测状态与区块确认进度
+// 【功能】实时轮询单笔订单的链上区块确认进度与订单状态
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ orderNo: string }> }
 ) {
   const rl = checkRateLimit(
-    "crypto_qr_poll",
+    "crypto_session_poll",
     getClientIp(request),
-    30,
+    40,
     60_000
   );
   if (!rl.allowed) {
@@ -92,9 +156,38 @@ export async function GET(
       toPublicOrder(existing),
       "GET"
     );
-    return NextResponse.json(session, {
-      headers: { "Cache-Control": "no-store" },
-    });
+    if (session.status === "paid" && existing.status === "pending_payment") {
+      const claimed = claimOrderPaymentTransition(orderNo);
+      const fulfilled = await fulfillPaidOrder(orderNo);
+      if (claimed) {
+        recordAnalyticsEvent({
+          visitorId: "crypto_wallet_poll",
+          eventType: "order_paid",
+          serviceCode: fulfilled.order.serviceCode,
+          planType: fulfilled.order.planType,
+          planName: fulfilled.order.planName,
+          paymentRegion: fulfilled.order.paymentRegion,
+          amountCny: fulfilled.order.amountCny,
+          paymentMethod: fulfilled.order.paymentMethod,
+          path: "/pay/crypto",
+        });
+        const latest = getStoredOrder(orderNo) ?? existing;
+        notifyPaymentReceived({
+          orderNo: latest.orderNo,
+          planName: latest.planName,
+          paymentRegion: latest.paymentRegion,
+          amountCny: latest.amountCny,
+          paymentMethod: latest.paymentMethod,
+          redeemCode: latest.redeemCode,
+          targetEmail: latest.targetEmail,
+        });
+      }
+    }
+    const latestOrder = getStoredOrder(orderNo) ?? existing;
+    return NextResponse.json(
+      { ...session, order: toPublicOrder(latestOrder) },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return NextResponse.json(
       {

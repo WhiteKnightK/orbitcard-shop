@@ -162,7 +162,7 @@ export function SubscribeWorkbench({
         detectedToken?: string;
         txHash?: string;
         explorerUrl?: string;
-        qrcodeDataUrl: string;
+        qrcodeDataUrl?: string;
         networks: Array<{
           chain_id: number;
           id: string;
@@ -433,7 +433,7 @@ export function SubscribeWorkbench({
           error?: string;
         };
         if (cancelled) return;
-        if (!res.ok || data.error || !data.depositAddress || !data.qrcodeDataUrl) {
+        if (!res.ok || data.error || !data.depositAddress) {
           if (isInitial) {
             setCryptoQrError(data.error || "加密货币通道暂不可用");
           }
@@ -453,7 +453,7 @@ export function SubscribeWorkbench({
             detectedToken: data.detectedToken,
             txHash: data.txHash,
             explorerUrl: data.explorerUrl,
-            qrcodeDataUrl: data.qrcodeDataUrl!,
+            qrcodeDataUrl: data.qrcodeDataUrl,
             networks: Array.isArray(data.networks) ? data.networks : [],
           },
         }));
@@ -1676,101 +1676,108 @@ export function SubscribeWorkbench({
                       )}
 
                       {epayChannel === "crypto" ? (
-                        <div className="space-y-2.5">
-                          <div className="relative mx-auto flex min-h-[212px] w-56 flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#dce4d9] bg-white p-3">
-                            {loadingCryptoQr ? (
-                              <div className="flex flex-col items-center gap-2 text-xs text-neutral-500">
-                                <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
-                                <span>正在分配链上收款地址…</span>
-                              </div>
-                            ) : currentCryptoSession?.qrcodeDataUrl ? (
-                              <>
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={currentCryptoSession.qrcodeDataUrl}
-                                  alt="EVM USDT/USDC 收款二维码"
-                                  className="h-44 w-44 rounded-lg"
-                                />
-                                <div className="mt-1.5 text-[11px] font-semibold text-emerald-700">
-                                  支持 USDT / USDC 任意启用 EVM 链转入
+                        <div className="space-y-3 pt-1">
+                          <div className="rounded-2xl border border-[#dce4d9] bg-white p-4 text-left">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5">
+                                <span className="flex items-center -space-x-1.5">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src="/brand/payout/usdc.svg"
+                                    width={22}
+                                    height={22}
+                                    alt="USDC"
+                                    className="size-5.5 rounded-full ring-2 ring-white"
+                                  />
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src="/brand/payout/usdt.svg"
+                                    width={22}
+                                    height={22}
+                                    alt="USDT"
+                                    className="size-5.5 rounded-full ring-2 ring-white"
+                                  />
+                                </span>
+                                <div>
+                                  <div className="text-xs font-semibold text-[#141915]">
+                                    Web3 钱包直连支付（USDT / USDC）
+                                  </div>
+                                  <div className="text-[11px] text-neutral-500">
+                                    支持 8 条 EVM 主网 · 免代币 Approve 授权
+                                  </div>
                                 </div>
-                              </>
-                            ) : (
-                              <div className="px-2 text-center text-[11px] text-neutral-600">
-                                {cryptoQrError || "正在加载收款地址…"}
                               </div>
-                            )}
+                              <span className="flex shrink-0 items-center">
+                                <span className="relative z-30 flex size-6 items-center justify-center overflow-hidden rounded-full bg-[#fffaf5] ring-2 ring-white">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src="/brand/wallets/metamask-fox.svg"
+                                    width={15}
+                                    height={14}
+                                    alt=""
+                                  />
+                                </span>
+                                <span className="relative z-20 -ml-2 flex size-6 overflow-hidden rounded-full ring-2 ring-white">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src="/brand/wallets/okx.svg"
+                                    width={24}
+                                    height={24}
+                                    alt=""
+                                  />
+                                </span>
+                                <span className="relative z-10 -ml-2 flex size-6 overflow-hidden rounded-full ring-2 ring-white">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src="/brand/wallets/binance.svg"
+                                    width={24}
+                                    height={24}
+                                    alt=""
+                                  />
+                                </span>
+                              </span>
+                            </div>
+
+                            <div className="mt-3 flex flex-wrap gap-1.5">
+                              {[
+                                { id: "base", label: "Base", icon: "/brand/payout/base.svg" },
+                                { id: "arbitrum", label: "Arbitrum", icon: "/brand/payout/arbitrum.svg" },
+                                { id: "bsc", label: "BNB Chain", icon: "/brand/wallets/binance.svg" },
+                                { id: "polygon", label: "Polygon", icon: "/brand/payout/polygon.svg" },
+                                { id: "optimism", label: "Optimism", icon: "/brand/payout/optimism.svg" },
+                                { id: "ethereum", label: "Ethereum", icon: "/brand/payout/ethereum.svg" },
+                              ].map((c) => (
+                                <span
+                                  key={c.id}
+                                  className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[10px] font-medium text-neutral-700"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={c.icon}
+                                    width={12}
+                                    height={12}
+                                    alt=""
+                                    className="size-3 rounded-full object-contain"
+                                  />
+                                  <span>{c.label}</span>
+                                </span>
+                              ))}
+                            </div>
                           </div>
 
-                          {currentCryptoSession && (
-                            <div className="space-y-2 text-left">
-                              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#dce4d9] bg-white px-3 py-2">
-                                <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-[#141915]">
-                                  {currentCryptoSession.depositAddress}
-                                </code>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await navigator.clipboard.writeText(
-                                        currentCryptoSession.depositAddress
-                                      );
-                                      setCopiedCryptoAddr(true);
-                                      setTimeout(
-                                        () => setCopiedCryptoAddr(false),
-                                        1800
-                                      );
-                                    } catch {
-                                    }
-                                  }}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#141915] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-neutral-800"
-                                >
-                                  {copiedCryptoAddr ? (
-                                    <Check className="h-3 w-3 text-emerald-400" />
-                                  ) : (
-                                    <Copy className="h-3 w-3" />
-                                  )}
-                                  <span>
-                                    {copiedCryptoAddr ? "已复制" : "复制地址"}
-                                  </span>
-                                </button>
-                              </div>
+                          <a
+                            href={`/pay/crypto?orderNo=${encodeURIComponent(
+                              activeOrder.orderNo
+                            )}`}
+                            className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#141915] px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-neutral-800"
+                          >
+                            <span>前往加密收银台连接钱包支付</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
 
-                              <div className="flex flex-wrap justify-center gap-1.5">
-                                {currentCryptoSession.networks.map((net) => (
-                                  <span
-                                    key={net.id}
-                                    className="rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-0.5 text-[10px] font-medium text-emerald-800"
-                                  >
-                                    {net.name}
-                                  </span>
-                                ))}
-                              </div>
-
-                              {currentCryptoSession.status === "confirming" && (
-                                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-center text-[11px] font-medium text-emerald-800">
-                                  已检测到链上转账（
-                                  {currentCryptoSession.detectedToken || "USDT"}
-                                  ），区块确认中（
-                                  {currentCryptoSession.confirmations}/
-                                  {currentCryptoSession.requiredConfirmations}
-                                  ）…
-                                </div>
-                              )}
-
-                              <p className="text-center text-[11px] leading-relaxed text-neutral-500">
-                                可直接用币安 / OKX / 任意钱包通过上方任一{" "}
-                                <span className="font-semibold text-[#141915]">
-                                  0x EVM 网络
-                                </span>{" "}
-                                转入{" "}
-                                <span className="font-semibold text-[#141915]">
-                                  {currentCryptoSession.payAmountUsd} USDT 或 USDC
-                                </span>
-                                （切勿走 TRC20 / Solana），链上确认后页面自动跳转下一步。
-                              </p>
-                            </div>
-                          )}
+                          <p className="text-center text-[11px] text-neutral-500">
+                            下一页选择代币与网络后直接在 OKX / MetaMask 等钱包弹窗确认付款，本站不接触私钥。
+                          </p>
                         </div>
                       ) : (
                         <>

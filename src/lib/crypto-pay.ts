@@ -1,5 +1,4 @@
 import crypto from "crypto";
-import QRCode from "qrcode";
 import { SubscriptionOrder } from "@/types/subscription";
 
 export interface CryptoNetworkToken {
@@ -50,12 +49,12 @@ export interface CryptoCheckoutSession {
   status: string;
   confirmations: number;
   requiredConfirmations: number;
+  detectedChainId?: number;
   detectedNetwork?: string;
   detectedToken?: string;
   txHash?: string;
   explorerUrl?: string;
   expiresAt: number;
-  qrcodeDataUrl: string;
   networks: CryptoNetworkSpec[];
 }
 
@@ -184,11 +183,6 @@ export async function createOrFetchCryptoCheckout(
     }
 
     const gwOrder = payload.order;
-    const qrcodeDataUrl = await QRCode.toDataURL(gwOrder.deposit_address, {
-      width: 240,
-      margin: 2,
-      color: { dark: "#141915", light: "#ffffff" },
-    });
 
     return {
       orderNo: order.orderNo,
@@ -199,12 +193,72 @@ export async function createOrFetchCryptoCheckout(
       status: gwOrder.status,
       confirmations: gwOrder.confirmations ?? 0,
       requiredConfirmations: gwOrder.required_confirmations ?? 0,
+      detectedChainId: gwOrder.detected_chain_id || undefined,
       detectedNetwork: gwOrder.detected_network || undefined,
       detectedToken: gwOrder.detected_token || undefined,
       txHash: gwOrder.tx_hash || undefined,
       explorerUrl: gwOrder.explorer_url || undefined,
       expiresAt: gwOrder.expires_at,
-      qrcodeDataUrl,
+      networks: Array.isArray(payload.networks) ? payload.networks : [],
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 【功能】将前端钱包广播成功的 tx_hash 提交给 evm-crypto-hook 立即拉取链上回执验真
+export async function submitCryptoOrderTransaction(
+  orderNo: string,
+  chainId: number,
+  txHash: string
+): Promise<CryptoCheckoutSession> {
+  const { apiUrl, apiKey } = getCryptoEnvConfig();
+  if (!apiUrl || !apiKey) {
+    throw new Error("Crypto payment gateway is not configured");
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const res = await fetch(
+      `${apiUrl}/api/v1/orders/${encodeURIComponent(orderNo)}/submit-tx`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Api-Key": apiKey,
+        },
+        body: JSON.stringify({
+          chain_id: chainId,
+          tx_hash: txHash.trim(),
+        }),
+        signal: controller.signal,
+        cache: "no-store",
+      }
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      order?: CryptoGatewayOrder;
+      networks?: CryptoNetworkSpec[];
+      error?: string;
+    };
+    if (!res.ok || !payload.order) {
+      throw new Error(payload.error || "Failed to verify crypto transaction");
+    }
+    const gwOrder = payload.order;
+    return {
+      orderNo,
+      mode: gwOrder.mode,
+      depositAddress: gwOrder.deposit_address,
+      baseAmountUsd: gwOrder.base_amount_usd,
+      payAmountUsd: gwOrder.pay_amount_usd,
+      status: gwOrder.status,
+      confirmations: gwOrder.confirmations ?? 0,
+      requiredConfirmations: gwOrder.required_confirmations ?? 0,
+      detectedChainId: gwOrder.detected_chain_id || undefined,
+      detectedNetwork: gwOrder.detected_network || undefined,
+      detectedToken: gwOrder.detected_token || undefined,
+      txHash: gwOrder.tx_hash || undefined,
+      explorerUrl: gwOrder.explorer_url || undefined,
+      expiresAt: gwOrder.expires_at,
       networks: Array.isArray(payload.networks) ? payload.networks : [],
     };
   } finally {
