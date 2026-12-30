@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest, unauthorizedAdminResponse } from "@/lib/admin-auth";
+import { markHumanAdminTakeover } from "@/lib/ai-support";
 import {
   addSupportMessage,
   countUnreadSupportMessages,
@@ -18,6 +19,7 @@ export async function GET(request: NextRequest) {
   const sessionId = searchParams.get("sessionId")?.trim();
 
   if (sessionId) {
+    markHumanAdminTakeover(sessionId);
     markSessionReadByAdmin(sessionId);
     const messages = listSessionMessages(sessionId);
     return NextResponse.json(
@@ -62,6 +64,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    markHumanAdminTakeover(sessionId);
     markSessionReadByAdmin(sessionId);
     const message = addSupportMessage({
       sessionId,

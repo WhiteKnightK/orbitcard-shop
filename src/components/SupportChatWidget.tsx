@@ -8,6 +8,7 @@ import {
   MessageSquare,
   RotateCcw,
   Send,
+  Sparkles,
   X,
 } from "lucide-react";
 
@@ -31,13 +32,21 @@ interface SupportChatWidgetProps {
   latestOrderNo?: string;
   contacts?: SiteContactItem[];
   showMascot?: boolean;
+  aiEnabled?: boolean;
 }
 
-// 【功能】前台右下角 Apple iOS 风格免登录在线客服气泡窗（支持大肥鱼店长形象、找回码与 PushPlus 推送）
+const QUICK_QUESTIONS = [
+  "美区号能买¥108特惠区吗？",
+  "不用给密码具体怎么充？",
+  "正规卡吗？会不会封号？",
+];
+
+// 【功能】前台右下角 Apple iOS 风格免登录在线客服气泡窗（支持大肥鱼 AI 店长实时聊天、快捷提问与 PushPlus 推送）
 export function SupportChatWidget({
   latestOrderNo,
   contacts = [],
   showMascot = false,
+  aiEnabled = false,
 }: SupportChatWidgetProps) {
   const [open, setOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -46,6 +55,10 @@ export function SupportChatWidget({
   const [unreadCount, setUnreadCount] = useState(0);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [pendingVisitorText, setPendingVisitorText] = useState<string | null>(
+    null
+  );
+  const [errorHint, setErrorHint] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const [recoverOpen, setRecoverOpen] = useState(false);
   const [recoverCode, setRecoverCode] = useState("");
@@ -85,22 +98,26 @@ export function SupportChatWidget({
   useEffect(() => {
     void fetchMessages(open);
     const timer = setInterval(() => {
-      void fetchMessages(open);
+      if (!sending) {
+        void fetchMessages(open);
+      }
     }, 5_000);
     return () => clearInterval(timer);
-  }, [open, fetchMessages]);
+  }, [open, sending, fetchMessages]);
 
   useEffect(() => {
     if (open) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [open, messages.length]);
+  }, [open, messages.length, pendingVisitorText]);
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = input.trim();
+  const sendText = async (rawText: string) => {
+    const text = rawText.trim();
     if (!text || sending) return;
     setSending(true);
+    setErrorHint(null);
+    setInput("");
+    setPendingVisitorText(text);
     try {
       const res = await fetch("/api/support/messages", {
         method: "POST",
@@ -110,21 +127,37 @@ export function SupportChatWidget({
           orderNo: latestOrderNo,
         }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          message?: SupportMsg;
-          recoveryToken?: string;
-        };
-        if (data.recoveryToken) setRecoveryToken(data.recoveryToken);
-        if (data.message) {
-          setSessionId(data.message.sessionId);
-          setMessages((prev) => [...prev, data.message!]);
-        }
-        setInput("");
+      const data = (await res.json().catch(() => ({}))) as {
+        message?: SupportMsg;
+        aiReply?: SupportMsg | null;
+        recoveryToken?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setErrorHint(data.error || "发送失败，请稍后再试");
+        setInput(text);
+        return;
+      }
+      if (data.recoveryToken) setRecoveryToken(data.recoveryToken);
+      if (data.message) {
+        setSessionId(data.message.sessionId);
+        setMessages((prev) => {
+          const next = [...prev, data.message!];
+          if (data.aiReply) {
+            next.push(data.aiReply);
+          }
+          return next;
+        });
       }
     } finally {
+      setPendingVisitorText(null);
       setSending(false);
     }
+  };
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendText(input);
   };
 
   const handleRecoverSession = async (e: React.FormEvent) => {
@@ -139,14 +172,14 @@ export function SupportChatWidget({
   return (
     <div className="fixed right-5 bottom-5 z-40">
       {open && (
-        <div className="ios-sheet mb-3 flex h-[480px] w-[345px] flex-col overflow-hidden rounded-[28px] sm:w-[380px]">
+        <div className="ios-sheet mb-3 flex h-[495px] w-[348px] flex-col overflow-hidden rounded-[28px] sm:w-[386px]">
           <div className="ios-glass-bar flex items-center justify-between border-b border-[var(--ios-border)] px-4 py-3">
             <div className="flex items-center gap-2.5">
               {showMascot ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src="/brand/dafeiyu-avatar.webp"
-                  alt="大肥鱼客服"
+                  alt="大肥鱼店长"
                   className="h-9 w-9 rounded-full object-cover ring-1 ring-black/8"
                 />
               ) : (
@@ -156,11 +189,19 @@ export function SupportChatWidget({
               )}
               <div>
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ios-fg)]">
-                  <span>{showMascot ? "大肥鱼在线客服" : "平台在线客服"}</span>
+                  <span>{showMascot ? "店长 · 大肥鱼" : "平台在线客服"}</span>
                   <span className="h-2 w-2 rounded-full bg-[var(--ios-green)]" />
+                  {aiEnabled && (
+                    <span className="v-badge-sage inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.2 text-[9.5px] font-semibold">
+                      <Sparkles className="h-2.5 w-2.5" />
+                      <span>秒回在线</span>
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-[var(--ios-fg-secondary)]">
-                  留言实时推送至店主手机，无需注册
+                  {showMascot && aiEnabled
+                    ? "可随时找大肥鱼闲聊或问代充，消息同步推后台"
+                    : "留言实时推送至店主手机，无需注册"}
                 </div>
               </div>
             </div>
@@ -260,48 +301,90 @@ export function SupportChatWidget({
           </div>
 
           <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5 text-xs">
-            {messages.length === 0 ? (
-              <div className="ios-cell flex items-center gap-3 rounded-[20px] p-3.5 text-[var(--ios-fg-secondary)]">
-                {showMascot && (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src="/brand/dafeiyu-mascot.webp"
-                    alt="大肥鱼"
-                    className="h-14 w-14 shrink-0 object-contain"
-                  />
-                )}
-                <span className="leading-relaxed">
-                  {showMascot
-                    ? "你好呀～我是店长大肥鱼！有充值问题、卡密咨询或需要协助，直接在这里发消息就行，手机会实时收到推送回复你哦～"
-                    : "你好！有充值问题、卡密咨询或需要协助，直接在这里发消息即可，店主手机会实时收到推送并回复你。"}
-                </span>
+            {messages.length === 0 && !pendingVisitorText && (
+              <div className="space-y-2.5">
+                <div className="ios-cell flex items-center gap-3 rounded-[20px] p-3.5 text-[var(--ios-fg-secondary)]">
+                  {showMascot && (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src="/brand/dafeiyu-mascot.webp"
+                      alt="大肥鱼"
+                      className="h-14 w-14 shrink-0 object-contain"
+                    />
+                  )}
+                  <span className="leading-relaxed">
+                    {showMascot
+                      ? "嗨～我是值班店长大肥鱼！不管你想问选哪个区最便宜、怎么拿充值凭证，还是单纯找我唠嗑，直接发消息我就秒回你～"
+                      : "你好！有充值问题、卡密咨询或需要协助，直接在这里发消息即可，客服会第一时间为你解答。"}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {QUICK_QUESTIONS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={sending}
+                      onClick={() => void sendText(q)}
+                      className="ios-cell rounded-full px-3 py-1.5 text-[11px] font-medium text-[var(--ios-accent)] transition hover:border-[var(--ios-border-strong)]"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
               </div>
-            ) : (
-              messages.map((msg) => {
-                const isVisitor = msg.sender === "visitor";
-                return (
+            )}
+
+            {messages.map((msg) => {
+              const isVisitor = msg.sender === "visitor";
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${
+                    isVisitor ? "items-end" : "items-start"
+                  }`}
+                >
                   <div
-                    key={msg.id}
-                    className={`flex flex-col ${
-                      isVisitor ? "items-end" : "items-start"
+                    className={`max-w-[84%] rounded-[18px] px-3.5 py-2 leading-relaxed whitespace-pre-wrap ${
+                      isVisitor
+                        ? "v-pill-primary"
+                        : "ios-cell text-[var(--ios-fg)]"
                     }`}
                   >
-                    <div
-                      className={`max-w-[82%] rounded-[18px] px-3.5 py-2 leading-relaxed whitespace-pre-wrap ${
-                        isVisitor
-                          ? "v-pill-primary"
-                          : "ios-cell text-[var(--ios-fg)]"
-                      }`}
-                    >
-                      {msg.content}
-                    </div>
-                    <span className="mt-1 px-1 text-[10px] text-[var(--ios-fg-tertiary)]">
-                      {isVisitor ? "我" : showMascot ? "大肥鱼客服" : "客服"} ·{" "}
-                      {msg.createdAt.slice(11, 16)}
-                    </span>
+                    {msg.content}
                   </div>
-                );
-              })
+                  <span className="mt-1 px-1 text-[10px] text-[var(--ios-fg-tertiary)]">
+                    {isVisitor ? "我" : showMascot ? "大肥鱼" : "客服"} ·{" "}
+                    {msg.createdAt.slice(11, 16)}
+                  </span>
+                </div>
+              );
+            })}
+
+            {pendingVisitorText && (
+              <>
+                <div className="flex flex-col items-end">
+                  <div className="v-pill-primary max-w-[84%] rounded-[18px] px-3.5 py-2 leading-relaxed whitespace-pre-wrap">
+                    {pendingVisitorText}
+                  </div>
+                </div>
+                {aiEnabled && (
+                  <div className="flex items-center gap-2">
+                    <div className="ios-cell inline-flex items-center gap-1.5 rounded-[18px] px-3.5 py-2 text-[11px] text-[var(--ios-fg-secondary)]">
+                      <Loader2 className="h-3 w-3 animate-spin text-[var(--ios-accent)]" />
+                      <span>
+                        {showMascot ? "大肥鱼正在敲字回复…" : "客服正在输入…"}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {errorHint && (
+              <div className="rounded-[14px] border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-500">
+                {errorHint}
+              </div>
             )}
             <div ref={bottomRef} />
           </div>
@@ -314,7 +397,9 @@ export function SupportChatWidget({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="输入问题，按回车发送…"
+              placeholder={
+                showMascot ? "跟大肥鱼聊聊或问怎么充值…" : "输入问题，按回车发送…"
+              }
               className="ios-admin-input min-w-0 flex-1 rounded-full px-3.5 py-2 text-xs"
             />
             <button
@@ -347,7 +432,13 @@ export function SupportChatWidget({
         ) : (
           <MessageSquare className="ml-1 h-3.5 w-3.5" />
         )}
-        <span>{showMascot ? "大肥鱼客服" : "在线客服"}</span>
+        <span>
+          {showMascot
+            ? aiEnabled
+              ? "找大肥鱼聊聊"
+              : "大肥鱼客服"
+            : "在线客服"}
+        </span>
         {unreadCount > 0 && (
           <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#34c759] px-1 text-[10px] font-bold text-white">
             {unreadCount}

@@ -139,6 +139,7 @@ export default function HomePage() {
     "alipay",
   ]);
   const [cryptoConfigured, setCryptoConfigured] = useState<boolean>(false);
+  const [aiSupportEnabled, setAiSupportEnabled] = useState<boolean>(false);
   const [siteAllowMockPayment, setSiteAllowMockPayment] =
     useState<boolean>(false);
   const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
@@ -201,6 +202,7 @@ export default function HomePage() {
           epayConfigured?: boolean;
           epayChannels?: Array<"alipay" | "wxpay">;
           cryptoConfigured?: boolean;
+          aiSupportEnabled?: boolean;
           allowMockPayment?: boolean;
         }) => {
           if (data.branding && typeof data.branding === "object") {
@@ -252,6 +254,9 @@ export default function HomePage() {
           }
           if (typeof data.cryptoConfigured === "boolean") {
             setCryptoConfigured(data.cryptoConfigured);
+          }
+          if (typeof data.aiSupportEnabled === "boolean") {
+            setAiSupportEnabled(data.aiSupportEnabled);
           }
           if (typeof data.allowMockPayment === "boolean") {
             setSiteAllowMockPayment(data.allowMockPayment);
@@ -794,7 +799,10 @@ export default function HomePage() {
       <SupportChatWidget
         latestOrderNo={orders[0]?.orderNo}
         contacts={siteContacts}
-        showMascot={theme === "dafeiyu"}
+        showMascot={
+          theme === "dafeiyu" || Boolean(siteBranding.mascotUrl?.trim())
+        }
+        aiEnabled={aiSupportEnabled}
       />
     </div>
   );

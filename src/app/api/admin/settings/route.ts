@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminRequest, unauthorizedAdminResponse } from "@/lib/admin-auth";
 import {
+  AiSupportConfig,
+  getMaskedAiSupportConfig,
+  saveAiSupportConfig,
+} from "@/lib/ai-support";
+import {
   getAdminCryptoConfig,
   updateAdminCryptoConfig,
 } from "@/lib/crypto-pay";
@@ -52,6 +57,7 @@ export async function GET(request: NextRequest) {
       fixedQrCodes: getFixedQrCodes(),
       contacts: getSiteContacts(),
       branding: getSiteBrandingConfig(),
+      aiSupport: getMaskedAiSupportConfig(),
       payment: {
         provider: getMaskedEpayConfig().configured
           ? "epay"
@@ -96,6 +102,7 @@ export async function PATCH(request: NextRequest) {
       fixedQrCodes?: FixedQrCodeItem[];
       contacts?: SiteContactItem[];
       branding?: Partial<SiteBrandingConfig>;
+      aiSupport?: Partial<AiSupportConfig>;
     };
 
     let fxRate = getEffectiveFxRate();
@@ -136,6 +143,11 @@ export async function PATCH(request: NextRequest) {
       branding = saveSiteBrandingConfig(body.branding);
     }
 
+    let aiSupport = getMaskedAiSupportConfig();
+    if (body.aiSupport && typeof body.aiSupport === "object") {
+      aiSupport = saveAiSupportConfig(body.aiSupport);
+    }
+
     return NextResponse.json({
       fxRate,
       priceOverrides,
@@ -145,6 +157,7 @@ export async function PATCH(request: NextRequest) {
       fixedQrCodes,
       contacts,
       branding,
+      aiSupport,
     });
   } catch (err) {
     return NextResponse.json(

@@ -1,5 +1,10 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import {
+  generateAiSupportReply,
+  getAiSupportConfig,
+  isHumanTakeoverActive,
+} from "@/lib/ai-support";
 import { getInternalHmacSecret } from "@/lib/db";
 import { notifySupportVisitorMessage } from "@/lib/pushplus";
 import {
@@ -7,10 +12,12 @@ import {
   getClientIp,
   parseJsonObject,
 } from "@/lib/rate-limit";
+import { getSiteBrandingConfig } from "@/lib/site-config-store";
 import {
   addSupportMessage,
   listSessionMessages,
   markSessionReadByVisitor,
+  SupportMessageRecord,
 } from "@/lib/support-store";
 
 const SUPPORT_COOKIE_NAME = "orbit_support_token";
@@ -125,14 +132,14 @@ export async function GET(request: NextRequest) {
 // 【功能】访客在平台客服发送消息并节流触发 PushPlus 推送通知（防会话伪造与微信轰炸）
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
-  const rlShort = checkRateLimit("support_msg_min", ip, 4, 60_000);
+  const rlShort = checkRateLimit("support_msg_min", ip, 8, 60_000);
   if (!rlShort.allowed) {
     return NextResponse.json(
       { error: `发送消息过快，请 ${rlShort.retryAfterSec} 秒后再试` },
       { status: 429 }
     );
   }
-  const rlHour = checkRateLimit("support_msg_hour", ip, 20, 60 * 60_000);
+  const rlHour = checkRateLimit("support_msg_hour", ip, 45, 60 * 60_000);
   if (!rlHour.allowed) {
     return NextResponse.json(
       { error: "当前咨询消息较多，请稍后再试或直接添加页面底部平台客服" },
@@ -177,6 +184,43 @@ export async function POST(request: NextRequest) {
     orderNo,
   });
 
+  let aiReply: SupportMessageRecord | null = null;
+  const aiCfg = getAiSupportConfig();
+  if (aiCfg.enabled && !isHumanTakeoverActive(sessionId)) {
+    const aiIpOk = checkRateLimit("support_ai_ip", ip, 10, 5 * 60_000);
+    const aiSessOk = checkRateLimit(
+      "support_ai_sess",
+      sessionId,
+      15,
+      10 * 60_000
+    );
+    const aiGlobalOk = checkRateLimit(
+      "support_ai_global",
+      "all",
+      60,
+      5 * 60_000
+    );
+    if (aiIpOk.allowed && aiSessOk.allowed && aiGlobalOk.allowed) {
+      const history = listSessionMessages(sessionId);
+      const branding = getSiteBrandingConfig();
+      const replyText = await generateAiSupportReply({
+        history,
+        latestVisitorContent: content,
+        orderNo,
+        brandName: branding.brandName,
+      });
+      if (replyText) {
+        aiReply = addSupportMessage({
+          sessionId,
+          sender: "admin",
+          content: replyText,
+          orderNo,
+        });
+        markSessionReadByVisitor(sessionId);
+      }
+    }
+  }
+
   const pushSessionGate = checkRateLimit(
     "pushplus_support_session",
     sessionId,
@@ -192,13 +236,15 @@ export async function POST(request: NextRequest) {
   if (pushSessionGate.allowed && pushGlobalGate.allowed) {
     notifySupportVisitorMessage({
       sessionId,
-      content: message.content,
+      content: aiReply
+        ? `${message.content}\n\n[AI店长已自动回复]：${aiReply.content}`
+        : message.content,
       orderNo: message.orderNo,
     });
   }
 
   const res = NextResponse.json(
-    { message, recoveryToken: signedToken },
+    { message, aiReply, recoveryToken: signedToken },
     { status: 201 }
   );
   if (isNewSession) {

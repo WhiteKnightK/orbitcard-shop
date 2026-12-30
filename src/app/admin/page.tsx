@@ -26,6 +26,7 @@ import {
   Send,
   Settings,
   ShoppingBag,
+  Sparkles,
   Tags,
   Ticket,
   TrendingUp,
@@ -188,6 +189,16 @@ interface AdminSettingsPayload {
     defaultTheme: "obsidian" | "stone" | "emerald" | "dafeiyu";
     mascotUrl?: string;
     mascotGreeting?: string;
+  };
+  aiSupport?: {
+    enabled: boolean;
+    configured: boolean;
+    baseUrl: string;
+    hasKey: boolean;
+    maskedKey: string;
+    model: string;
+    personaPreset: "dafeiyu" | "professional";
+    customPersona: string;
   };
   payment: {
     provider: string;
@@ -458,6 +469,19 @@ export default function AdminPage() {
   const [savingBranding, setSavingBranding] = useState(false);
   const [brandingHint, setBrandingHint] = useState<string | null>(null);
 
+  const [aiEnabledDraft, setAiEnabledDraft] = useState(false);
+  const [aiBaseUrlDraft, setAiBaseUrlDraft] = useState(
+    "https://api.deepseek.com/v1"
+  );
+  const [aiApiKeyDraft, setAiApiKeyDraft] = useState("");
+  const [aiModelDraft, setAiModelDraft] = useState("deepseek-flash");
+  const [aiPersonaPresetDraft, setAiPersonaPresetDraft] = useState<
+    "dafeiyu" | "professional"
+  >("dafeiyu");
+  const [aiCustomPersonaDraft, setAiCustomPersonaDraft] = useState("");
+  const [savingAiSupport, setSavingAiSupport] = useState(false);
+  const [aiSupportHint, setAiSupportHint] = useState<string | null>(null);
+
   const [uiTheme, setUiTheme] = useState<UiThemePreset>("stone");
   const [liveBrandName, setLiveBrandName] = useState("");
   const [liveLogoUrl, setLiveLogoUrl] = useState("");
@@ -615,6 +639,19 @@ export default function AdminPage() {
           setDefaultThemeDraft(data.branding.defaultTheme || "stone");
           setLiveBrandName(data.branding.brandName || "");
           setLiveLogoUrl(data.branding.logoUrl || "");
+        }
+        if (data.aiSupport) {
+          setAiEnabledDraft(Boolean(data.aiSupport.enabled));
+          setAiBaseUrlDraft(
+            data.aiSupport.baseUrl || "https://api.deepseek.com/v1"
+          );
+          setAiModelDraft(data.aiSupport.model || "deepseek-flash");
+          setAiPersonaPresetDraft(
+            data.aiSupport.personaPreset === "professional"
+              ? "professional"
+              : "dafeiyu"
+          );
+          setAiCustomPersonaDraft(data.aiSupport.customPersona || "");
         }
         if (data.cryptoPay) {
           setCryptoTreasuryDraft(data.cryptoPay.treasuryAddress || "");
@@ -3104,6 +3141,176 @@ export default function AdminPage() {
                     className="v-pill-primary rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50"
                   >
                     {savingBranding ? "保存中…" : "保存全站主题设置"}
+                  </button>
+                </div>
+              </section>
+
+              {/* AI Shopkeeper Auto-Reply & Marketing Assistant Card */}
+              <section className="v-card rounded-[26px] p-5 lg:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
+                      <Sparkles className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-[var(--ios-fg)]">
+                        AI 店长自动回复与智能营销导购（内置大肥鱼人设 + 实时价格知识库）
+                      </h2>
+                      <p className="mt-0.5 text-[11px] text-[var(--ios-fg-secondary)]">
+                        兼容任意 OpenAI 格式接口；自动同步全站最新套餐价格解答选区/凭证/防封问题；真人在后台手动回复会话后自动暂停该会话 AI 抢答 30 分钟
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {aiSupportHint && (
+                      <span className="v-badge-ok rounded-full px-3 py-1 text-xs font-semibold">
+                        {aiSupportHint}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        settingsData.aiSupport?.enabled
+                          ? "v-badge-ok"
+                          : "v-surface-muted text-[var(--ios-fg-secondary)]"
+                      }`}
+                    >
+                      {settingsData.aiSupport?.enabled
+                        ? "AI 自动回复已开启"
+                        : "未开启"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                      内置店长人设预设
+                    </label>
+                    <select
+                      value={aiPersonaPresetDraft}
+                      onChange={(e) =>
+                        setAiPersonaPresetDraft(
+                          e.target.value as "dafeiyu" | "professional"
+                        )
+                      }
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 text-xs"
+                    >
+                      <option value="dafeiyu">
+                        大肥鱼店长人设（软萌机灵 + 代充导购）
+                      </option>
+                      <option value="professional">
+                        通用专业客服人设（开源中性默认）
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                      接口地址（HTTPS OpenAI Base URL）
+                    </label>
+                    <input
+                      type="text"
+                      value={aiBaseUrlDraft}
+                      onChange={(e) => setAiBaseUrlDraft(e.target.value)}
+                      placeholder="https://api.deepseek.com/v1"
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                      模型名称（Model）
+                    </label>
+                    <input
+                      type="text"
+                      value={aiModelDraft}
+                      onChange={(e) => setAiModelDraft(e.target.value)}
+                      placeholder="deepseek-flash 或 gpt-6.2-sol"
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                      API Key（留空保持已保存密钥）
+                    </label>
+                    <input
+                      type="password"
+                      value={aiApiKeyDraft}
+                      onChange={(e) => setAiApiKeyDraft(e.target.value)}
+                      placeholder={
+                        settingsData.aiSupport?.hasKey
+                          ? `已保存 (${settingsData.aiSupport.maskedKey})，留空不改`
+                          : "填入 sk-... 密钥"
+                      }
+                      className="ios-admin-input w-full rounded-[12px] px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-medium text-[var(--ios-fg-secondary)]">
+                    自定义补充人设（选填，留空则自动使用上方内置人设；实时商品价格表与安全红线会自动附加）
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={aiCustomPersonaDraft}
+                    onChange={(e) => setAiCustomPersonaDraft(e.target.value)}
+                    placeholder="留空即可直接使用内置的大肥鱼灵魂人设与全套代充导购话术…"
+                    className="ios-admin-input w-full rounded-[12px] px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--ios-fg)]">
+                    <input
+                      type="checkbox"
+                      checked={aiEnabledDraft}
+                      onChange={(e) => setAiEnabledDraft(e.target.checked)}
+                      className="h-4 w-4 rounded accent-[var(--ios-accent)]"
+                    />
+                    <span>开启前台聊天窗 AI 店长实时自动回复</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={savingAiSupport}
+                    onClick={async () => {
+                      setSavingAiSupport(true);
+                      setAiSupportHint(null);
+                      try {
+                        const res = await fetch("/api/admin/settings", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            aiSupport: {
+                              enabled: aiEnabledDraft,
+                              baseUrl: aiBaseUrlDraft.trim(),
+                              apiKey: aiApiKeyDraft.trim() || undefined,
+                              model: aiModelDraft.trim(),
+                              personaPreset: aiPersonaPresetDraft,
+                              customPersona: aiCustomPersonaDraft.trim(),
+                            },
+                          }),
+                        });
+                        const json = (await res.json().catch(() => ({}))) as {
+                          error?: string;
+                        };
+                        if (!res.ok) {
+                          setAiSupportHint(json.error || "保存失败");
+                          return;
+                        }
+                        setAiApiKeyDraft("");
+                        await loadSettings();
+                        setAiSupportHint("AI 店长配置已保存并生效");
+                        setTimeout(() => setAiSupportHint(null), 3000);
+                      } finally {
+                        setSavingAiSupport(false);
+                      }
+                    }}
+                    className="v-pill-primary rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {savingAiSupport ? "保存中…" : "保存 AI 店长设置"}
                   </button>
                 </div>
               </section>
