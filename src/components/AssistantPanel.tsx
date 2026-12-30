@@ -45,7 +45,7 @@ function formatMinorAmount(amount: number, currency: string): string {
   return `${(amount / 100).toFixed(2)} ${currency}`;
 }
 
-// 【功能】对接真实后端 /api/assistant 的 ChatGPT 账号检测组件（适配 Versine 深浅双主题）
+// 【功能】对接真实后端 /api/assistant 的 ChatGPT 账号检测组件（iOS 风格）
 export function AssistantPanel() {
   const [sessionInput, setSessionInput] = useState("");
   const [activeSessionObj, setActiveSessionObj] = useState<Record<
@@ -186,16 +186,16 @@ export function AssistantPanel() {
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      <section className="v-card rounded-3xl p-5 sm:p-6 lg:col-span-7">
-        <div className="flex items-center gap-3 pb-4">
-          <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-2xl">
+      <section className="ios-card rounded-[28px] p-5 sm:p-7 lg:col-span-7">
+        <div className="flex items-center gap-3.5 pb-4">
+          <div className="flex h-11 w-11 items-center justify-center rounded-[13px] bg-[var(--v-accent-soft)] text-[var(--v-accent)]">
             <Sparkles className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="font-editorial text-xl font-normal text-[var(--v-fg)]">
+            <h2 className="text-xl font-bold tracking-tight text-[var(--v-fg)]">
               ChatGPT 账号状态检测
             </h2>
-            <p className="text-xs text-[var(--v-fg-muted)]">
+            <p className="mt-0.5 text-xs text-[var(--v-fg-muted)]">
               实时查询当前会员档位、到期时间、开关自动续费与打开官方账单中心（凭据不落盘）
             </p>
           </div>
@@ -265,9 +265,9 @@ export function AssistantPanel() {
         </div>
       </section>
 
-      <aside className="v-card rounded-3xl p-5 sm:p-6 lg:col-span-5">
+      <aside className="ios-card rounded-[28px] p-5 sm:p-7 lg:col-span-5">
         <div className="flex items-center justify-between">
-          <h3 className="font-editorial text-lg font-normal text-[var(--v-fg)]">
+          <h3 className="text-lg font-bold tracking-tight text-[var(--v-fg)]">
             检测结果
           </h3>
           {account && (
@@ -373,7 +373,7 @@ export function AssistantPanel() {
                 <span className="text-xs text-[var(--v-fg-muted)]">
                   官方预计应付差价
                 </span>
-                <span className="font-editorial text-lg font-bold tabular-nums text-[var(--v-fg)]">
+                <span className="text-lg font-bold tracking-tight tabular-nums text-[var(--v-fg)]">
                   {quote
                     ? formatMinorAmount(quote.amountDue, quote.currency)
                     : "-"}

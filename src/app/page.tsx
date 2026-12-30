@@ -671,7 +671,7 @@ export default function HomePage() {
         }}
       />
 
-      <main className="mx-auto w-full max-w-[1240px] flex-1 px-3.5 pt-5 pb-16 sm:px-6">
+      <main className="mx-auto w-full max-w-[1160px] flex-1 px-3.5 pt-6 pb-16 sm:px-6">
         {activeTab === "subscribe" && (
           <SubscribeWorkbench
             plans={plans}
@@ -735,9 +735,11 @@ export default function HomePage() {
       </main>
 
       {siteContacts.length > 0 && (
-        <footer className="border-t border-[var(--v-border)] bg-[var(--v-bg-subtle)]">
-          <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-xs text-[var(--v-fg-muted)] sm:px-6">
-            <span className="font-semibold text-[var(--v-fg)]">售后与客服联系</span>
+        <footer className="ios-glass-bar border-t border-[var(--v-border)]">
+          <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-xs text-[var(--v-fg-muted)] sm:px-6">
+            <span className="font-semibold tracking-tight text-[var(--v-fg)]">
+              售后与客服联系
+            </span>
             <div className="flex flex-wrap items-center gap-2">
               {siteContacts.map((c) => {
                 const isUrl = /^https?:\/\//i.test(c.value);
@@ -748,11 +750,11 @@ export default function HomePage() {
                       href={c.value}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="v-card inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--v-fg)] transition hover:border-[var(--v-border-strong)]"
+                      className="ios-cell inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--v-fg)] transition hover:text-[var(--v-accent)]"
                     >
                       <span>{c.label}</span>
                       {c.note && (
-                        <span className="text-[11px] text-[var(--v-fg-faint)]">
+                        <span className="text-[11px] font-normal text-[var(--v-fg-faint)]">
                           · {c.note}
                         </span>
                       )}
@@ -768,12 +770,12 @@ export default function HomePage() {
                       setCopiedContactId(c.id);
                       setTimeout(() => setCopiedContactId(null), 1500);
                     }}
-                    className="v-card inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs text-[var(--v-fg)] transition hover:border-[var(--v-border-strong)]"
+                    className="ios-cell inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs text-[var(--v-fg)] transition hover:text-[var(--v-accent)]"
                   >
-                    <span className="font-medium">{c.label}：</span>
+                    <span className="font-semibold">{c.label}：</span>
                     <span className="font-mono">{c.value}</span>
                     {copiedContactId === c.id && (
-                      <span className="text-[10px] font-semibold text-emerald-500">
+                      <span className="text-[10px] font-semibold text-[#34C759]">
                         已复制
                       </span>
                     )}

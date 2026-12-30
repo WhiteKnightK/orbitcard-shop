@@ -93,7 +93,7 @@ const SERVICE_LABEL: Record<ServiceCode, string> = {
   "google-one": "Google One",
 };
 
-// 【功能】对接真实后端 API 的免登录订单查询与未付单管理面板（适配 Versine 深浅双主题）
+// 【功能】对接真实后端 API 的免登录订单查询与未付单管理面板（iOS 分组卡片风格）
 export function OrdersPanel({
   orders,
   onResumePayment,
@@ -135,27 +135,27 @@ export function OrdersPanel({
   };
 
   return (
-    <section className="v-card rounded-3xl p-5 sm:p-6">
+    <section className="ios-card rounded-[28px] p-5 sm:p-7">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-editorial text-xl font-normal text-[var(--v-fg)]">
+          <h2 className="text-xl font-bold tracking-tight text-[var(--v-fg)]">
             查单与自助激活
           </h2>
-          <p className="mt-0.5 text-xs text-[var(--v-fg-muted)]">
+          <p className="mt-1 text-xs text-[var(--v-fg-muted)]">
             无需登录，输入精确订单号（OP-...）即可同步进度；本机提交的订单会自动保存在下方
           </p>
         </div>
 
-        <div className="v-surface-muted inline-flex items-center rounded-full p-1">
+        <div className="ios-segmented inline-flex items-center rounded-full p-1">
           {(["all", "chatgpt", "grok", "google-one"] as const).map((svc) => (
             <button
               key={svc}
               type="button"
               onClick={() => setFilterService(svc)}
-              className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
+              className={`rounded-full px-3.5 py-1.5 text-xs transition ${
                 filterService === svc
-                  ? "v-pill-primary font-semibold"
-                  : "text-[var(--v-fg-muted)] hover:text-[var(--v-fg)]"
+                  ? "ios-segmented-active font-semibold"
+                  : "font-medium text-[var(--v-fg-muted)] hover:text-[var(--v-fg)]"
               }`}
             >
               {svc === "all" ? "全部服务" : SERVICE_LABEL[svc]}
@@ -244,7 +244,7 @@ export function OrdersPanel({
 
                   <div className="flex items-center gap-2.5">
                     <div className="text-right">
-                      <div className="font-editorial text-base font-bold tabular-nums text-[var(--v-fg)]">
+                      <div className="text-base font-bold tracking-tight tabular-nums text-[var(--v-fg)]">
                         ¥{order.amountCny.toFixed(2)}
                       </div>
                       {order.subscriptionCancelled && (

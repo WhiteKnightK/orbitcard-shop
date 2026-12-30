@@ -1,194 +1,330 @@
 @import "tailwindcss";
 
 :root,
+:root[data-theme="dafeiyu"] {
+  color-scheme: light;
+  --ios-bg: #f5f5f7;
+  --ios-grouped-bg: #f2f2f7;
+  --ios-card: rgba(255, 255, 255, 0.86);
+  --ios-card-solid: #ffffff;
+  --ios-fill: rgba(118, 118, 128, 0.1);
+  --ios-fill-hover: rgba(118, 118, 128, 0.16);
+  --ios-border: rgba(15, 23, 42, 0.06);
+  --ios-border-strong: rgba(0, 122, 255, 0.35);
+  --ios-specular: rgba(255, 255, 255, 0.9);
+  --ios-fg: #1d1d1f;
+  --ios-fg-secondary: #6e6e73;
+  --ios-fg-tertiary: #86868b;
+  --ios-accent: #007aff;
+  --ios-accent-hover: #0066d6;
+  --ios-accent-soft: rgba(0, 122, 255, 0.11);
+  --ios-accent-fg: #ffffff;
+  --ios-green: #34c759;
+  --ios-green-soft: rgba(52, 199, 89, 0.12);
+  --ios-green-fg: #17853b;
+  --ios-glass: rgba(255, 255, 255, 0.74);
+  --ios-glass-border: rgba(255, 255, 255, 0.75);
+  --ios-mesh-1: rgba(0, 122, 255, 0.08);
+  --ios-mesh-2: rgba(88, 86, 214, 0.06);
+  --ios-mesh-3: rgba(52, 199, 89, 0.05);
+  --v-bg: var(--ios-bg);
+  --v-bg-elevated: var(--ios-card-solid);
+  --v-bg-muted: var(--ios-fill);
+  --v-bg-subtle: var(--ios-grouped-bg);
+  --v-border: var(--ios-border);
+  --v-border-strong: var(--ios-border-strong);
+  --v-fg: var(--ios-fg);
+  --v-fg-muted: var(--ios-fg-secondary);
+  --v-fg-faint: var(--ios-fg-tertiary);
+  --v-pill-bg: var(--ios-accent);
+  --v-pill-fg: #ffffff;
+  --v-pill-hover: var(--ios-accent-hover);
+  --v-sage-bg: var(--ios-accent-soft);
+  --v-sage-fg: var(--ios-accent);
+  --v-sage-border: rgba(0, 122, 255, 0.18);
+  --v-ok-bg: var(--ios-green-soft);
+  --v-ok-fg: var(--ios-green-fg);
+  --v-ok-border: rgba(52, 199, 89, 0.22);
+}
+
 :root[data-theme="stone"],
 :root[data-theme="light"] {
   color-scheme: light;
-  --v-bg: #f6f7f9;
-  --v-bg-elevated: #ffffff;
-  --v-bg-muted: #f1f3f6;
-  --v-bg-subtle: #f8f9fb;
-  --v-border: #e5e8ee;
-  --v-border-strong: #cbd2de;
-  --v-fg: #0f172a;
-  --v-fg-muted: #475569;
-  --v-fg-faint: #94a3b8;
-  --v-pill-bg: #111827;
+  --ios-bg: #f5f5f7;
+  --ios-grouped-bg: #f2f2f7;
+  --ios-card: rgba(255, 255, 255, 0.88);
+  --ios-card-solid: #ffffff;
+  --ios-fill: rgba(118, 118, 128, 0.1);
+  --ios-fill-hover: rgba(118, 118, 128, 0.16);
+  --ios-border: rgba(0, 0, 0, 0.06);
+  --ios-border-strong: rgba(0, 113, 227, 0.35);
+  --ios-specular: rgba(255, 255, 255, 0.9);
+  --ios-fg: #1d1d1f;
+  --ios-fg-secondary: #6e6e73;
+  --ios-fg-tertiary: #86868b;
+  --ios-accent: #0071e3;
+  --ios-accent-hover: #0077ed;
+  --ios-accent-soft: rgba(0, 113, 227, 0.1);
+  --ios-accent-fg: #ffffff;
+  --ios-green: #34c759;
+  --ios-green-soft: rgba(52, 199, 89, 0.12);
+  --ios-green-fg: #17853b;
+  --ios-glass: rgba(255, 255, 255, 0.76);
+  --ios-glass-border: rgba(255, 255, 255, 0.8);
+  --ios-mesh-1: rgba(0, 113, 227, 0.06);
+  --ios-mesh-2: rgba(175, 82, 222, 0.04);
+  --ios-mesh-3: rgba(50, 173, 230, 0.05);
+  --v-bg: var(--ios-bg);
+  --v-bg-elevated: var(--ios-card-solid);
+  --v-bg-muted: var(--ios-fill);
+  --v-bg-subtle: var(--ios-grouped-bg);
+  --v-border: var(--ios-border);
+  --v-border-strong: var(--ios-border-strong);
+  --v-fg: var(--ios-fg);
+  --v-fg-muted: var(--ios-fg-secondary);
+  --v-fg-faint: var(--ios-fg-tertiary);
+  --v-pill-bg: var(--ios-accent);
   --v-pill-fg: #ffffff;
-  --v-pill-hover: #1f2937;
-  --v-sage-bg: #f1f5f9;
-  --v-sage-fg: #0f172a;
-  --v-sage-border: #cbd5e1;
-  --v-nav-bg: rgba(255, 255, 255, 0.88);
-  --v-nav-border: #e5e8ee;
-  --v-nav-fg: #0f172a;
-  --v-nav-muted: #64748b;
-  --v-nav-track: #f1f4f8;
-  --v-nav-active-bg: #ffffff;
-  --v-nav-active-fg: #0f172a;
-  --v-ok-bg: #ecfdf5;
-  --v-ok-fg: #059669;
-  --v-ok-border: #a7f3d0;
-}
-
-:root[data-theme="dafeiyu"] {
-  color-scheme: light;
-  --v-bg: #f5f8fc;
-  --v-bg-elevated: #ffffff;
-  --v-bg-muted: #edf2f9;
-  --v-bg-subtle: #f8fafd;
-  --v-border: #e2e8f2;
-  --v-border-strong: #93c5fd;
-  --v-fg: #0f172a;
-  --v-fg-muted: #475569;
-  --v-fg-faint: #8796ab;
-  --v-pill-bg: #2563eb;
-  --v-pill-fg: #ffffff;
-  --v-pill-hover: #1d4ed8;
-  --v-sage-bg: #eff6ff;
-  --v-sage-fg: #1d4ed8;
-  --v-sage-border: #bfdbfe;
-  --v-nav-bg: rgba(255, 255, 255, 0.9);
-  --v-nav-border: #e2e8f2;
-  --v-nav-fg: #0f172a;
-  --v-nav-muted: #64748b;
-  --v-nav-track: #eff3f9;
-  --v-nav-active-bg: #ffffff;
-  --v-nav-active-fg: #1d4ed8;
-  --v-ok-bg: #ecfdf5;
-  --v-ok-fg: #059669;
-  --v-ok-border: #a7f3d0;
+  --v-pill-hover: var(--ios-accent-hover);
+  --v-sage-bg: var(--ios-accent-soft);
+  --v-sage-fg: var(--ios-accent);
+  --v-sage-border: rgba(0, 113, 227, 0.18);
+  --v-ok-bg: var(--ios-green-soft);
+  --v-ok-fg: var(--ios-green-fg);
+  --v-ok-border: rgba(52, 199, 89, 0.22);
 }
 
 :root[data-theme="emerald"] {
   color-scheme: light;
-  --v-bg: #f4f8f5;
-  --v-bg-elevated: #ffffff;
-  --v-bg-muted: #ebf3ed;
-  --v-bg-subtle: #f7fbf8;
-  --v-border: #dce8df;
-  --v-border-strong: #86efac;
-  --v-fg: #0f1f14;
-  --v-fg-muted: #4b6353;
-  --v-fg-faint: #849c8c;
-  --v-pill-bg: #059669;
+  --ios-bg: #f4f7f5;
+  --ios-grouped-bg: #eef3f0;
+  --ios-card: rgba(255, 255, 255, 0.88);
+  --ios-card-solid: #ffffff;
+  --ios-fill: rgba(60, 90, 72, 0.09);
+  --ios-fill-hover: rgba(60, 90, 72, 0.14);
+  --ios-border: rgba(15, 40, 25, 0.06);
+  --ios-border-strong: rgba(52, 199, 89, 0.45);
+  --ios-specular: rgba(255, 255, 255, 0.9);
+  --ios-fg: #162119;
+  --ios-fg-secondary: #5c6f62;
+  --ios-fg-tertiary: #849689;
+  --ios-accent: #16a34a;
+  --ios-accent-hover: #15803d;
+  --ios-accent-soft: rgba(22, 163, 74, 0.11);
+  --ios-accent-fg: #ffffff;
+  --ios-green: #34c759;
+  --ios-green-soft: rgba(52, 199, 89, 0.14);
+  --ios-green-fg: #15803d;
+  --ios-glass: rgba(255, 255, 255, 0.78);
+  --ios-glass-border: rgba(255, 255, 255, 0.82);
+  --ios-mesh-1: rgba(52, 199, 89, 0.09);
+  --ios-mesh-2: rgba(48, 176, 199, 0.06);
+  --ios-mesh-3: rgba(22, 163, 74, 0.05);
+  --v-bg: var(--ios-bg);
+  --v-bg-elevated: var(--ios-card-solid);
+  --v-bg-muted: var(--ios-fill);
+  --v-bg-subtle: var(--ios-grouped-bg);
+  --v-border: var(--ios-border);
+  --v-border-strong: var(--ios-border-strong);
+  --v-fg: var(--ios-fg);
+  --v-fg-muted: var(--ios-fg-secondary);
+  --v-fg-faint: var(--ios-fg-tertiary);
+  --v-pill-bg: var(--ios-accent);
   --v-pill-fg: #ffffff;
-  --v-pill-hover: #047857;
-  --v-sage-bg: #ecfdf5;
-  --v-sage-fg: #047857;
-  --v-sage-border: #a7f3d0;
-  --v-nav-bg: rgba(255, 255, 255, 0.9);
-  --v-nav-border: #dce8df;
-  --v-nav-fg: #0f1f14;
-  --v-nav-muted: #5b7363;
-  --v-nav-track: #edf4ef;
-  --v-nav-active-bg: #ffffff;
-  --v-nav-active-fg: #047857;
-  --v-ok-bg: #ecfdf5;
-  --v-ok-fg: #059669;
-  --v-ok-border: #a7f3d0;
+  --v-pill-hover: var(--ios-accent-hover);
+  --v-sage-bg: var(--ios-accent-soft);
+  --v-sage-fg: var(--ios-accent);
+  --v-sage-border: rgba(22, 163, 74, 0.2);
+  --v-ok-bg: var(--ios-green-soft);
+  --v-ok-fg: var(--ios-green-fg);
+  --v-ok-border: rgba(52, 199, 89, 0.24);
 }
 
 :root[data-theme="obsidian"],
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --v-bg: #121316;
-  --v-bg-elevated: #1a1c20;
-  --v-bg-muted: #23262c;
-  --v-bg-subtle: #16181c;
-  --v-border: #2a2e36;
-  --v-border-strong: #454b57;
-  --v-fg: #f3f4f6;
-  --v-fg-muted: #9ca3af;
-  --v-fg-faint: #6b7280;
-  --v-pill-bg: #f3f4f6;
-  --v-pill-fg: #111827;
-  --v-pill-hover: #e5e7eb;
-  --v-sage-bg: rgba(255, 255, 255, 0.08);
-  --v-sage-fg: #f3f4f6;
-  --v-sage-border: rgba(255, 255, 255, 0.16);
-  --v-nav-bg: rgba(24, 26, 31, 0.9);
-  --v-nav-border: #2a2e36;
-  --v-nav-fg: #f3f4f6;
-  --v-nav-muted: #9ca3af;
-  --v-nav-track: #23262c;
-  --v-nav-active-bg: #32363f;
-  --v-nav-active-fg: #ffffff;
-  --v-ok-bg: rgba(16, 185, 129, 0.12);
-  --v-ok-fg: #34d399;
-  --v-ok-border: rgba(16, 185, 129, 0.28);
+  --ios-bg: #000000;
+  --ios-grouped-bg: #1c1c1e;
+  --ios-card: rgba(28, 28, 30, 0.82);
+  --ios-card-solid: #1c1c1e;
+  --ios-fill: rgba(118, 118, 128, 0.24);
+  --ios-fill-hover: rgba(118, 118, 128, 0.34);
+  --ios-border: rgba(255, 255, 255, 0.09);
+  --ios-border-strong: rgba(10, 132, 255, 0.5);
+  --ios-specular: rgba(255, 255, 255, 0.08);
+  --ios-fg: #f5f5f7;
+  --ios-fg-secondary: #98989d;
+  --ios-fg-tertiary: #636366;
+  --ios-accent: #0a84ff;
+  --ios-accent-hover: #409cff;
+  --ios-accent-soft: rgba(10, 132, 255, 0.18);
+  --ios-accent-fg: #ffffff;
+  --ios-green: #30d158;
+  --ios-green-soft: rgba(48, 209, 88, 0.16);
+  --ios-green-fg: #30d158;
+  --ios-glass: rgba(28, 28, 30, 0.75);
+  --ios-glass-border: rgba(255, 255, 255, 0.12);
+  --ios-mesh-1: rgba(10, 132, 255, 0.14);
+  --ios-mesh-2: rgba(94, 92, 230, 0.1);
+  --ios-mesh-3: rgba(48, 209, 88, 0.07);
+  --v-bg: var(--ios-bg);
+  --v-bg-elevated: var(--ios-card-solid);
+  --v-bg-muted: var(--ios-fill);
+  --v-bg-subtle: var(--ios-grouped-bg);
+  --v-border: var(--ios-border);
+  --v-border-strong: var(--ios-border-strong);
+  --v-fg: var(--ios-fg);
+  --v-fg-muted: var(--ios-fg-secondary);
+  --v-fg-faint: var(--ios-fg-tertiary);
+  --v-pill-bg: var(--ios-accent);
+  --v-pill-fg: #ffffff;
+  --v-pill-hover: var(--ios-accent-hover);
+  --v-sage-bg: var(--ios-accent-soft);
+  --v-sage-fg: var(--ios-accent);
+  --v-sage-border: rgba(10, 132, 255, 0.28);
+  --v-ok-bg: var(--ios-green-soft);
+  --v-ok-fg: var(--ios-green-fg);
+  --v-ok-border: rgba(48, 209, 88, 0.28);
 }
 
 @theme inline {
-  --color-background: var(--v-bg);
-  --color-foreground: var(--v-fg);
+  --color-background: var(--ios-bg);
+  --color-foreground: var(--ios-fg);
 }
 
 html,
 body {
-  background: var(--v-bg);
-  color: var(--v-fg);
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue",
-    Arial, sans-serif;
+  background-color: var(--ios-bg);
+  background-image: radial-gradient(
+      ellipse 70% 420px at 16% -6%,
+      var(--ios-mesh-1),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 60% 380px at 84% -4%,
+      var(--ios-mesh-2),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 50% 340px at 50% 12%,
+      var(--ios-mesh-3),
+      transparent 75%
+    );
+  background-attachment: fixed;
+  color: var(--ios-fg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 .font-editorial {
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  letter-spacing: -0.02em;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter",
+    "PingFang SC", sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.ios-glass-bar {
+  background: var(--ios-glass);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  border: 1px solid var(--ios-glass-border);
+  box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.ios-segmented {
+  background: var(--ios-fill);
+  padding: 3px;
+  border-radius: 9999px;
+}
+
+.ios-segment-active {
+  background: var(--ios-card-solid);
+  color: var(--ios-fg);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 .v-card {
-  background: var(--v-bg-elevated);
-  border: 1px solid var(--v-border);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03),
-    0 6px 20px rgba(15, 23, 42, 0.035);
-  transition: border-color 0.18s ease, transform 0.18s ease,
-    box-shadow 0.18s ease;
+  background: var(--ios-card);
+  backdrop-filter: saturate(160%) blur(18px);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+  border: 1px solid var(--ios-border);
+  box-shadow: inset 0 1px 0 0 var(--ios-specular),
+    0 2px 8px rgba(0, 0, 0, 0.025), 0 10px 28px -8px rgba(0, 0, 0, 0.045);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease;
 }
 
 .v-card-hover:hover {
-  border-color: var(--v-border-strong);
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px -6px rgba(15, 23, 42, 0.08),
-    0 2px 6px rgba(15, 23, 42, 0.04);
+  border-color: var(--ios-border-strong);
+  transform: translateY(-2.5px) scale(1.005);
+  box-shadow: inset 0 1px 0 0 var(--ios-specular),
+    0 14px 34px -8px rgba(0, 122, 255, 0.12),
+    0 4px 12px rgba(0, 0, 0, 0.04);
+}
+
+.ios-app-get-btn {
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+  transition: background-color 0.18s ease, color 0.18s ease,
+    transform 0.14s ease;
+}
+
+.group:hover .ios-app-get-btn,
+.ios-app-get-btn:hover {
+  background: var(--ios-accent);
+  color: #ffffff;
+}
+
+.ios-sheet {
+  background: var(--ios-grouped-bg);
+  border: 1px solid var(--ios-glass-border);
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.24),
+    0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+.ios-cell {
+  background: var(--ios-card-solid);
+  border: 1px solid var(--ios-border);
 }
 
 .v-surface-muted {
-  background: var(--v-bg-muted);
+  background: var(--ios-fill);
 }
 
 .v-surface-subtle {
-  background: var(--v-bg-subtle);
-  border: 1px solid var(--v-border);
+  background: var(--ios-grouped-bg);
+  border: 1px solid var(--ios-border);
 }
 
 .v-pill-primary {
-  background: var(--v-pill-bg);
-  color: var(--v-pill-fg);
-  transition: background-color 0.15s ease, transform 0.12s ease,
-    opacity 0.15s ease;
+  background: var(--ios-accent);
+  color: var(--ios-accent-fg);
+  box-shadow: 0 2px 10px -2px rgba(0, 122, 255, 0.35);
+  transition: background-color 0.16s ease, transform 0.12s ease,
+    opacity 0.16s ease;
 }
 
 .v-pill-primary:hover:not(:disabled) {
-  background: var(--v-pill-hover);
+  background: var(--ios-accent-hover);
+}
+
+.v-pill-primary:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .v-badge-sage {
   background: var(--v-sage-bg);
   color: var(--v-sage-fg);
-  border: 1px solid var(--v-sage-border);
 }
 
 .v-badge-ok {
   background: var(--v-ok-bg);
   color: var(--v-ok-fg);
-  border: 1px solid var(--v-ok-border);
 }
 
 .soft-card {
-  background: var(--v-bg-elevated);
-  border: 1px solid var(--v-border);
+  background: var(--ios-card-solid);
+  border: 1px solid var(--ios-border);
 }
