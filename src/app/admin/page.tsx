@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   BarChart3,
@@ -453,11 +453,16 @@ export default function AdminPage() {
   >([]);
   const [unreadSupport, setUnreadSupport] = useState<number>(0);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [supportSearch, setSupportSearch] = useState<string>("");
+  const [loadingSessionMsgs, setLoadingSessionMsgs] = useState<boolean>(false);
   const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>(
     []
   );
   const [replyInput, setReplyInput] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
+  const lastRenderedMsgKeyRef = useRef<string>("");
 
   const [brandNameDraft, setBrandNameDraft] = useState("");
   const [brandLogoDraft, setBrandLogoDraft] = useState("");
@@ -685,29 +690,46 @@ export default function AdminPage() {
     }
   }, []);
 
-  const loadSessionMessages = useCallback(async (sessionId: string) => {
-    try {
-      const res = await fetch(
-        `/api/admin/support?sessionId=${encodeURIComponent(sessionId)}`,
-        { cache: "no-store" }
-      );
-      if (res.ok) {
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  const loadSessionMessages = useCallback(
+    async (sessionId: string, isExplicitSwitch = false) => {
+      if (isExplicitSwitch) {
+        setLoadingSessionMsgs(true);
+      }
+      try {
+        const res = await fetch(
+          `/api/admin/support?sessionId=${encodeURIComponent(sessionId)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
         const data = (await res.json()) as {
           messages?: SupportMessageItem[];
           unreadTotal?: number;
         };
+        if (activeSessionIdRef.current !== sessionId) {
+          return;
+        }
         setSupportMessages(data.messages || []);
-        setUnreadSupport(Number(data.unreadTotal || 0));
+        if (typeof data.unreadTotal === "number") {
+          setUnreadSupport(Number(data.unreadTotal || 0));
+        }
         setSupportSessions((prev) =>
           prev.map((s) =>
             s.sessionId === sessionId ? { ...s, unreadByAdmin: 0 } : s
           )
         );
+      } catch {
+      } finally {
+        if (isExplicitSwitch && activeSessionIdRef.current === sessionId) {
+          setLoadingSessionMsgs(false);
+        }
       }
-    } catch {
-      // Ignore transient network error
-    }
-  }, []);
+    },
+    []
+  );
 
   const refreshAll = useCallback(async () => {
     setLoadingData(true);
@@ -719,15 +741,15 @@ export default function AdminPage() {
         loadSettings(),
         loadSupportSessions(),
       ]);
-      if (activeSessionId) {
-        await loadSessionMessages(activeSessionId);
+      const curSid = activeSessionIdRef.current;
+      if (curSid) {
+        await loadSessionMessages(curSid, false);
       }
     } finally {
       setLoadingData(false);
     }
   }, [
     days,
-    activeSessionId,
     loadDashboard,
     loadOrders,
     loadCodes,
@@ -845,11 +867,28 @@ export default function AdminPage() {
   }, [authenticated, refreshAll]);
 
   useEffect(() => {
+    if (!authenticated || !activeSessionId) return;
+    activeSessionIdRef.current = activeSessionId;
+    void loadSessionMessages(activeSessionId, true);
+  }, [authenticated, activeSessionId, loadSessionMessages]);
+
+  useEffect(() => {
+    if (section !== "support" || !activeSessionId) return;
+    const lastId = supportMessages[supportMessages.length - 1]?.id ?? 0;
+    const nextKey = `${activeSessionId}:${supportMessages.length}:${lastId}`;
+    if (lastRenderedMsgKeyRef.current !== nextKey) {
+      lastRenderedMsgKeyRef.current = nextKey;
+      chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [section, activeSessionId, supportMessages]);
+
+  useEffect(() => {
     if (!authenticated) return;
     const timer = setInterval(() => {
       void loadSupportSessions();
-      if (section === "support" && activeSessionId) {
-        void loadSessionMessages(activeSessionId);
+      const curSid = activeSessionIdRef.current;
+      if (section === "support" && curSid) {
+        void loadSessionMessages(curSid, false);
       }
       if (section === "orders") {
         void loadOrders();
@@ -859,7 +898,6 @@ export default function AdminPage() {
   }, [
     authenticated,
     section,
-    activeSessionId,
     loadSupportSessions,
     loadSessionMessages,
     loadOrders,
@@ -2809,156 +2847,248 @@ export default function AdminPage() {
             </section>
           )}
 
-          {/* ==================== 5. SUPPORT CHAT ==================== */}
-          {section === "support" && (
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
-              <section className="v-card rounded-[26px] p-4 md:col-span-4">
-                <div className="mb-3 flex items-center justify-between px-1">
-                  <h2 className="text-sm font-semibold text-[#141915]">
-                    客户会话（{supportSessions.length}）
-                  </h2>
-                  <span className="text-[11px] text-neutral-500">
-                    收发均推 PushPlus
-                  </span>
-                </div>
+          {section === "support" &&
+            (() => {
+              const q = supportSearch.trim().toLowerCase();
+              const filteredSupportSessions = q
+                ? supportSessions.filter(
+                    (s) =>
+                      s.sessionId.toLowerCase().includes(q) ||
+                      s.lastMessage.toLowerCase().includes(q) ||
+                      (s.orderNo?.toLowerCase().includes(q) ?? false)
+                  )
+                : supportSessions;
+              const currentSessionObj = supportSessions.find(
+                (s) => s.sessionId === activeSessionId
+              );
 
-                {supportSessions.length === 0 ? (
-                  <div className="rounded-2xl bg-[#f8faf7] py-12 text-center text-xs text-neutral-400">
-                    暂无客户留言，前台右下角「在线客服」发一条消息即可看到
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {supportSessions.map((s) => {
-                      const active = activeSessionId === s.sessionId;
-                      return (
-                        <button
-                          key={s.sessionId}
-                          type="button"
-                          onClick={() => {
-                            setActiveSessionId(s.sessionId);
-                            void loadSessionMessages(s.sessionId);
-                          }}
-                          className={`w-full rounded-2xl border p-3 text-left transition ${
-                            active
-                              ? "border-emerald-600 bg-emerald-50/70"
-                              : "border-[#edf1eb] bg-[#fafcf9] hover:border-[#cfd8cb]"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[11px] font-semibold text-[#141915]">
-                              {s.sessionId.slice(0, 12)}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              {s.unreadByAdmin > 0 && (
-                                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-bold text-white">
-                                  {s.unreadByAdmin}
-                                </span>
-                              )}
-                              <span className="text-[10px] text-neutral-400">
-                                {s.lastAt.slice(5, 16)}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="mt-1 truncate text-xs text-[var(--ios-fg-secondary)]">
-                            {s.lastSender === "admin"
-                              ? uiTheme === "dafeiyu"
-                                ? "大肥鱼/店长："
-                                : "客服："
-                              : "客户："}
-                            {s.lastMessage}
-                          </div>
-                          {s.orderNo && (
-                            <div className="mt-1 font-mono text-[10px] text-emerald-700">
-                              关联订单：{s.orderNo}
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-
-              <section className="flex h-[540px] flex-col v-card rounded-[26px] md:col-span-8">
-                {!activeSessionId ? (
-                  <div className="flex flex-1 flex-col items-center justify-center text-xs text-neutral-400">
-                    <MessageSquare className="mb-2 h-6 w-6 text-neutral-300" />
-                    <span>在左侧选择一个客户会话即可查看记录并回复</span>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex items-center justify-between border-b border-[#edf1eb] px-5 py-3.5">
+              return (
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                  <section className="v-card flex h-[640px] flex-col overflow-hidden rounded-[28px] p-4 lg:col-span-4">
+                    <div className="mb-3 flex items-center justify-between px-1">
                       <div>
-                        <div className="font-mono text-xs font-semibold text-[#141915]">
-                          会话 {activeSessionId}
-                        </div>
-                        <div className="text-[11px] text-neutral-500">
-                          回复后前台 5 秒内同步送达，并推送 PushPlus 留底
-                        </div>
+                        <h2 className="text-sm font-bold text-[var(--ios-fg)]">
+                          客户会话（{supportSessions.length}）
+                        </h2>
+                        <p className="text-[11px] text-[var(--ios-fg-secondary)]">
+                          实时自动同步 · 点击只看不打断 AI 秒回
+                        </p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void loadSupportSessions();
+                          if (activeSessionIdRef.current) {
+                            void loadSessionMessages(
+                              activeSessionIdRef.current,
+                              false
+                            );
+                          }
+                        }}
+                        className="v-surface-muted inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)]"
+                        title="立即刷新"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
                     </div>
 
-                    <div className="flex-1 space-y-3 overflow-y-auto bg-[#f7faf6] p-5 text-xs">
-                      {supportMessages.map((msg) => {
-                        const isAdmin = msg.sender === "admin";
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`flex flex-col ${
-                              isAdmin ? "items-end" : "items-start"
-                            }`}
-                          >
-                            <div
-                              className={`max-w-[78%] rounded-2xl px-4 py-2.5 leading-relaxed whitespace-pre-wrap ${
-                                isAdmin
-                                  ? "bg-[#141915] text-white"
-                                  : "border border-[#dce4d9] bg-white text-[#141915]"
-                              }`}
-                            >
-                              {msg.content}
-                            </div>
-                            <span className="mt-1 px-1 text-[10px] text-[var(--ios-fg-tertiary)]">
-                              {isAdmin
-                                ? uiTheme === "dafeiyu"
-                                  ? "大肥鱼 / 店长客服"
-                                  : "平台客服"
-                                : "访客"}{" "}
-                              · {msg.createdAt}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <form
-                      onSubmit={handleSendAdminReply}
-                      className="flex items-center gap-2 border-t border-[#edf1eb] p-3.5"
-                    >
+                    <div className="relative mb-3">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ios-fg-tertiary)]" />
                       <input
                         type="text"
-                        value={replyInput}
-                        onChange={(e) => setReplyInput(e.target.value)}
-                        placeholder="输入客服回复，按回车发送并推送 PushPlus…"
-                        className="min-w-0 flex-1 rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3.5 py-2.5 text-xs text-[#141915] outline-none focus:border-emerald-500 focus:bg-white"
+                        value={supportSearch}
+                        onChange={(e) => setSupportSearch(e.target.value)}
+                        placeholder="搜索会话 ID / 消息 / OP- 单号…"
+                        className="ios-admin-input w-full rounded-full py-2 pr-3 pl-8.5 text-xs"
                       />
-                      <button
-                        type="submit"
-                        disabled={sendingReply || !replyInput.trim()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                      >
-                        {sendingReply ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Send className="h-3.5 w-3.5" />
-                        )}
-                        <span>发送回复</span>
-                      </button>
-                    </form>
-                  </>
-                )}
-              </section>
-            </div>
-          )}
+                    </div>
+
+                    {filteredSupportSessions.length === 0 ? (
+                      <div className="ios-cell flex flex-1 flex-col items-center justify-center rounded-2xl px-4 text-center text-xs text-[var(--ios-fg-secondary)]">
+                        <MessageSquare className="mb-2 h-6 w-6 opacity-40" />
+                        <span>
+                          {supportSessions.length === 0
+                            ? "暂无客户留言，前台右下角发消息后实时出现在这里"
+                            : "没有匹配的会话"}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex-1 space-y-2 overflow-y-auto pr-1">
+                        {filteredSupportSessions.map((s) => {
+                          const active = activeSessionId === s.sessionId;
+                          return (
+                            <button
+                              key={s.sessionId}
+                              type="button"
+                              onClick={() => {
+                                if (activeSessionId === s.sessionId) return;
+                                activeSessionIdRef.current = s.sessionId;
+                                setActiveSessionId(s.sessionId);
+                              }}
+                              className={`w-full rounded-[18px] p-3 text-left transition ${
+                                active
+                                  ? "v-badge-sage ring-1.5 ring-[var(--ios-accent)]"
+                                  : "ios-cell hover:border-[var(--ios-border-strong)]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-bold text-[var(--ios-fg)]">
+                                  {s.sessionId.slice(0, 12)}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {s.unreadByAdmin > 0 && (
+                                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#34c759] px-1.5 text-[10px] font-bold text-white">
+                                      {s.unreadByAdmin}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] text-[var(--ios-fg-tertiary)]">
+                                    {s.lastAt.slice(5, 16)}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="mt-1 line-clamp-2 text-xs leading-snug text-[var(--ios-fg-secondary)]">
+                                <span className="font-semibold text-[var(--ios-fg)]">
+                                  {s.lastSender === "admin"
+                                    ? uiTheme === "dafeiyu"
+                                      ? "大肥鱼/店长："
+                                      : "客服："
+                                    : "访客："}
+                                </span>
+                                {s.lastMessage}
+                              </div>
+                              {s.orderNo && (
+                                <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--ios-fill)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ios-accent)]">
+                                  <span>订单 {s.orderNo}</span>
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="v-card flex h-[640px] flex-col overflow-hidden rounded-[28px] lg:col-span-8">
+                    {!activeSessionId ? (
+                      <div className="flex flex-1 flex-col items-center justify-center text-xs text-[var(--ios-fg-secondary)]">
+                        <MessageSquare className="mb-2 h-7 w-7 opacity-35" />
+                        <span>在左侧点选任意会话即可查看完整聊天记录并随时插话回复</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="ios-glass-bar flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ios-border)] px-5 py-3.5">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-[var(--ios-fg)] sm:text-sm">
+                                会话 {activeSessionId}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void copyText(activeSessionId, "chat_sid")
+                                }
+                                className="v-surface-muted inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
+                              >
+                                {copiedKey === "chat_sid" ? (
+                                  <Check className="h-3 w-3 text-[#34c759]" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>
+                                  {copiedKey === "chat_sid" ? "已复制" : "复制会话号"}
+                                </span>
+                              </button>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[var(--ios-fg-secondary)]">
+                              你手动发送回复后，该会话自动暂停 AI 抢答 30 分钟并推送到前台与 PushPlus
+                            </div>
+                          </div>
+
+                          {currentSessionObj?.orderNo && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOrderSearch(currentSessionObj.orderNo || "");
+                                setSection("orders");
+                              }}
+                              className="v-badge-sage inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-xs font-semibold"
+                            >
+                              <ShoppingBag className="h-3.5 w-3.5" />
+                              <span>查关联单 {currentSessionObj.orderNo}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs sm:text-[13px]">
+                          {loadingSessionMsgs && supportMessages.length === 0 ? (
+                            <div className="flex h-full items-center justify-center">
+                              <Loader2 className="h-5 w-5 animate-spin text-[var(--ios-accent)]" />
+                            </div>
+                          ) : (
+                            supportMessages.map((msg) => {
+                              const isAdmin = msg.sender === "admin";
+                              return (
+                                <div
+                                  key={msg.id}
+                                  className={`flex flex-col ${
+                                    isAdmin ? "items-end" : "items-start"
+                                  }`}
+                                >
+                                  <div
+                                    className={`max-w-[80%] rounded-[20px] px-4 py-2.5 leading-relaxed whitespace-pre-wrap ${
+                                      isAdmin
+                                        ? "v-pill-primary"
+                                        : "ios-cell text-[var(--ios-fg)]"
+                                    }`}
+                                  >
+                                    {msg.content}
+                                  </div>
+                                  <span className="mt-1 px-1 text-[10px] text-[var(--ios-fg-tertiary)]">
+                                    {isAdmin
+                                      ? uiTheme === "dafeiyu"
+                                        ? "大肥鱼 / 店长回复"
+                                        : "平台客服"
+                                      : "访客"}{" "}
+                                    · {msg.createdAt}
+                                    {msg.orderNo ? ` · ${msg.orderNo}` : ""}
+                                  </span>
+                                </div>
+                              );
+                            })
+                          )}
+                          <div ref={chatBottomRef} />
+                        </div>
+
+                        <form
+                          onSubmit={handleSendAdminReply}
+                          className="flex items-center gap-2.5 border-t border-[var(--ios-border)] bg-[var(--ios-card-solid)] p-3.5"
+                        >
+                          <input
+                            type="text"
+                            value={replyInput}
+                            onChange={(e) => setReplyInput(e.target.value)}
+                            placeholder="输入真人店长回复，按回车发送（自动暂停本会话 AI 抢答 30 分钟）…"
+                            className="ios-admin-input min-w-0 flex-1 rounded-full px-4 py-2.5 text-xs sm:text-sm"
+                          />
+                          <button
+                            type="submit"
+                            disabled={sendingReply || !replyInput.trim()}
+                            className="v-pill-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-5 py-2.5 text-xs font-semibold disabled:opacity-50 sm:text-sm"
+                          >
+                            {sendingReply ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Send className="h-3.5 w-3.5" />
+                            )}
+                            <span>发送回复</span>
+                          </button>
+                        </form>
+                      </>
+                    )}
+                  </section>
+                </div>
+              );
+            })()}
 
           {section === "wallet" && (
             <AdminWalletPanel

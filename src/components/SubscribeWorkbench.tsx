@@ -1343,6 +1343,17 @@ export function SubscribeWorkbench({
               </div>
             )}
 
+            {buyingPlan.serviceCode === "grok" && (
+              <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#ff9500]/12 p-3 text-xs leading-relaxed text-[#c96f00]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  {buyingPlan.type === "grok-plus-monthly"
+                    ? "购买须知：Grok 官方通道仅限「从未开过会员的干净新号」首次走美区开通（曾开过订阅或已锁其他账单区的老号无法充值）；且 Grok Plus 仅限登录 grok.com 官网本身显示 $8/月 Plus 档位的账号购买。"
+                    : "购买须知：Grok 官方通道目前仅支持「从未开过会员的账号」首次走美区（US）开通；曾开过订阅或通过苹果/Google 内购管理的账号暂不支持。"}
+                </span>
+              </div>
+            )}
+
             <div className="mt-5 space-y-4">
               <div>
                 <div className="mb-2 flex items-center justify-between px-1 text-xs">
