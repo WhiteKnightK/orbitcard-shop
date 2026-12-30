@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
     const validSession =
       (typeof body.sessionJson === "string" &&
         body.sessionJson.trim().length > 0 &&
-        body.sessionJson.length <= 32_768) ||
+        body.sessionJson.length <= 524_288) ||
       (typeof body.sessionJson === "object" &&
         body.sessionJson !== null &&
         !Array.isArray(body.sessionJson));

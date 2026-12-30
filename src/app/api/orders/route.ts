@@ -135,7 +135,7 @@ export async function POST(request: NextRequest) {
     if (hasCredential) {
       if (
         typeof body.sessionJson === "string" &&
-        body.sessionJson.length > 32_768
+        body.sessionJson.length > 524_288
       ) {
         return NextResponse.json(
           { error: "Credential payload too large" },

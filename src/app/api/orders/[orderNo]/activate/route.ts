@@ -121,14 +121,14 @@ export async function POST(
     const validSession =
       (typeof body.sessionJson === "string" &&
         body.sessionJson.trim().length > 0 &&
-        body.sessionJson.length <= 32_768) ||
+        body.sessionJson.length <= 524_288) ||
       (typeof body.sessionJson === "object" &&
         body.sessionJson !== null &&
         !Array.isArray(body.sessionJson));
 
     if (!validSession) {
       return NextResponse.json(
-        { error: "Account credential is required" },
+        { error: "请先粘贴有效的账号充值凭证（内容不能为空且不超过 512KB）" },
         { status: 400 }
       );
     }
@@ -149,7 +149,7 @@ export async function POST(
           >;
         } catch {
           return NextResponse.json(
-            { error: "Invalid JSON credential format" },
+            { error: "凭证不是完整的 JSON 格式（须以 { 开头、以 } 结尾），请全选复制重试" },
             { status: 400 }
           );
         }
@@ -162,6 +162,32 @@ export async function POST(
           targetEmail = userObj.email;
         } else if (typeof parsedCredential.email === "string") {
           targetEmail = parsedCredential.email;
+        }
+        if (
+          existing.serviceCode === "chatgpt" &&
+          JSON.stringify(parsedCredential).length > 60_000
+        ) {
+          const slimUser = userObj
+            ? {
+                id: userObj.id,
+                name: userObj.name,
+                email: userObj.email,
+                idp: userObj.idp,
+                iat: userObj.iat,
+                mfa: userObj.mfa,
+              }
+            : undefined;
+          parsedCredential = {
+            ...(slimUser ? { user: slimUser } : {}),
+            ...(parsedCredential.expires ? { expires: parsedCredential.expires } : {}),
+            ...(parsedCredential.accessToken
+              ? { accessToken: parsedCredential.accessToken }
+              : {}),
+            ...(parsedCredential.authProvider
+              ? { authProvider: parsedCredential.authProvider }
+              : {}),
+            ...(parsedCredential.account ? { account: parsedCredential.account } : {}),
+          };
         }
       }
     }

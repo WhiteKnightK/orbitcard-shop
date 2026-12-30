@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
       !body.session ||
       typeof body.session !== "object" ||
       Array.isArray(body.session) ||
-      JSON.stringify(body.session).length > 32_768
+      JSON.stringify(body.session).length > 524_288
     ) {
       return NextResponse.json(
         { error: "session must be a valid JSON object" },
