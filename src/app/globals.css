@@ -239,13 +239,15 @@ body {
   border-radius: 9999px;
 }
 
-.ios-segment-active {
+.ios-segment-active,
+.ios-segmented-active {
   background: var(--ios-card-solid);
   color: var(--ios-fg);
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-.v-card {
+.v-card,
+.ios-card {
   background: var(--ios-card);
   backdrop-filter: saturate(160%) blur(18px);
   -webkit-backdrop-filter: saturate(160%) blur(18px);
@@ -327,4 +329,43 @@ body {
 .soft-card {
   background: var(--ios-card-solid);
   border: 1px solid var(--ios-border);
+}
+
+.ios-admin-input {
+  background: var(--ios-card-solid);
+  border: 1px solid var(--ios-border);
+  color: var(--ios-fg);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ios-admin-input:focus {
+  border-color: var(--ios-accent);
+  box-shadow: 0 0 0 3px var(--ios-accent-soft);
+  outline: none;
+}
+
+:root[data-theme="obsidian"] .ios-admin-shell .bg-white,
+:root[data-theme="obsidian"] .ios-admin-shell .bg-\[\#fafbf9\],
+:root[data-theme="obsidian"] .ios-admin-shell .bg-\[\#fafcf9\],
+:root[data-theme="obsidian"] .ios-admin-shell .bg-\[\#f8faf7\],
+:root[data-theme="obsidian"] .ios-admin-shell .bg-\[\#f7faf6\] {
+  background-color: var(--ios-card-solid) !important;
+}
+
+:root[data-theme="obsidian"] .ios-admin-shell .text-\[\#141915\],
+:root[data-theme="obsidian"] .ios-admin-shell .text-neutral-800,
+:root[data-theme="obsidian"] .ios-admin-shell .text-neutral-700 {
+  color: var(--ios-fg) !important;
+}
+
+:root[data-theme="obsidian"] .ios-admin-shell .text-neutral-600,
+:root[data-theme="obsidian"] .ios-admin-shell .text-neutral-500 {
+  color: var(--ios-fg-secondary) !important;
+}
+
+:root[data-theme="obsidian"] .ios-admin-shell .border-\[\#e4e9e1\],
+:root[data-theme="obsidian"] .ios-admin-shell .border-\[\#dce4d9\],
+:root[data-theme="obsidian"] .ios-admin-shell .border-\[\#edf1eb\],
+:root[data-theme="obsidian"] .ios-admin-shell .border-\[\#e6ebe3\] {
+  border-color: var(--ios-border) !important;
 }

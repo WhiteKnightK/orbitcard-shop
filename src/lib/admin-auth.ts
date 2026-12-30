@@ -2,7 +2,9 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export const ADMIN_COOKIE_NAME = "orbit_admin_session";
+export const ADMIN_PREAUTH_COOKIE_NAME = "orbit_admin_preauth";
 const SESSION_TTL_SEC = 7 * 24 * 60 * 60;
+const PREAUTH_TTL_SEC = 15 * 60;
 
 const globalAdminSecret = globalThis as unknown as {
   __orbitEphemeralAdminKey?: string;
@@ -131,6 +133,42 @@ export function isAdminRequest(request: NextRequest): boolean {
   }
   const token = request.cookies.get(ADMIN_COOKIE_NAME)?.value;
   return verifyAdminSessionToken(token);
+}
+
+// 【功能】生成绑定客户端 IP 的登录前置防爆破挑战令牌
+export function createAdminPreAuthToken(ip: string): string {
+  const { password } = getAdminPasswordConfig();
+  const expiresAt = Math.floor(Date.now() / 1000) + PREAUTH_TTL_SEC;
+  const payload = `${ip}|${expiresAt}`;
+  const sig = crypto
+    .createHmac("sha256", `orbitcard-admin-preauth:${password}`)
+    .update(payload)
+    .digest("hex");
+  return `${expiresAt}.${sig}`;
+}
+
+// 【功能】校验登录前置挑战令牌是否与当前客户端 IP 匹配且在有效期内
+export function verifyAdminPreAuthToken(
+  token: string | undefined,
+  ip: string
+): boolean {
+  if (!token) return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [expStr, sig] = parts;
+  const expiresAt = Number(expStr);
+  if (!Number.isFinite(expiresAt) || expiresAt < Math.floor(Date.now() / 1000)) {
+    return false;
+  }
+  const { password } = getAdminPasswordConfig();
+  const expected = crypto
+    .createHmac("sha256", `orbitcard-admin-preauth:${password}`)
+    .update(`${ip}|${expiresAt}`)
+    .digest("hex");
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expBuf = Buffer.from(expected, "utf8");
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
 // 【功能】未登录时返回统一 401 响应

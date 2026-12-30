@@ -2,10 +2,13 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_COOKIE_NAME,
+  ADMIN_PREAUTH_COOKIE_NAME,
+  createAdminPreAuthToken,
   createAdminSessionToken,
   getAdminPasswordConfig,
   isAdminRequest,
   isSameOriginMutation,
+  verifyAdminPreAuthToken,
 } from "@/lib/admin-auth";
 import {
   checkAdminLoginLock,
@@ -15,11 +18,12 @@ import {
   recordAdminLoginFailure,
 } from "@/lib/rate-limit";
 
-// 【功能】检查当前管理员会话状态
+// 【功能】检查当前管理员会话状态并下发绑定 IP 的前置挑战 Cookie
 export async function GET(request: NextRequest) {
   const authenticated = isAdminRequest(request);
   const { isDefaultPassword } = getAdminPasswordConfig();
-  return NextResponse.json(
+  const ip = getClientIp(request);
+  const res = NextResponse.json(
     {
       authenticated,
       isDefaultPassword:
@@ -27,14 +31,30 @@ export async function GET(request: NextRequest) {
     },
     { headers: { "Cache-Control": "no-store" } }
   );
+  res.cookies.set(ADMIN_PREAUTH_COOKIE_NAME, createAdminPreAuthToken(ip), {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    path: "/api/admin/auth",
+    maxAge: 15 * 60,
+  });
+  return res;
 }
 
-// 【功能】校验管理员密码（恒定时间比对 + 同源校验 + 单 IP 与全局防暴力猜密锁定）并签发 Strict Cookie
+// 【功能】校验管理员密码（前置 IP 挑战拦截无状态代理池脚本 + 恒定时间比对 + 防暴力猜密锁定）
 export async function POST(request: NextRequest) {
   if (!isSameOriginMutation(request)) {
     return NextResponse.json({ error: "Forbidden cross-origin request" }, { status: 403 });
   }
   const ip = getClientIp(request);
+  const preAuthToken = request.cookies.get(ADMIN_PREAUTH_COOKIE_NAME)?.value;
+  if (!verifyAdminPreAuthToken(preAuthToken, ip)) {
+    return NextResponse.json(
+      { error: "安全校验已过期，请刷新后台页面后重试" },
+      { status: 403 }
+    );
+  }
+
   const lock = checkAdminLoginLock(ip);
   if (lock.locked) {
     return NextResponse.json(

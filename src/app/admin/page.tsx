@@ -17,6 +17,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -35,6 +36,7 @@ import {
 } from "lucide-react";
 import { SERVICE_META } from "@/lib/catalog";
 import { AdminWalletPanel } from "@/components/AdminWalletPanel";
+import type { UiThemePreset } from "@/components/TopNav";
 import {
   AdminOrderRecord,
   OrderStatus,
@@ -201,25 +203,100 @@ interface AdminSettingsPayload {
 }
 
 const ORDER_STATUS_BADGE: Record<OrderStatus, { label: string; cls: string }> = {
-  pending_payment: { label: "待支付", cls: "bg-neutral-100 text-neutral-700" },
-  awaiting_credential: { label: "已付待激活", cls: "bg-emerald-50 text-emerald-800" },
-  queued: { label: "排队中", cls: "bg-neutral-100 text-neutral-700" },
-  processing: { label: "开通中", cls: "bg-[#141915] text-white" },
-  awaiting_captcha: { label: "待验证", cls: "bg-neutral-200 text-[#141915]" },
-  captcha_submitted: { label: "已提交验证", cls: "bg-[#141915] text-white" },
-  succeeded: { label: "成功", cls: "bg-emerald-50 text-emerald-700" },
-  failed: { label: "失败", cls: "bg-neutral-100 text-neutral-500 line-through" },
-  cancelled: { label: "已取消", cls: "bg-neutral-100 text-neutral-400" },
+  pending_payment: {
+    label: "待支付",
+    cls: "v-surface-muted text-[var(--ios-fg-secondary)]",
+  },
+  awaiting_credential: {
+    label: "已付待激活",
+    cls: "v-badge-ok",
+  },
+  queued: {
+    label: "排队中",
+    cls: "v-surface-muted text-[var(--ios-fg-secondary)]",
+  },
+  processing: {
+    label: "开通中",
+    cls: "v-badge-sage",
+  },
+  awaiting_captcha: {
+    label: "待验证",
+    cls: "bg-amber-500/12 text-amber-600",
+  },
+  captcha_submitted: {
+    label: "已提交验证",
+    cls: "v-badge-sage",
+  },
+  succeeded: {
+    label: "成功",
+    cls: "v-badge-ok",
+  },
+  failed: {
+    label: "失败",
+    cls: "bg-red-500/10 text-red-500 line-through",
+  },
+  cancelled: {
+    label: "已取消",
+    cls: "v-surface-muted text-[var(--ios-fg-tertiary)]",
+  },
 };
 
 const CODE_STATUS_BADGE: Record<
   RedeemCodeStatus,
   { label: string; cls: string }
 > = {
-  unused: { label: "未使用", cls: "bg-emerald-50 text-emerald-700" },
-  used: { label: "已核销", cls: "bg-[#141915] text-white" },
-  disabled: { label: "已作废", cls: "bg-neutral-100 text-neutral-500" },
+  unused: { label: "未使用", cls: "v-badge-ok" },
+  used: { label: "已核销", cls: "v-badge-sage" },
+  disabled: {
+    label: "已作废",
+    cls: "v-surface-muted text-[var(--ios-fg-tertiary)]",
+  },
 };
+
+const ADMIN_THEME_OPTIONS: Array<{
+  id: UiThemePreset;
+  label: string;
+  swatch: string;
+  ring: string;
+}> = [
+  {
+    id: "stone",
+    label: "iOS 纯净白",
+    swatch: "#F5F5F7",
+    ring: "#0071E3",
+  },
+  {
+    id: "dafeiyu",
+    label: "大肥鱼 · 灵动蓝",
+    swatch: "#EEF6FF",
+    ring: "#007AFF",
+  },
+  {
+    id: "emerald",
+    label: "iOS 薄荷青",
+    swatch: "#EEF7F1",
+    ring: "#16A34A",
+  },
+  {
+    id: "obsidian",
+    label: "iOS 暗夜黑",
+    swatch: "#1C1C1E",
+    ring: "#0A84FF",
+  },
+];
+
+const LOCAL_THEME_KEY = "orbitpay.user_theme_v2";
+const LOCAL_BRANDING_CACHE_KEY = "orbitpay.site_branding_v2";
+
+// 【功能】校验主题标识是否属于受支持的 4 套 iOS 主题
+function isValidAdminTheme(val: unknown): val is UiThemePreset {
+  return (
+    val === "stone" ||
+    val === "dafeiyu" ||
+    val === "emerald" ||
+    val === "obsidian"
+  );
+}
 
 const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = {
   overview: {
@@ -373,9 +450,14 @@ export default function AdminPage() {
   const [brandLogoDraft, setBrandLogoDraft] = useState("");
   const [defaultThemeDraft, setDefaultThemeDraft] = useState<
     "obsidian" | "stone" | "emerald" | "dafeiyu"
-  >("obsidian");
+  >("stone");
   const [savingBranding, setSavingBranding] = useState(false);
   const [brandingHint, setBrandingHint] = useState<string | null>(null);
+
+  const [uiTheme, setUiTheme] = useState<UiThemePreset>("stone");
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [liveBrandName, setLiveBrandName] = useState("");
+  const [liveLogoUrl, setLiveLogoUrl] = useState("");
 
   const effectivePlans = useMemo(
     () => settingsData?.plans ?? [],
@@ -525,7 +607,9 @@ export default function AdminPage() {
         if (data.branding) {
           setBrandNameDraft(data.branding.brandName || "");
           setBrandLogoDraft(data.branding.logoUrl || "");
-          setDefaultThemeDraft(data.branding.defaultTheme || "obsidian");
+          setDefaultThemeDraft(data.branding.defaultTheme || "stone");
+          setLiveBrandName(data.branding.brandName || "");
+          setLiveLogoUrl(data.branding.logoUrl || "");
         }
         if (data.cryptoPay) {
           setCryptoTreasuryDraft(data.cryptoPay.treasuryAddress || "");
@@ -608,7 +692,81 @@ export default function AdminPage() {
     loadSessionMessages,
   ]);
 
+  const handleSelectAdminTheme = useCallback((next: UiThemePreset) => {
+    setUiTheme(next);
+    setThemeMenuOpen(false);
+    if (typeof window !== "undefined") {
+      document.documentElement.setAttribute("data-theme", next);
+      try {
+        window.localStorage.setItem(LOCAL_THEME_KEY, next);
+      } catch {}
+    }
+  }, []);
+
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      let cachedDefault: UiThemePreset = "stone";
+      try {
+        const rawBrand = window.localStorage.getItem(LOCAL_BRANDING_CACHE_KEY);
+        if (rawBrand) {
+          const parsed = JSON.parse(rawBrand) as {
+            brandName?: string;
+            logoUrl?: string;
+            defaultTheme?: string;
+          };
+          if (isValidAdminTheme(parsed.defaultTheme)) {
+            cachedDefault = parsed.defaultTheme;
+          }
+          if (parsed.brandName) setLiveBrandName(parsed.brandName);
+          if (parsed.logoUrl) setLiveLogoUrl(parsed.logoUrl);
+        }
+      } catch {}
+      const saved = window.localStorage.getItem(LOCAL_THEME_KEY);
+      const initial = isValidAdminTheme(saved) ? saved : cachedDefault;
+      setUiTheme(initial);
+      document.documentElement.setAttribute("data-theme", initial);
+    }
+
+    fetch("/api/site-config", { cache: "no-store" })
+      .then((r) => r.json())
+      .then(
+        (data: {
+          branding?: {
+            brandName?: string;
+            logoUrl?: string;
+            defaultTheme?: string;
+          };
+        }) => {
+          if (data.branding) {
+            const defTheme: UiThemePreset = isValidAdminTheme(
+              data.branding.defaultTheme
+            )
+              ? data.branding.defaultTheme
+              : "stone";
+            setLiveBrandName(data.branding.brandName || "");
+            setLiveLogoUrl(data.branding.logoUrl || "");
+            if (typeof window !== "undefined") {
+              try {
+                window.localStorage.setItem(
+                  LOCAL_BRANDING_CACHE_KEY,
+                  JSON.stringify({
+                    brandName: data.branding.brandName || "",
+                    logoUrl: data.branding.logoUrl || "",
+                    defaultTheme: defTheme,
+                  })
+                );
+              } catch {}
+              const userChosen = window.localStorage.getItem(LOCAL_THEME_KEY);
+              if (!isValidAdminTheme(userChosen)) {
+                setUiTheme(defTheme);
+                document.documentElement.setAttribute("data-theme", defTheme);
+              }
+            }
+          }
+        }
+      )
+      .catch(() => {});
+
     fetch("/api/admin/auth", { cache: "no-store" })
       .then((r) => r.json())
       .then((data: { authenticated?: boolean; isDefaultPassword?: boolean }) => {
@@ -620,6 +778,26 @@ export default function AdminPage() {
       })
       .finally(() => setAuthLoading(false));
   }, []);
+
+  const resolvedAdminBrandName =
+    liveBrandName.trim() || (uiTheme === "dafeiyu" ? "大肥鱼代充" : "OrbitPay");
+  const resolvedAdminLogo =
+    liveLogoUrl.trim() ||
+    (uiTheme === "dafeiyu" ? "/brand/dafeiyu-avatar.webp" : "");
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = `${resolvedAdminBrandName} · 运营管理后台`;
+    let link = document.querySelector(
+      "link[rel='icon']"
+    ) as HTMLLinkElement | null;
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      document.head.appendChild(link);
+    }
+    link.href = resolvedAdminLogo || "/icon.svg";
+  }, [resolvedAdminBrandName, resolvedAdminLogo]);
 
   useEffect(() => {
     if (authenticated) {
@@ -1142,57 +1320,122 @@ export default function AdminPage() {
     return Math.max(1, ...dashboard.daily.map((d) => d.pv));
   }, [dashboard]);
 
+  const renderThemePopover = () => (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setThemeMenuOpen((v) => !v)}
+        className="v-surface-muted inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)]"
+      >
+        <Palette className="h-3.5 w-3.5 text-[var(--ios-accent)]" />
+        <span>外观</span>
+      </button>
+      {themeMenuOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setThemeMenuOpen(false)}
+          />
+          <div className="ios-glass-bar absolute right-0 z-50 mt-2 w-48 rounded-[20px] p-1.5 shadow-xl">
+            <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-[var(--ios-fg-tertiary)] uppercase">
+              前后台同步主题
+            </div>
+            {ADMIN_THEME_OPTIONS.map((opt) => {
+              const active = uiTheme === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleSelectAdminTheme(opt.id)}
+                  className={`flex w-full items-center justify-between rounded-[12px] px-2.5 py-2 text-xs transition ${
+                    active
+                      ? "bg-[var(--ios-accent-soft)] font-semibold text-[var(--ios-accent)]"
+                      : "text-[var(--ios-fg)] hover:bg-[var(--ios-fill)]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span
+                      style={{
+                        backgroundColor: opt.swatch,
+                        boxShadow: `inset 0 0 0 2px ${opt.ring}`,
+                      }}
+                      className="h-3.5 w-3.5 rounded-full"
+                    />
+                    <span>{opt.label}</span>
+                  </span>
+                  {active && <Check className="h-3.5 w-3.5" />}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   if (authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f5f7f3]">
-        <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--ios-accent)]" />
       </div>
     );
   }
 
   if (!authenticated) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f5f7f3] px-4">
-        <div className="w-full max-w-sm rounded-3xl border border-[#e4e9e1] bg-white p-7 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
-              <Lock className="h-5 w-5" />
+      <div className="ios-admin-shell flex min-h-screen items-center justify-center px-4">
+        <div className="v-card w-full max-w-sm rounded-[30px] p-7">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              {resolvedAdminLogo ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={resolvedAdminLogo}
+                  alt={resolvedAdminBrandName}
+                  className="h-11 w-11 shrink-0 rounded-[13px] object-cover shadow-xs ring-1 ring-black/8"
+                />
+              ) : (
+                <div className="v-badge-sage flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px]">
+                  <Lock className="h-5 w-5" />
+                </div>
+              )}
+              <div>
+                <h1 className="text-lg font-bold tracking-tight text-[var(--ios-fg)]">
+                  {resolvedAdminBrandName} 后台
+                </h1>
+                <p className="text-xs text-[var(--ios-fg-secondary)]">
+                  订单、卡密、定价、客服与推送控制台
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-semibold text-[#141915]">
-                OrbitPay 运营后台
-              </h1>
-              <p className="text-xs text-neutral-500">
-                订单、卡密、定价、客服与推送控制台
-              </p>
-            </div>
+            {renderThemePopover()}
           </div>
 
           <form onSubmit={handleLogin} className="mt-6 space-y-4">
             <div>
-              <label className="block text-xs font-medium text-neutral-700">
+              <label className="block text-xs font-semibold text-[var(--ios-fg)]">
                 管理员密码
               </label>
               <input
                 type="password"
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="输入 ADMIN_PASSWORD"
+                placeholder="输入管理员密码"
                 autoFocus
-                className="mt-1.5 w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3.5 py-2.5 text-sm text-[#141915] outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/15"
+                className="ios-admin-input mt-1.5 w-full rounded-[14px] px-3.5 py-2.5 text-sm"
               />
               {isDefaultPassword && (
-                <p className="mt-1.5 text-[11px] text-neutral-500">
-                  未配置 ADMIN_PASSWORD 时默认开发密码：
-                  <code className="ml-1 rounded bg-[#f0f3ee] px-1.5 py-0.5 font-mono text-[#141915]">
-                    admin123
+                <p className="mt-1.5 text-[11px] text-[var(--ios-fg-secondary)]">
+                  本地开发默认密码：
+                  <code className="v-surface-muted ml-1 rounded px-1.5 py-0.5 font-mono text-[var(--ios-fg)]">
+                    dev-only-local-admin
                   </code>
                 </p>
               )}
             </div>
 
             {authError && (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-100 px-3 py-2 text-xs text-[#141915]">
+              <div className="rounded-[14px] border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-500">
                 {authError}
               </div>
             )}
@@ -1200,7 +1443,7 @@ export default function AdminPage() {
             <button
               type="submit"
               disabled={signingIn || !passwordInput}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#141915] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-60"
+              className="v-pill-primary flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
             >
               {signingIn && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>进入管理后台</span>
@@ -1209,10 +1452,10 @@ export default function AdminPage() {
             <div className="pt-1 text-center">
               <Link
                 href="/"
-                className="inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-[#141915]"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-accent)]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span>返回前台充值页</span>
+                <span>返回前台商店</span>
               </Link>
             </div>
           </form>
@@ -1278,36 +1521,43 @@ export default function AdminPage() {
   ];
 
   const renderSidebarContent = () => (
-    <div className="flex h-full flex-col bg-[#141915] text-white">
-      {/* Brand */}
-      <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
+    <div className="ios-glass-bar flex h-full flex-col border-r border-[var(--ios-border)] text-[var(--ios-fg)]">
+      <div className="flex h-16 items-center justify-between border-b border-[var(--ios-border)] px-5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-600 text-white font-bold text-sm">
-            O
-          </div>
-          <div>
-            <div className="text-sm font-semibold tracking-tight text-white">
-              OrbitPay Admin
+          {resolvedAdminLogo ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={resolvedAdminLogo}
+              alt={resolvedAdminBrandName}
+              className="h-9 w-9 shrink-0 rounded-[11px] object-cover shadow-xs ring-1 ring-black/8"
+            />
+          ) : (
+            <div className="v-pill-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] text-sm font-bold">
+              {resolvedAdminBrandName.slice(0, 1).toUpperCase()}
             </div>
-            <div className="text-[10px] text-neutral-400">
-              AI 自动代充控制台
+          )}
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold tracking-tight text-[var(--ios-fg)]">
+              {resolvedAdminBrandName}
+            </div>
+            <div className="text-[10px] font-medium text-[var(--ios-fg-secondary)]">
+              iOS 运营管理控制台
             </div>
           </div>
         </div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="rounded-lg p-1 text-neutral-400 hover:bg-white/10 hover:text-white lg:hidden"
+          className="v-surface-muted rounded-full p-1.5 text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)] lg:hidden"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Navigation Groups */}
       <div className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
         {navGroups.map((group) => (
           <div key={group.group}>
-            <div className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+            <div className="mb-2 px-3 text-[10px] font-semibold tracking-wider text-[var(--ios-fg-tertiary)] uppercase">
               {group.group}
             </div>
             <div className="space-y-1">
@@ -1322,16 +1572,16 @@ export default function AdminPage() {
                       setSection(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                    className={`flex w-full items-center justify-between rounded-[14px] px-3 py-2.5 text-xs font-semibold transition ${
                       active
-                        ? "bg-emerald-600 text-white shadow-xs"
-                        : "text-neutral-300 hover:bg-white/8 hover:text-white"
+                        ? "v-pill-primary"
+                        : "text-[var(--ios-fg-secondary)] hover:bg-[var(--ios-fill)] hover:text-[var(--ios-fg)]"
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
                       <Icon
                         className={`h-4 w-4 ${
-                          active ? "text-white" : "text-neutral-400"
+                          active ? "text-white" : "text-[var(--ios-accent)]"
                         }`}
                       />
                       <span>{item.label}</span>
@@ -1340,10 +1590,10 @@ export default function AdminPage() {
                       <span
                         className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold tabular-nums ${
                           active
-                            ? "bg-white/20 text-white"
+                            ? "bg-white/22 text-white"
                             : item.badgeGreen
-                            ? "bg-emerald-600 text-white"
-                            : "bg-white/10 text-neutral-300"
+                            ? "bg-[var(--ios-green)] text-white"
+                            : "v-surface-muted text-[var(--ios-fg-secondary)]"
                         }`}
                       >
                         {item.badge}
@@ -1357,15 +1607,14 @@ export default function AdminPage() {
         ))}
       </div>
 
-      {/* Sidebar Footer */}
-      <div className="border-t border-white/10 p-3 space-y-2">
-        <div className="rounded-xl bg-white/5 px-3 py-2.5 text-[11px]">
-          <div className="flex items-center gap-2 text-neutral-300">
+      <div className="space-y-2 border-t border-[var(--ios-border)] p-3">
+        <div className="ios-cell rounded-[16px] px-3 py-2.5 text-[11px]">
+          <div className="flex items-center gap-2 font-medium text-[var(--ios-fg)]">
             <span
               className={`h-2 w-2 rounded-full ${
                 dashboard?.upstream.connected
-                  ? "bg-emerald-400"
-                  : "bg-neutral-500"
+                  ? "bg-[var(--ios-green)]"
+                  : "bg-[var(--ios-fg-tertiary)]"
               }`}
             />
             <span>
@@ -1376,15 +1625,15 @@ export default function AdminPage() {
                 : "当前为本地演示模式"}
             </span>
           </div>
-          <div className="mt-1 text-[10px] text-neutral-500">
-            SQLite · 汇率 1 USD = ¥{dashboard?.fxRate ?? 7.25}
+          <div className="mt-1 text-[10px] text-[var(--ios-fg-secondary)]">
+            SQLite · 汇率 1 USD = ¥{dashboard?.fxRate ?? 6.63}
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
           <Link
             href="/"
-            className="flex items-center justify-center gap-1.5 rounded-xl bg-white/8 px-2.5 py-2 text-[11px] font-medium text-neutral-200 transition hover:bg-white/15"
+            className="ios-cell flex items-center justify-center gap-1.5 rounded-[14px] px-2.5 py-2 text-[11px] font-semibold text-[var(--ios-fg)] transition hover:text-[var(--ios-accent)]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             <span>前台</span>
@@ -1392,7 +1641,7 @@ export default function AdminPage() {
           <button
             type="button"
             onClick={handleLogout}
-            className="flex items-center justify-center gap-1.5 rounded-xl bg-white/8 px-2.5 py-2 text-[11px] font-medium text-neutral-300 transition hover:bg-white/15 hover:text-white"
+            className="ios-cell flex items-center justify-center gap-1.5 rounded-[14px] px-2.5 py-2 text-[11px] font-semibold text-[var(--ios-fg-secondary)] transition hover:text-red-500"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>退出</span>
@@ -1405,53 +1654,50 @@ export default function AdminPage() {
   const meta = SECTION_META[section];
 
   return (
-    <div className="flex min-h-screen bg-[#f5f7f3] text-[#141915]">
-      {/* Desktop Fixed Sidebar */}
+    <div className="ios-admin-shell flex min-h-screen text-[var(--ios-fg)]">
       <aside className="hidden w-60 shrink-0 lg:fixed lg:inset-y-0 lg:left-0 lg:block">
         {renderSidebarContent()}
       </aside>
 
-      {/* Mobile Drawer Sidebar */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div className="w-64 shrink-0 shadow-2xl">
             {renderSidebarContent()}
           </div>
           <div
-            className="flex-1 bg-black/50 backdrop-blur-xs"
+            className="flex-1 bg-black/40 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
         </div>
       )}
 
-      {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col lg:pl-60">
-        {/* Top Header Bar */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#e4e9e1] bg-white/90 px-4 backdrop-blur-md sm:px-6">
+        <header className="ios-glass-bar sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[var(--ios-border)] px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-xl border border-[#e4e9e1] p-2 text-neutral-700 hover:bg-neutral-50 lg:hidden"
+              className="ios-cell rounded-[12px] p-2 text-[var(--ios-fg)] lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
             <div>
-              <h1 className="text-base font-semibold text-[#141915]">
+              <h1 className="text-base font-bold tracking-tight text-[var(--ios-fg)]">
                 {meta.title}
               </h1>
-              <p className="hidden text-[11px] text-neutral-500 sm:block">
+              <p className="hidden text-[11px] text-[var(--ios-fg-secondary)] sm:block">
                 {meta.subtitle}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            {renderThemePopover()}
             <button
               type="button"
               onClick={() => void refreshAll()}
               disabled={loadingData}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4e9e1] bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50"
+              className="ios-cell inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-[var(--ios-fg)] transition hover:text-[var(--ios-accent)]"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loadingData ? "animate-spin" : ""}`}
@@ -1460,7 +1706,7 @@ export default function AdminPage() {
             </button>
             <Link
               href="/"
-              className="hidden items-center gap-1.5 rounded-xl bg-[#141915] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-neutral-800 sm:inline-flex"
+              className="v-pill-primary hidden h-8.5 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold sm:inline-flex"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               <span>打开前台</span>
@@ -1468,7 +1714,6 @@ export default function AdminPage() {
           </div>
         </header>
 
-        {/* Main Workspace */}
         <main className="mx-auto w-full max-w-[1240px] flex-1 space-y-6 p-4 sm:p-6">
           {isDefaultPassword && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#dce4d9] bg-white px-4 py-2.5 text-xs text-neutral-700">
@@ -1500,10 +1745,10 @@ export default function AdminPage() {
             <div className="space-y-6">
               {/* 4 KPI Cards */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                <div className="v-card rounded-[24px] p-5">
                   <div className="flex items-center justify-between text-xs text-neutral-500">
                     <span>今日访问 (UV / PV)</span>
-                    <Users className="h-4 w-4 text-emerald-600" />
+                    <Users className="h-4 w-4 text-[var(--ios-accent)]" />
                   </div>
                   <div className="mt-2.5 flex items-baseline gap-2">
                     <span className="text-2xl font-bold tabular-nums">
@@ -1518,10 +1763,10 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                <div className="v-card rounded-[24px] p-5">
                   <div className="flex items-center justify-between text-xs text-neutral-500">
                     <span>今日跑单（成功 / 已付）</span>
-                    <ShoppingBag className="h-4 w-4 text-emerald-600" />
+                    <ShoppingBag className="h-4 w-4 text-[var(--ios-accent)]" />
                   </div>
                   <div className="mt-2.5 flex items-baseline gap-2">
                     <span className="text-2xl font-bold tabular-nums text-emerald-700">
@@ -1538,10 +1783,10 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                <div className="v-card rounded-[24px] p-5">
                   <div className="flex items-center justify-between text-xs text-neutral-500">
                     <span>今日毛利 / 营收</span>
-                    <TrendingUp className="h-4 w-4 text-emerald-600" />
+                    <TrendingUp className="h-4 w-4 text-[var(--ios-accent)]" />
                   </div>
                   <div className="mt-2.5 flex items-baseline gap-2">
                     <span className="text-2xl font-bold tabular-nums text-emerald-700">
@@ -1557,10 +1802,10 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-[#e4e9e1] bg-white p-5">
+                <div className="v-card rounded-[24px] p-5">
                   <div className="flex items-center justify-between text-xs text-neutral-500">
                     <span>Orbitcard 通道与库存</span>
-                    <Wallet className="h-4 w-4 text-emerald-600" />
+                    <Wallet className="h-4 w-4 text-[var(--ios-accent)]" />
                   </div>
                   {dashboard.upstream.configured &&
                   dashboard.upstream.connected ? (
@@ -1593,7 +1838,7 @@ export default function AdminPage() {
               </div>
 
               {/* Trend Bar + Summary Strip */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold text-[#141915]">
@@ -1609,7 +1854,7 @@ export default function AdminPage() {
                     </p>
                   </div>
 
-                  <div className="inline-flex items-center gap-1 rounded-full bg-[#f3f6f1] p-1">
+                  <div className="ios-segmented inline-flex items-center gap-0.5 p-1">
                     {[7, 14, 30].map((d) => (
                       <button
                         key={d}
@@ -1620,8 +1865,8 @@ export default function AdminPage() {
                         }}
                         className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
                           days === d
-                            ? "bg-[#141915] text-white"
-                            : "text-neutral-600 hover:text-[#141915]"
+                            ? "ios-segment-active font-semibold"
+                            : "text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
                         }`}
                       >
                         近 {d} 天
@@ -1678,7 +1923,7 @@ export default function AdminPage() {
 
               {/* Daily Table + Plan Interest */}
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-                <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-7">
+                <section className="v-card rounded-[26px] p-5 xl:col-span-7">
                   <h2 className="text-sm font-semibold text-[#141915]">
                     每日跑单与财务明细
                   </h2>
@@ -1732,7 +1977,7 @@ export default function AdminPage() {
                   </div>
                 </section>
 
-                <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-5">
+                <section className="v-card rounded-[26px] p-5 xl:col-span-5">
                   <h2 className="text-sm font-semibold text-[#141915]">
                     用户看了什么 vs 买了什么
                   </h2>
@@ -1797,7 +2042,7 @@ export default function AdminPage() {
 
           {/* ==================== 2. ORDERS ==================== */}
           {section === "orders" && (
-            <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+            <section className="v-card rounded-[26px] p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-sm font-semibold text-[#141915]">
                   全部订单流水（共 {orders.length} 条）
@@ -2005,9 +2250,9 @@ export default function AdminPage() {
           {/* ==================== 3. REDEEM CODES ==================== */}
           {section === "codes" && (
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-4">
+              <section className="v-card rounded-[26px] p-5 xl:col-span-4">
                 <div className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-emerald-600" />
+                  <KeyRound className="h-4 w-4 text-[var(--ios-accent)]" />
                   <h2 className="text-sm font-semibold text-[#141915]">
                     批量生成卡密
                   </h2>
@@ -2153,7 +2398,7 @@ export default function AdminPage() {
                   <button
                     type="submit"
                     disabled={generating}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                    className="v-pill-primary flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold disabled:opacity-60"
                   >
                     {generating ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2199,7 +2444,7 @@ export default function AdminPage() {
                 )}
               </section>
 
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 xl:col-span-8">
+              <section className="v-card rounded-[26px] p-5 xl:col-span-8">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-sm font-semibold text-[#141915]">
                     卡密库存列表（共 {codes.length} 张）
@@ -2366,9 +2611,9 @@ export default function AdminPage() {
 
           {/* ==================== 4. PRICING ==================== */}
           {section === "pricing" && (
-            <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+            <section className="v-card rounded-[26px] p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex items-center gap-1 rounded-full bg-[#f0f3ee] p-1">
+                <div className="ios-segmented inline-flex items-center gap-0.5 p-1">
                   {(["chatgpt", "grok", "google-one"] as ServiceCode[]).map(
                     (svc) => (
                       <button
@@ -2377,8 +2622,8 @@ export default function AdminPage() {
                         onClick={() => setPricingServiceFilter(svc)}
                         className={`rounded-full px-4 py-1.5 text-xs font-medium transition ${
                           pricingServiceFilter === svc
-                            ? "bg-[#141915] text-white"
-                            : "text-neutral-600 hover:text-[#141915]"
+                            ? "ios-segment-active font-semibold"
+                            : "text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
                         }`}
                       >
                         {SERVICE_META[svc].label}
@@ -2399,7 +2644,7 @@ export default function AdminPage() {
                       savingPricing || Object.keys(priceDrafts).length === 0
                     }
                     onClick={() => void handleSavePricing()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    className="v-pill-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition disabled:opacity-50"
                   >
                     {savingPricing ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2541,7 +2786,7 @@ export default function AdminPage() {
           {/* ==================== 5. SUPPORT CHAT ==================== */}
           {section === "support" && (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-4 md:col-span-4">
+              <section className="v-card rounded-[26px] p-4 md:col-span-4">
                 <div className="mb-3 flex items-center justify-between px-1">
                   <h2 className="text-sm font-semibold text-[#141915]">
                     客户会话（{supportSessions.length}）
@@ -2604,7 +2849,7 @@ export default function AdminPage() {
                 )}
               </section>
 
-              <section className="flex h-[540px] flex-col rounded-3xl border border-[#e4e9e1] bg-white md:col-span-8">
+              <section className="flex h-[540px] flex-col v-card rounded-[26px] md:col-span-8">
                 {!activeSessionId ? (
                   <div className="flex flex-1 flex-col items-center justify-center text-xs text-neutral-400">
                     <MessageSquare className="mb-2 h-6 w-6 text-neutral-300" />
@@ -2691,7 +2936,7 @@ export default function AdminPage() {
           {section === "settings" && settingsData && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               {/* Multi-Theme & White-Label Branding Card */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5 lg:col-span-2">
+              <section className="v-card rounded-[26px] p-5 lg:col-span-2">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold text-[#141915]">
@@ -2726,10 +2971,10 @@ export default function AdminPage() {
                       }
                       className="w-full rounded-xl border border-[#dce4d9] bg-[#fafbf9] px-3 py-2 text-xs text-[#141915] outline-none"
                     >
-                      <option value="stone">极简亮白（开源默认）</option>
-                      <option value="dafeiyu">大肥鱼 · 晴空亮蓝</option>
-                      <option value="emerald">翡翠薄荷白</option>
-                      <option value="obsidian">夜间暗黑</option>
+                      <option value="stone">iOS 纯净白（开源默认）</option>
+                      <option value="dafeiyu">大肥鱼 · 灵动蓝</option>
+                      <option value="emerald">iOS 薄荷青</option>
+                      <option value="obsidian">iOS 暗夜黑</option>
                     </select>
                   </div>
 
@@ -2776,11 +3021,11 @@ export default function AdminPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setDefaultThemeDraft("obsidian");
+                        setDefaultThemeDraft("stone");
                         setBrandNameDraft("");
                         setBrandLogoDraft("");
                       }}
-                      className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100"
+                      className="ios-cell rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
                     >
                       恢复开源默认中性预设（OrbitPay）
                     </button>
@@ -2805,15 +3050,16 @@ export default function AdminPage() {
                           }),
                         });
                         if (res.ok) {
+                          handleSelectAdminTheme(defaultThemeDraft);
                           await loadSettings();
-                          setBrandingHint("品牌与默认主题已保存，前台刷新即生效");
+                          setBrandingHint("品牌与默认主题已保存，前后台已实时同步生效");
                           setTimeout(() => setBrandingHint(null), 3000);
                         }
                       } finally {
                         setSavingBranding(false);
                       }
                     }}
-                    className="rounded-xl bg-[#141915] px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+                    className="v-pill-primary rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50"
                   >
                     {savingBranding ? "保存中…" : "保存品牌与主题设置"}
                   </button>
@@ -2821,9 +3067,9 @@ export default function AdminPage() {
               </section>
 
               {/* PushPlus Card */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                  <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
                     <BellRing className="h-5 w-5" />
                   </div>
                   <div>
@@ -2891,9 +3137,9 @@ export default function AdminPage() {
               </section>
 
               {/* Accounting FX Rate */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                  <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
                     <TrendingUp className="h-5 w-5" />
                   </div>
                   <div>
@@ -2939,10 +3185,10 @@ export default function AdminPage() {
               </section>
 
               {/* EPay / MaPay / DuluPay Gateway Configuration */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                    <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
                       <CreditCard className="h-5 w-5" />
                     </div>
                     <div>
@@ -3074,7 +3320,7 @@ export default function AdminPage() {
                       <button
                         type="submit"
                         disabled={savingEpay}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        className="v-pill-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-60"
                       >
                         <Save className="h-3.5 w-3.5" />
                         <span>保存支付配置</span>
@@ -3085,10 +3331,10 @@ export default function AdminPage() {
               </section>
 
               {/* Multi-Chain EVM USDT/USDC Crypto Payment Gateway (evm-crypto-hook) */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                    <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
                       <CreditCard className="h-5 w-5" />
                     </div>
                     <div>
@@ -3230,7 +3476,7 @@ export default function AdminPage() {
                       <button
                         type="submit"
                         disabled={savingCrypto}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        className="v-pill-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-60"
                       >
                         <Save className="h-3.5 w-3.5" />
                         <span>保存加密收款配置</span>
@@ -3241,10 +3487,10 @@ export default function AdminPage() {
               </section>
 
               {/* Fixed-Amount QR Code Mapping (Prevent Buyer Wrong-Amount Input) */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                    <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
                       <CreditCard className="h-5 w-5" />
                     </div>
                     <div>
@@ -3372,10 +3618,10 @@ export default function AdminPage() {
               </section>
 
               {/* Platform Contacts Display Manager */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                    <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
                       <MessageSquare className="h-5 w-5" />
                     </div>
                     <div>
@@ -3472,9 +3718,9 @@ export default function AdminPage() {
               </section>
 
               {/* Orbitcard Upstream Status */}
-              <section className="rounded-3xl border border-[#e4e9e1] bg-white p-5">
+              <section className="v-card rounded-[26px] p-5">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#141915] text-emerald-400">
+                  <div className="v-badge-sage flex h-10 w-10 items-center justify-center rounded-[13px]">
                     <Wallet className="h-5 w-5" />
                   </div>
                   <div>
