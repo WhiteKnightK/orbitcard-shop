@@ -345,6 +345,40 @@ body {
   outline: none;
 }
 
+:root:not([data-theme="obsidian"]) .ios-admin-shell {
+  background-color: #fafafa !important;
+  background-image: none !important;
+  color: #09090b;
+}
+
+:root:not([data-theme="obsidian"]) .ios-admin-shell .ios-glass-bar {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  border-color: #e4e4e7 !important;
+  box-shadow: none !important;
+}
+
+:root:not([data-theme="obsidian"]) .ios-admin-shell .v-card,
+:root:not([data-theme="obsidian"]) .ios-admin-shell .ios-card {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  border: 1px solid #e4e4e7 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.03) !important;
+}
+
+:root:not([data-theme="obsidian"]) .ios-admin-shell .v-pill-primary {
+  background: #18181b !important;
+  color: #ffffff !important;
+  border-radius: 8px !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important;
+}
+
+:root:not([data-theme="obsidian"]) .ios-admin-shell .v-surface-muted {
+  background: #f4f4f5 !important;
+  border-radius: 8px;
+}
+
 :root[data-theme="obsidian"] .ios-admin-shell .bg-white,
 :root[data-theme="obsidian"] .ios-admin-shell .bg-\[\#fafbf9\],
 :root[data-theme="obsidian"] .ios-admin-shell .bg-\[\#fafcf9\],

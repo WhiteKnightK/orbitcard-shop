@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit, parseJsonObject } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, parseJsonObject } from "@/lib/rate-limit";
 import {
   getResellerOrderByNo,
   getWholesaleCatalogForReseller,
@@ -9,7 +9,10 @@ import {
 
 // 【功能】提供给经典版独角数卡（PHP 二开）或脚本对接的极简 JSON 供货接口（支持查余额、查商品、幂等提卡与查单）
 export async function POST(request: NextRequest) {
-  const auth = verifySimpleResellerHeaders(request.headers);
+  const auth = verifySimpleResellerHeaders(
+    request.headers,
+    getClientIp(request)
+  );
   if (!auth.ok) {
     return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
   }

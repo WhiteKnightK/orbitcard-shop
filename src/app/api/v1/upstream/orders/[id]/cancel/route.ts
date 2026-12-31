@@ -15,6 +15,7 @@ export async function POST(
     method: "POST",
     pathname: request.nextUrl.pathname,
     rawBody,
+    request,
   });
   if (!auth.ok) {
     return NextResponse.json(

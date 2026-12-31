@@ -13,6 +13,7 @@ export async function GET(request: NextRequest) {
     method: "GET",
     pathname: request.nextUrl.pathname,
     rawBody: "",
+    request,
   });
   if (!auth.ok) {
     return NextResponse.json(

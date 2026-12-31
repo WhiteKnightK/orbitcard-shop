@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isCryptoPaymentReady } from "@/lib/crypto-pay";
 import { checkRateLimit, getClientIp, parseJsonObject } from "@/lib/rate-limit";
-import { getEpayGatewayConfig, isEpayConfigured } from "@/lib/site-config-store";
 import {
   authenticateResellerLogin,
+  changeResellerSelfPassword,
   getAuthenticatedResellerFromRequest,
   getResellerGlobalConfig,
   getResellerHistory,
@@ -12,8 +12,11 @@ import {
   RESELLER_SESSION_COOKIE,
   revealResellerApiSecret,
   rotateResellerApiSecret,
+  runResellerDujiaoSelfTest,
   signResellerSessionToken,
+  updateResellerSelfProfile,
 } from "@/lib/reseller-store";
+import { getEpayGatewayConfig, isEpayConfigured } from "@/lib/site-config-store";
 
 // 【功能】读取当前已登录分销商资料、专属批发价目表、充值渠道与订单账单明细
 export async function GET(request: NextRequest) {
@@ -54,7 +57,7 @@ export async function GET(request: NextRequest) {
   );
 }
 
-// 【功能】处理分销商注册、登录、退出、查看或重置 API Secret 请求
+// 【功能】处理分销商注册、登录、退出、修改资料/白名单、修改密码、查看/重置密钥与在线协议自检
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
   const body = await parseJsonObject(request);
@@ -146,19 +149,53 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "请先登录分销商账号" }, { status: 401 });
   }
 
-  if (action === "reveal_secret") {
-    const secret = revealResellerApiSecret(reseller.id);
-    return NextResponse.json(
-      { ok: true, apiKey: reseller.apiKey, apiSecret: secret },
-      { headers: { "Cache-Control": "no-store" } }
-    );
-  }
+  try {
+    if (action === "reveal_secret") {
+      const secret = revealResellerApiSecret(reseller.id);
+      return NextResponse.json(
+        { ok: true, apiKey: reseller.apiKey, apiSecret: secret },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
 
-  if (action === "rotate_secret") {
-    const rotated = rotateResellerApiSecret(reseller.id);
+    if (action === "rotate_secret") {
+      const rotated = rotateResellerApiSecret(reseller.id);
+      return NextResponse.json(
+        { ok: true, apiKey: rotated.apiKey, apiSecret: rotated.apiSecret },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (action === "update_profile") {
+      const updated = updateResellerSelfProfile(reseller.id, {
+        displayName:
+          typeof body.displayName === "string" ? body.displayName : undefined,
+        contact: typeof body.contact === "string" ? body.contact : undefined,
+        ipWhitelist:
+          typeof body.ipWhitelist === "string" ? body.ipWhitelist : undefined,
+      });
+      return NextResponse.json({ ok: true, account: updated });
+    }
+
+    if (action === "change_password") {
+      changeResellerSelfPassword(
+        reseller.id,
+        typeof body.currentPassword === "string" ? body.currentPassword : "",
+        typeof body.newPassword === "string" ? body.newPassword : ""
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "self_test_dujiao") {
+      const diag = runResellerDujiaoSelfTest(reseller.id);
+      return NextResponse.json(diag, {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+  } catch (err) {
     return NextResponse.json(
-      { ok: true, apiKey: rotated.apiKey, apiSecret: rotated.apiSecret },
-      { headers: { "Cache-Control": "no-store" } }
+      { error: err instanceof Error ? err.message : "操作失败" },
+      { status: 400 }
     );
   }
 

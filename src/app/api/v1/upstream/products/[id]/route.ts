@@ -16,6 +16,7 @@ export async function GET(
     method: "GET",
     pathname: request.nextUrl.pathname,
     rawBody: "",
+    request,
   });
   if (!auth.ok) {
     return NextResponse.json(

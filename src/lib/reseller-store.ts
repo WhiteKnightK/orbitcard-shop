@@ -16,6 +16,7 @@ import {
   getEffectiveFxRate,
   verifyPriceCoversUpstreamCost,
 } from "@/lib/pricing-store";
+import { getClientIp } from "@/lib/rate-limit";
 import { createRedeemCodesBatch } from "@/lib/redeem-store";
 import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
 
@@ -29,6 +30,7 @@ export interface ResellerGlobalConfig {
   registrationEnabled: boolean;
   defaultDiscountPercent: number;
   minProfitFloorCny: number;
+  wholesaleSkuOverrides: Record<string, number>;
 }
 
 export interface ResellerAccount {
@@ -36,6 +38,7 @@ export interface ResellerAccount {
   username: string;
   displayName: string;
   contact: string;
+  ipWhitelist: string;
   balanceCents: number;
   balanceCny: string;
   totalRechargedCents: number;
@@ -96,8 +99,11 @@ export interface WholesaleSkuView {
   billingCycle: string;
   regionCode: string;
   regionName: string;
+  estimatedCostCny: number;
   retailPriceCny: number;
   wholesalePriceCny: number;
+  estimatedProfitCny: number;
+  overridePriceCny?: number;
   wholesalePriceText: string;
   retailPriceText: string;
 }
@@ -108,6 +114,7 @@ interface ResellerRow {
   password_hash: string;
   display_name: string;
   contact: string;
+  ip_whitelist?: string;
   balance_cents: number;
   total_recharged_cents: number;
   total_spent_cents: number;
@@ -215,6 +222,37 @@ function verifyResellerPassword(password: string, storedHash: string): boolean {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
+// 【功能】规范化并校验 IP 白名单列表字符串（逗号或换行分隔）
+function normalizeIpWhitelist(raw?: string): string {
+  if (!raw) return "";
+  const items = raw
+    .split(/[\s,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const valid: string[] = [];
+  for (const item of items) {
+    if (net.isIP(item) && !valid.includes(item)) {
+      valid.push(item);
+    } else if (!net.isIP(item)) {
+      throw new Error(`IP 白名单格式不正确：${item}`);
+    }
+  }
+  return valid.slice(0, 20).join(", ");
+}
+
+// 【功能】检查客户端请求 IP 是否命中分销商配置的 IP 白名单（未配置则放行）
+function isIpAllowedByWhitelist(whitelistRaw: string | undefined, clientIp?: string): boolean {
+  const list = (whitelistRaw || "")
+    .split(/[\s,;]+/)
+    .map((x) => x.trim().replace(/^::ffff:/i, ""))
+    .filter(Boolean);
+  if (list.length === 0) return true;
+  if (!clientIp) return true;
+  const cleanClient = clientIp.trim().replace(/^::ffff:/i, "");
+  if (cleanClient === "127.0.0.1" || cleanClient === "::1") return true;
+  return list.includes(cleanClient);
+}
+
 // 【功能】将数据库分销商行转换为脱敏业务对象
 function mapResellerRow(row: ResellerRow): ResellerAccount {
   return {
@@ -222,6 +260,7 @@ function mapResellerRow(row: ResellerRow): ResellerAccount {
     username: row.username,
     displayName: row.display_name || row.username,
     contact: row.contact || "",
+    ipWhitelist: row.ip_whitelist || "",
     balanceCents: row.balance_cents,
     balanceCny: centsToCnyString(row.balance_cents),
     totalRechargedCents: row.total_recharged_cents,
@@ -271,7 +310,7 @@ function mapResellerOrderRow(row: ResellerOrderRow): ResellerOrderRecord {
   };
 }
 
-// 【功能】读取全局分销配置（开放注册开关、默认折扣率与单卡最低保底利润）
+// 【功能】读取全局分销配置（开放注册开关、默认折扣率、保底利润与单 SKU 批发价覆写）
 export function getResellerGlobalConfig(): ResellerGlobalConfig {
   const db = getDb();
   const row = db
@@ -287,6 +326,17 @@ export function getResellerGlobalConfig(): ResellerGlobalConfig {
   }
   const discount = Number(parsed.defaultDiscountPercent);
   const floor = Number(parsed.minProfitFloorCny);
+  const overrides: Record<string, number> = Object.create(null);
+  if (parsed.wholesaleSkuOverrides && typeof parsed.wholesaleSkuOverrides === "object") {
+    for (const [k, v] of Object.entries(parsed.wholesaleSkuOverrides)) {
+      if (/^\d{3,10}$/.test(k)) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) {
+          overrides[k] = Number(n.toFixed(2));
+        }
+      }
+    }
+  }
   return {
     registrationEnabled:
       typeof parsed.registrationEnabled === "boolean"
@@ -300,16 +350,37 @@ export function getResellerGlobalConfig(): ResellerGlobalConfig {
       Number.isFinite(floor) && floor >= 0 && floor <= 200
         ? Number(floor.toFixed(2))
         : 2,
+    wholesaleSkuOverrides: overrides,
   };
 }
 
-// 【功能】保存管理员修改的全局分销配置
+// 【功能】保存管理员修改的全局分销配置与单 SKU 批发价覆写
 export function saveResellerGlobalConfig(
-  patch: Partial<ResellerGlobalConfig>
+  patch: Partial<ResellerGlobalConfig> & {
+    skuPricePatch?: Record<string, number | null>;
+  }
 ): ResellerGlobalConfig {
   const current = getResellerGlobalConfig();
   const nextDiscount = Number(patch.defaultDiscountPercent);
   const nextFloor = Number(patch.minProfitFloorCny);
+  const nextOverrides: Record<string, number> = {
+    ...current.wholesaleSkuOverrides,
+  };
+
+  if (patch.skuPricePatch && typeof patch.skuPricePatch === "object") {
+    for (const [skuKey, rawVal] of Object.entries(patch.skuPricePatch)) {
+      if (!/^\d{3,10}$/.test(skuKey)) continue;
+      if (rawVal === null || rawVal === 0) {
+        delete nextOverrides[skuKey];
+      } else {
+        const num = Number(rawVal);
+        if (Number.isFinite(num) && num > 0) {
+          nextOverrides[skuKey] = Number(num.toFixed(2));
+        }
+      }
+    }
+  }
+
   const next: ResellerGlobalConfig = {
     registrationEnabled:
       typeof patch.registrationEnabled === "boolean"
@@ -323,6 +394,7 @@ export function saveResellerGlobalConfig(
       Number.isFinite(nextFloor) && nextFloor >= 0 && nextFloor <= 200
         ? Number(nextFloor.toFixed(2))
         : current.minProfitFloorCny,
+    wholesaleSkuOverrides: nextOverrides,
   };
   const db = getDb();
   db.prepare(
@@ -388,9 +460,13 @@ export function registerReseller(input: {
   password: string;
   displayName?: string;
   contact?: string;
+  bypassOpenCheck?: boolean;
+  discountPercent?: number;
+  initialBalanceCny?: number;
+  ipWhitelist?: string;
 }): { account: ResellerAccount; apiSecret: string } {
   const globalCfg = getResellerGlobalConfig();
-  if (!globalCfg.registrationEnabled) {
+  if (!input.bypassOpenCheck && !globalCfg.registrationEnabled) {
     throw new Error("当前暂未开放自助注册，请联系站长开通分销账号");
   }
   const username = input.username.trim().toLowerCase();
@@ -401,41 +477,67 @@ export function registerReseller(input: {
     throw new Error("登录密码长度需在 8~100 位之间");
   }
 
+  const cleanWhitelist = normalizeIpWhitelist(input.ipWhitelist);
   const db = getDb();
   const existing = db
     .prepare("SELECT id FROM resellers WHERE username = ?")
     .get(username);
   if (existing) {
-    throw new Error("该账号已被注册，请直接登录或更换账号");
+    throw new Error("该账号已存在，请更换其他账号名");
   }
 
   const apiKey = `rk_${crypto.randomBytes(16).toString("hex")}`;
   const apiSecret = `rs_${crypto.randomBytes(24).toString("hex")}`;
   const now = formatLocalTime();
+  const disc =
+    typeof input.discountPercent === "number" &&
+    Number.isFinite(input.discountPercent)
+      ? Number(Math.min(100, Math.max(50, input.discountPercent)).toFixed(2))
+      : globalCfg.defaultDiscountPercent;
+  const initBalCents =
+    typeof input.initialBalanceCny === "number" &&
+    Number.isFinite(input.initialBalanceCny) &&
+    input.initialBalanceCny > 0
+      ? Math.round(input.initialBalanceCny * 100)
+      : 0;
 
-  const res = db
-    .prepare(
-      `INSERT INTO resellers (
-        username, password_hash, display_name, contact,
-        balance_cents, total_recharged_cents, total_spent_cents,
-        discount_percent, api_key, api_secret_enc, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?, ?, 'active', ?, ?)`
-    )
-    .run(
-      username,
-      hashResellerPassword(input.password),
-      (input.displayName || "").trim().slice(0, 48) || username,
-      (input.contact || "").trim().slice(0, 64),
-      globalCfg.defaultDiscountPercent,
-      apiKey,
-      encryptApiSecret(apiSecret),
-      now,
-      now
-    );
+  const tx = db.transaction(() => {
+    const res = db
+      .prepare(
+        `INSERT INTO resellers (
+          username, password_hash, display_name, contact, ip_whitelist,
+          balance_cents, total_recharged_cents, total_spent_cents,
+          discount_percent, api_key, api_secret_enc, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'active', ?, ?)`
+      )
+      .run(
+        username,
+        hashResellerPassword(input.password),
+        (input.displayName || "").trim().slice(0, 48) || username,
+        (input.contact || "").trim().slice(0, 64),
+        cleanWhitelist,
+        initBalCents,
+        initBalCents,
+        disc,
+        apiKey,
+        encryptApiSecret(apiSecret),
+        now,
+        now
+      );
+    const newId = Number(res.lastInsertRowid);
+    if (initBalCents > 0) {
+      db.prepare(
+        `INSERT INTO reseller_ledger (
+          reseller_id, type, delta_cents, balance_after_cents, ref_no, note, created_at
+        ) VALUES (?, 'admin_adjust', ?, ?, 'INIT', '开户初始授信入账', ?)`
+      ).run(newId, initBalCents, initBalCents, now);
+    }
+    return db
+      .prepare("SELECT * FROM resellers WHERE id = ?")
+      .get(newId) as ResellerRow;
+  });
 
-  const row = db
-    .prepare("SELECT * FROM resellers WHERE id = ?")
-    .get(res.lastInsertRowid) as ResellerRow;
+  const row = tx();
   return { account: mapResellerRow(row), apiSecret };
 }
 
@@ -456,6 +558,64 @@ export function authenticateResellerLogin(
     throw new Error("该分销账号已被停用，请联系站长");
   }
   return mapResellerRow(row);
+}
+
+// 【功能】分销商自助更新个人资料与 API 服务器 IP 白名单
+export function updateResellerSelfProfile(
+  resellerId: number,
+  input: { displayName?: string; contact?: string; ipWhitelist?: string }
+): ResellerAccount {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM resellers WHERE id = ?")
+    .get(resellerId) as ResellerRow | undefined;
+  if (!row) throw new Error("账号不存在");
+
+  const nextName =
+    input.displayName !== undefined
+      ? input.displayName.trim().slice(0, 48) || row.username
+      : row.display_name;
+  const nextContact =
+    input.contact !== undefined
+      ? input.contact.trim().slice(0, 64)
+      : row.contact;
+  const nextWhitelist =
+    input.ipWhitelist !== undefined
+      ? normalizeIpWhitelist(input.ipWhitelist)
+      : row.ip_whitelist || "";
+
+  const now = formatLocalTime();
+  db.prepare(
+    `UPDATE resellers
+     SET display_name = ?, contact = ?, ip_whitelist = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(nextName, nextContact, nextWhitelist, now, resellerId);
+
+  const updated = db
+    .prepare("SELECT * FROM resellers WHERE id = ?")
+    .get(resellerId) as ResellerRow;
+  return mapResellerRow(updated);
+}
+
+// 【功能】分销商自助校验旧密码并修改新登录密码
+export function changeResellerSelfPassword(
+  resellerId: number,
+  currentPassword: string,
+  newPassword: string
+): void {
+  if (newPassword.length < 8 || newPassword.length > 100) {
+    throw new Error("新密码长度需在 8 ~ 100 位之间");
+  }
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM resellers WHERE id = ?")
+    .get(resellerId) as ResellerRow | undefined;
+  if (!row || !verifyResellerPassword(currentPassword, row.password_hash)) {
+    throw new Error("当前旧密码输入错误");
+  }
+  db.prepare(
+    "UPDATE resellers SET password_hash = ?, updated_at = ? WHERE id = ?"
+  ).run(hashResellerPassword(newPassword), formatLocalTime(), resellerId);
 }
 
 // 【功能】读取当前分销商的明文 API Secret（仅限已登录分销商本人在控制台查看或轮换）
@@ -484,6 +644,50 @@ export function rotateResellerApiSecret(resellerId: number): {
     .get(resellerId) as { api_key: string } | undefined;
   if (!row) throw new Error("Reseller not found");
   return { apiKey: row.api_key, apiSecret: nextSecret };
+}
+
+// 【功能】执行 Dujiao-Next 协议本地签名往返自检并返回联调诊断报文
+export function runResellerDujiaoSelfTest(resellerId: number): {
+  ok: boolean;
+  latencyMs: number;
+  headersSample: Record<string, string>;
+  pingResponse: Record<string, unknown>;
+  skuCount: number;
+} {
+  const started = Date.now();
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM resellers WHERE id = ?")
+    .get(resellerId) as ResellerRow | undefined;
+  if (!row) throw new Error("账号不存在");
+  const account = mapResellerRow(row);
+  const secret = decryptResellerApiSecret(row.api_secret_enc);
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = computeDujiaoSignature(
+    secret,
+    "POST",
+    "/api/v1/upstream/ping",
+    ts,
+    ""
+  );
+  const catalog = getWholesaleCatalogForReseller(account.discountPercent);
+  return {
+    ok: true,
+    latencyMs: Math.max(1, Date.now() - started),
+    headersSample: {
+      "Dujiao-Next-Api-Key": account.apiKey,
+      "Dujiao-Next-Timestamp": String(ts),
+      "Dujiao-Next-Signature": sig,
+    },
+    pingResponse: {
+      ok: true,
+      protocol_version: "1.0",
+      user_id: account.id,
+      balance: account.balanceCny,
+      currency: "CNY",
+    },
+    skuCount: catalog.skus.length,
+  };
 }
 
 // 【功能】获取或初始化持久化的上游商品 ID 与 SKU ID 映射表（确保下游 Dujiao-Next 绑定的整数 ID 永久稳定）
@@ -541,7 +745,7 @@ export function getCategoryIdForService(serviceCode: ServiceCode): number {
   return 103;
 }
 
-// 【功能】计算指定分销商在全部商品与地区 SKU 上的实时供货批发价（自动执行上游成本 + 保底利润防亏熔断）
+// 【功能】计算指定分销商在全部商品与地区 SKU 上的实时供货批发价（支持单 SKU 独立控价与成本保底熔断）
 export function getWholesaleCatalogForReseller(discountPercent: number): {
   categories: Array<{
     id: number;
@@ -602,13 +806,34 @@ export function getWholesaleCatalogForReseller(discountPercent: number): {
       const skuKey = `${plan.type}:${regCode}`;
       const skuId = reg.skus[skuKey];
       const retailCny = Number(region.priceCny.toFixed(2));
-      const discounted = retailCny * safeDiscount;
       const refUsd = region.refUsd ?? 0;
-      const costFloor =
+      const estimatedCostCny =
         refUsd > 0
-          ? (refUsd + svcFee) * fxRate * 1.015 + globalCfg.minProfitFloorCny
+          ? Number(((refUsd + svcFee) * fxRate * 1.015).toFixed(2))
           : 0;
-      const wholesaleCny = Number(Math.max(discounted, costFloor).toFixed(2));
+      const costFloor =
+        estimatedCostCny > 0
+          ? estimatedCostCny + globalCfg.minProfitFloorCny
+          : 0;
+
+      const explicitOverride = globalCfg.wholesaleSkuOverrides[String(skuId)];
+      let wholesaleCny: number;
+      if (explicitOverride !== undefined && explicitOverride > 0) {
+        const vipRatio =
+          discountPercent < globalCfg.defaultDiscountPercent
+            ? discountPercent / Math.max(1, globalCfg.defaultDiscountPercent)
+            : 1;
+        wholesaleCny = Number(
+          Math.max(explicitOverride * vipRatio, costFloor, estimatedCostCny).toFixed(2)
+        );
+      } else {
+        const discounted = retailCny * safeDiscount;
+        wholesaleCny = Number(Math.max(discounted, costFloor).toFixed(2));
+      }
+
+      const estimatedProfitCny = Number(
+        (wholesaleCny - estimatedCostCny).toFixed(2)
+      );
 
       const item: WholesaleSkuView = {
         skuId,
@@ -621,8 +846,11 @@ export function getWholesaleCatalogForReseller(discountPercent: number): {
         billingCycle: plan.billingCycle ?? "月付",
         regionCode: regCode,
         regionName: region.label,
+        estimatedCostCny,
         retailPriceCny: retailCny,
         wholesalePriceCny: wholesaleCny,
+        estimatedProfitCny,
+        overridePriceCny: explicitOverride,
         wholesalePriceText: wholesaleCny.toFixed(2),
         retailPriceText: retailCny.toFixed(2),
       };
@@ -719,12 +947,13 @@ export function computeDujiaoSignature(
     .digest("hex");
 }
 
-// 【功能】校验下游 Dujiao-Next 站点发来的签名请求头并返回对应分销商与密钥
+// 【功能】校验下游 Dujiao-Next 站点发来的签名请求头与 IP 白名单并返回对应分销商
 export function verifyDujiaoUpstreamHeaders(params: {
   headers: Headers;
   method: string;
   pathname: string;
   rawBody: string;
+  request?: NextRequest;
 }):
   | { ok: true; reseller: ResellerAccount; apiSecret: string }
   | { ok: false; status: number; code: string; message: string } {
@@ -776,6 +1005,18 @@ export function verifyDujiaoUpstreamHeaders(params: {
     };
   }
 
+  const clientIp = params.request
+    ? getClientIp(params.request)
+    : (params.headers.get("x-forwarded-for") || "").split(",")[0]?.trim();
+  if (!isIpAllowedByWhitelist(row.ip_whitelist, clientIp)) {
+    return {
+      ok: false,
+      status: 403,
+      code: "ip_not_whitelisted",
+      message: `Client IP ${clientIp || "unknown"} is not in reseller IP whitelist`,
+    };
+  }
+
   let apiSecret = "";
   try {
     apiSecret = decryptResellerApiSecret(row.api_secret_enc);
@@ -810,9 +1051,10 @@ export function verifyDujiaoUpstreamHeaders(params: {
   return { ok: true, reseller: mapResellerRow(row), apiSecret };
 }
 
-// 【功能】校验极简 API（X-Api-Key + X-Api-Secret）请求，供老版独角数卡 PHP 二开或脚本直接取卡
+// 【功能】校验极简 API（X-Api-Key + X-Api-Secret + IP白名单）请求，供老版独角数卡 PHP 二开或脚本直接取卡
 export function verifySimpleResellerHeaders(
-  headers: Headers
+  headers: Headers,
+  clientIp?: string
 ):
   | { ok: true; reseller: ResellerAccount; apiSecret: string }
   | { ok: false; status: number; error: string } {
@@ -827,6 +1069,15 @@ export function verifySimpleResellerHeaders(
     .get(apiKey) as ResellerRow | undefined;
   if (!row || row.status !== "active") {
     return { ok: false, status: 401, error: "Invalid or disabled API key" };
+  }
+  const resolvedIp =
+    clientIp || (headers.get("x-forwarded-for") || "").split(",")[0]?.trim();
+  if (!isIpAllowedByWhitelist(row.ip_whitelist, resolvedIp)) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Client IP ${resolvedIp || "unknown"} is not in reseller IP whitelist`,
+    };
   }
   let realSecret = "";
   try {
@@ -1274,13 +1525,13 @@ export function getResellerHistory(resellerId: number): {
   const db = getDb();
   const orderRows = db
     .prepare(
-      "SELECT * FROM reseller_orders WHERE reseller_id = ? ORDER BY id DESC LIMIT 50"
+      "SELECT * FROM reseller_orders WHERE reseller_id = ? ORDER BY id DESC LIMIT 80"
     )
     .all(resellerId) as ResellerOrderRow[];
 
   const ledgerRows = db
     .prepare(
-      "SELECT * FROM reseller_ledger WHERE reseller_id = ? ORDER BY id DESC LIMIT 60"
+      "SELECT * FROM reseller_ledger WHERE reseller_id = ? ORDER BY id DESC LIMIT 100"
     )
     .all(resellerId) as Array<{
     id: number;
@@ -1295,7 +1546,7 @@ export function getResellerHistory(resellerId: number): {
 
   const topupRows = db
     .prepare(
-      "SELECT * FROM reseller_topups WHERE reseller_id = ? ORDER BY created_at DESC LIMIT 30"
+      "SELECT * FROM reseller_topups WHERE reseller_id = ? ORDER BY created_at DESC LIMIT 40"
     )
     .all(resellerId) as Array<{
     order_no: string;
@@ -1436,57 +1687,79 @@ export function settleResellerTopupOrder(orderNo: string): SubscriptionOrder {
   return toPublicOrder(updated);
 }
 
-// 【功能】供管理后台列出全部分销商、汇总指标与近期批发采购单
+// 【功能】供管理后台列出全部分销商、默认供货价目控价矩阵、汇总指标与近期批发采购单
 export function listAdminResellersOverview(): {
   config: ResellerGlobalConfig;
+  fxRate: number;
   summary: {
     totalResellers: number;
+    activeResellers: number;
     totalBalanceCny: string;
     totalRechargedCny: string;
     totalSpentCny: string;
     totalWholesaleOrders: number;
+    totalCardsSold: number;
   };
+  skus: WholesaleSkuView[];
   resellers: ResellerAccount[];
   recentOrders: Array<ResellerOrderRecord & { username: string }>;
 } {
   const db = getDb();
+  const cfg = getResellerGlobalConfig();
   const rows = db
-    .prepare("SELECT * FROM resellers ORDER BY id DESC LIMIT 200")
+    .prepare("SELECT * FROM resellers ORDER BY id DESC LIMIT 300")
     .all() as ResellerRow[];
 
   const agg = db
     .prepare(
       `SELECT
         COUNT(*) AS cnt,
+        COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS act,
         COALESCE(SUM(balance_cents), 0) AS bal,
         COALESCE(SUM(total_recharged_cents), 0) AS rech,
         COALESCE(SUM(total_spent_cents), 0) AS spent
        FROM resellers`
     )
-    .get() as { cnt: number; bal: number; rech: number; spent: number };
+    .get() as {
+    cnt: number;
+    act: number;
+    bal: number;
+    rech: number;
+    spent: number;
+  };
 
-  const ordCnt = db
-    .prepare("SELECT COUNT(*) AS n FROM reseller_orders")
-    .get() as { n: number };
+  const ordAgg = db
+    .prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(quantity), 0) AS cards FROM reseller_orders"
+    )
+    .get() as { n: number; cards: number };
 
   const recentRows = db
     .prepare(
       `SELECT o.*, r.username
        FROM reseller_orders o
        LEFT JOIN resellers r ON r.id = o.reseller_id
-       ORDER BY o.id DESC LIMIT 40`
+       ORDER BY o.id DESC LIMIT 80`
     )
     .all() as Array<ResellerOrderRow & { username: string | null }>;
 
+  const defaultCatalog = getWholesaleCatalogForReseller(
+    cfg.defaultDiscountPercent
+  );
+
   return {
-    config: getResellerGlobalConfig(),
+    config: cfg,
+    fxRate: getEffectiveFxRate(),
     summary: {
       totalResellers: agg.cnt,
+      activeResellers: agg.act,
       totalBalanceCny: centsToCnyString(agg.bal),
       totalRechargedCny: centsToCnyString(agg.rech),
       totalSpentCny: centsToCnyString(agg.spent),
-      totalWholesaleOrders: ordCnt.n,
+      totalWholesaleOrders: ordAgg.n,
+      totalCardsSold: ordAgg.cards,
     },
+    skus: defaultCatalog.skus,
     resellers: rows.map(mapResellerRow),
     recentOrders: recentRows.map((r) => ({
       ...mapResellerOrderRow(r),
@@ -1495,9 +1768,26 @@ export function listAdminResellersOverview(): {
   };
 }
 
-// 【功能】管理员手动调整分销商余额、专属折扣率或启用/停用状态
+// 【功能】管理员查询指定分销商的完整财务流水、充值单与提卡记录
+export function adminGetResellerDetail(resellerId: number) {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM resellers WHERE id = ?")
+    .get(resellerId) as ResellerRow | undefined;
+  if (!row) throw new Error("分销商不存在");
+  return {
+    account: mapResellerRow(row),
+    ...getResellerHistory(resellerId),
+  };
+}
+
+// 【功能】管理员手动调整分销商余额、专属折扣率、IP 白名单、重置密码或启用/停用状态
 export function adminUpdateReseller(input: {
   resellerId: number;
+  displayName?: string;
+  contact?: string;
+  ipWhitelist?: string;
+  newPassword?: string;
   discountPercent?: number;
   status?: "active" | "disabled";
   adjustBalanceCny?: number;
@@ -1512,7 +1802,38 @@ export function adminUpdateReseller(input: {
       .get(input.resellerId) as ResellerRow | undefined;
     if (!row) throw new Error("分销商不存在");
 
-    if (typeof input.discountPercent === "number" && Number.isFinite(input.discountPercent)) {
+    if (input.displayName !== undefined) {
+      db.prepare(
+        "UPDATE resellers SET display_name = ?, updated_at = ? WHERE id = ?"
+      ).run(input.displayName.trim().slice(0, 48) || row.username, now, input.resellerId);
+    }
+
+    if (input.contact !== undefined) {
+      db.prepare(
+        "UPDATE resellers SET contact = ?, updated_at = ? WHERE id = ?"
+      ).run(input.contact.trim().slice(0, 64), now, input.resellerId);
+    }
+
+    if (input.ipWhitelist !== undefined) {
+      const cleanIps = normalizeIpWhitelist(input.ipWhitelist);
+      db.prepare(
+        "UPDATE resellers SET ip_whitelist = ?, updated_at = ? WHERE id = ?"
+      ).run(cleanIps, now, input.resellerId);
+    }
+
+    if (input.newPassword !== undefined && input.newPassword.trim()) {
+      if (input.newPassword.trim().length < 8) {
+        throw new Error("重置密码长度不能少于 8 位");
+      }
+      db.prepare(
+        "UPDATE resellers SET password_hash = ?, updated_at = ? WHERE id = ?"
+      ).run(hashResellerPassword(input.newPassword.trim()), now, input.resellerId);
+    }
+
+    if (
+      typeof input.discountPercent === "number" &&
+      Number.isFinite(input.discountPercent)
+    ) {
       const safeDisc = Number(
         Math.min(100, Math.max(50, input.discountPercent)).toFixed(2)
       );

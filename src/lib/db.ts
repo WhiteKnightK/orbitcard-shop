@@ -235,9 +235,21 @@ export function getDb(): Database.Database {
 
   migrateLegacyJsonOrders(db);
   ensureOrdersExtraColumns(db);
+  ensureResellersExtraColumns(db);
 
   globalDb.__orbitSqliteDb = db;
   return db;
+}
+
+// 【功能】幂等补齐 resellers 表的新增 IP 白名单字段
+function ensureResellersExtraColumns(db: Database.Database): void {
+  const cols = db
+    .prepare("PRAGMA table_info(resellers)")
+    .all() as Array<{ name: string }>;
+  const existing = new Set(cols.map((c) => c.name));
+  if (!existing.has("ip_whitelist")) {
+    db.exec("ALTER TABLE resellers ADD COLUMN ip_whitelist TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 // 【功能】幂等补齐 orders 表的新增加密货币实收与超付字段
