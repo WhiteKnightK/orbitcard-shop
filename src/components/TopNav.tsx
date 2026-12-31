@@ -1,6 +1,7 @@
 "use client";
 
-import { History, LayoutGrid, Sparkles, Ticket } from "lucide-react";
+import Link from "next/link";
+import { History, Layers, LayoutGrid, Sparkles, Ticket } from "lucide-react";
 import { NavTab } from "@/types/subscription";
 
 export type UiThemePreset = "stone" | "dafeiyu" | "emerald" | "obsidian";
@@ -147,6 +148,13 @@ export function TopNav({
         </nav>
 
         <div className="order-2 flex items-center gap-2 sm:order-3">
+          <Link
+            href="/reseller"
+            className="v-surface-muted hidden h-8.5 items-center gap-1 rounded-full px-3 text-xs font-semibold text-[var(--ios-fg-secondary)] transition hover:text-[var(--ios-fg)] sm:inline-flex"
+          >
+            <Layers className="h-3.5 w-3.5 text-[var(--ios-accent)]" />
+            <span>货源对接</span>
+          </Link>
           <button
             type="button"
             onClick={onOpenRedeem}

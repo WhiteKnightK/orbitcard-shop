@@ -27,6 +27,10 @@ import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import { queryCryptoOrderPaid } from "@/lib/crypto-pay";
 import { queryEpayOrderPaid } from "@/lib/payment-hook";
 import { releaseRedeemCodeForOrder } from "@/lib/redeem-store";
+import {
+  RESELLER_TOPUP_PLAN_TYPE,
+  settleResellerTopupOrder,
+} from "@/lib/reseller-store";
 import { notifyOrderFailure, notifyPaymentReceived } from "@/lib/pushplus";
 import { CaptchaTask, SubscriptionOrder } from "@/types/subscription";
 
@@ -595,6 +599,14 @@ export async function fulfillPaidOrder(
       };
     }
 
+    if (existing.planType === RESELLER_TOPUP_PLAN_TYPE) {
+      const settled = settleResellerTopupOrder(orderNo);
+      return {
+        order: settled,
+        mode: isOrbitcardConfigured() ? "live" : "demo",
+      };
+    }
+
     const credential = peekOrderCredential(orderNo);
     if (!credential) {
       if (existing.paymentMethod === "direct") {
@@ -1131,6 +1143,9 @@ export async function syncOrderWithUpstream(
       }
 
       consumeOrderCredential(orderNo);
+      if (updated.paymentMethod === "redeem_code" && updated.redeemCode) {
+        releaseRedeemCodeForOrder(updated.redeemCode, orderNo);
+      }
       if (updated.cardId && !isUserCredErr) {
         void cooldownAndSweepFailedCard(
           updated.serviceCode,

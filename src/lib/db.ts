@@ -162,6 +162,75 @@ export function getDb(): Database.Database {
       custom_note TEXT,
       exhibited_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS resellers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      display_name TEXT NOT NULL DEFAULT '',
+      contact TEXT NOT NULL DEFAULT '',
+      balance_cents INTEGER NOT NULL DEFAULT 0 CHECK(balance_cents >= 0),
+      total_recharged_cents INTEGER NOT NULL DEFAULT 0,
+      total_spent_cents INTEGER NOT NULL DEFAULT 0,
+      discount_percent REAL NOT NULL DEFAULT 95,
+      api_key TEXT NOT NULL UNIQUE,
+      api_secret_enc TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS reseller_topups (
+      order_no TEXT PRIMARY KEY,
+      reseller_id INTEGER NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+      status TEXT NOT NULL DEFAULT 'pending',
+      credited_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reseller_topups_reseller ON reseller_topups(reseller_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS reseller_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_no TEXT NOT NULL UNIQUE,
+      reseller_id INTEGER NOT NULL,
+      downstream_order_no TEXT,
+      sku_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      service_code TEXT NOT NULL,
+      plan_type TEXT NOT NULL,
+      plan_name TEXT NOT NULL,
+      payment_region TEXT NOT NULL,
+      quantity INTEGER NOT NULL CHECK(quantity >= 1 AND quantity <= 100),
+      unit_price_cents INTEGER NOT NULL,
+      total_price_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'completed',
+      cards_json TEXT NOT NULL,
+      payload_text TEXT NOT NULL,
+      callback_url TEXT,
+      trace_id TEXT,
+      created_at TEXT NOT NULL,
+      delivered_at TEXT NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_reseller_downstream_idem
+      ON reseller_orders(reseller_id, downstream_order_no)
+      WHERE downstream_order_no IS NOT NULL AND downstream_order_no <> '';
+    CREATE INDEX IF NOT EXISTS idx_reseller_orders_reseller ON reseller_orders(reseller_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS reseller_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reseller_id INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      delta_cents INTEGER NOT NULL,
+      balance_after_cents INTEGER NOT NULL,
+      ref_no TEXT,
+      note TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reseller_ledger_reseller ON reseller_ledger(reseller_id, id DESC);
   `);
 
   migrateLegacyJsonOrders(db);

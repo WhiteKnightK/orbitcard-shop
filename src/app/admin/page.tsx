@@ -36,6 +36,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { SERVICE_META } from "@/lib/catalog";
+import { AdminResellersPanel } from "@/components/AdminResellersPanel";
 import { AdminWalletPanel } from "@/components/AdminWalletPanel";
 import type { UiThemePreset } from "@/components/TopNav";
 import {
@@ -53,6 +54,7 @@ type AdminSection =
   | "orders"
   | "wallet"
   | "codes"
+  | "resellers"
   | "pricing"
   | "support"
   | "settings";
@@ -331,6 +333,10 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
   codes: {
     title: "卡密发卡",
     subtitle: "按账号类型、套餐与地区批量生成、导出与管理兑换码",
+  },
+  resellers: {
+    title: "代理供货（独角数卡对接）",
+    subtitle: "管理下游分销商账号、余额调账、批发折扣与 Dujiao-Next 自动提卡流水",
   },
   pricing: {
     title: "商品定价",
@@ -1769,6 +1775,7 @@ export default function AdminPage() {
           icon: Ticket,
           badge: dashboard?.redeemSummary.unused || undefined,
         },
+        { id: "resellers", label: "代理供货", icon: Users },
         { id: "pricing", label: "商品定价", icon: Tags },
       ],
     },
@@ -3421,6 +3428,8 @@ export default function AdminPage() {
               onOpenCryptoSettings={() => setSection("settings")}
             />
           )}
+
+          {section === "resellers" && <AdminResellersPanel />}
 
           {/* ==================== 6. SETTINGS ==================== */}
           {section === "settings" && settingsData && (

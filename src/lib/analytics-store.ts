@@ -110,7 +110,7 @@ export function getDashboardMetrics(days = 7) {
         SUM(CASE WHEN status = 'succeeded' THEN cost_cny ELSE 0 END) AS cost_cny,
         SUM(CASE WHEN status = 'succeeded' THEN profit_cny ELSE 0 END) AS profit_cny
        FROM orders
-       WHERE created_at >= ?
+       WHERE created_at >= ? AND plan_type <> '__reseller_topup__'
        GROUP BY substr(created_at, 1, 10)`
     )
     .all(startPrefix) as Array<{
@@ -160,7 +160,8 @@ export function getDashboardMetrics(days = 7) {
         SUM(CASE WHEN status = 'succeeded' THEN amount_cny ELSE 0 END) AS revenue_cny,
         SUM(CASE WHEN status = 'succeeded' THEN cost_cny ELSE 0 END) AS cost_cny,
         SUM(CASE WHEN status = 'succeeded' THEN profit_cny ELSE 0 END) AS profit_cny
-       FROM orders`
+       FROM orders
+       WHERE plan_type <> '__reseller_topup__'`
     )
     .get() as {
     orders_total: number;
@@ -228,7 +229,7 @@ export function getDashboardMetrics(days = 7) {
         SUM(CASE WHEN status = 'succeeded' THEN amount_cny ELSE 0 END) AS revenue_cny,
         SUM(CASE WHEN status = 'succeeded' THEN profit_cny ELSE 0 END) AS profit_cny
        FROM orders
-       WHERE created_at >= ?
+       WHERE created_at >= ? AND plan_type <> '__reseller_topup__'
        GROUP BY service_code, plan_type`
     )
     .all(startPrefix) as Array<{
