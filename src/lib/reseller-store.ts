@@ -839,7 +839,24 @@ export function getCategoryIdForService(serviceCode: ServiceCode): number {
   return 103;
 }
 
-// 【功能】计算指定分销商在全部商品与地区 SKU 上的实时供货批发价（支持单 SKU 独立控价与成本保底熔断）
+// 【功能】按垫资成本档位计算阶梯递增的最低批发保底毛利（垫资越大、独立开卡风险越高，保底毛利率越高）
+function computeProgressiveProfitFloorCny(
+  estimatedCostCny: number,
+  minFlatFloorCny: number
+): number {
+  if (estimatedCostCny <= 0) return 0;
+  let rate = 0.024;
+  if (estimatedCostCny >= 1400) {
+    rate = 0.055;
+  } else if (estimatedCostCny >= 500) {
+    rate = 0.045;
+  } else if (estimatedCostCny >= 150) {
+    rate = 0.038;
+  }
+  return Number(Math.max(minFlatFloorCny, estimatedCostCny * rate).toFixed(2));
+}
+
+// 【功能】计算指定分销商在全部商品与地区 SKU 上的实时供货批发价（支持单 SKU 独立控价与阶梯成本保底熔断）
 export function getWholesaleCatalogForReseller(discountPercent: number): {
   categories: Array<{
     id: number;
@@ -905,9 +922,13 @@ export function getWholesaleCatalogForReseller(discountPercent: number): {
         refUsd > 0 ? Number(((refUsd + svcFee) * fxRate).toFixed(2)) : 0;
       const hardAntiLossFloor =
         estimatedCostCny > 0 ? Number((estimatedCostCny + 0.5).toFixed(2)) : 0;
+      const progressiveFloorProfit = computeProgressiveProfitFloorCny(
+        estimatedCostCny,
+        globalCfg.minProfitFloorCny
+      );
       const autoDiscountFloor =
         estimatedCostCny > 0
-          ? Number((estimatedCostCny + globalCfg.minProfitFloorCny).toFixed(2))
+          ? Number((estimatedCostCny + progressiveFloorProfit).toFixed(2))
           : 0;
 
       const explicitOverride = globalCfg.wholesaleSkuOverrides[String(skuId)];
