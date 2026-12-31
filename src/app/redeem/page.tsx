@@ -16,6 +16,10 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import {
+  getRegionDisplayMeta,
+  WholesaleBrandLogo,
+} from "@/components/WholesaleBrandVisuals";
 import { GOOGLE_EXTENSION_DOWNLOAD_URL, SERVICE_META } from "@/lib/catalog";
 import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
 
@@ -199,7 +203,7 @@ function WhiteLabelRedeemBody() {
                     type="button"
                     disabled={verifying || !codeInput.trim()}
                     onClick={() => void verifyCode(codeInput)}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl bg-[#111827] px-4 py-3 text-xs font-semibold text-white transition hover:bg-[#1f2937] disabled:opacity-50"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl bg-gradient-to-b from-blue-600 to-indigo-600 px-4 py-3 text-xs font-semibold text-white shadow-xs transition hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50"
                   >
                     {verifying ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -219,14 +223,21 @@ function WhiteLabelRedeemBody() {
 
                 {cardInfo && (
                   <div className="mt-3 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
-                    <div className="flex items-center gap-2.5">
-                      <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+                    <div className="flex items-center gap-3">
+                      <WholesaleBrandLogo
+                        serviceCode={cardInfo.serviceCode}
+                        planType={cardInfo.planType}
+                        size="md"
+                      />
                       <div>
                         <div className="text-sm font-bold text-emerald-950">
                           {svcMeta?.label} · {cardInfo.planName}
                         </div>
                         <div className="text-xs text-emerald-700">
-                          卡密有效，未核销 · 充值区服：{cardInfo.paymentRegion}
+                          卡密有效，未核销 · 充值区服：
+                          {getRegionDisplayMeta(cardInfo.paymentRegion).flag}{" "}
+                          {getRegionDisplayMeta(cardInfo.paymentRegion).cnName} (
+                          {cardInfo.paymentRegion})
                         </div>
                       </div>
                     </div>

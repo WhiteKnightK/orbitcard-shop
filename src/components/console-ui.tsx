@@ -18,12 +18,12 @@ type ButtonScale = "xs" | "sm" | "md" | "lg";
 
 const TONE_MAP: Record<ButtonTone, string> = {
   primary:
-    "bg-zinc-900 text-white shadow-2xs hover:bg-zinc-800 active:bg-zinc-950",
+    "bg-gradient-to-b from-blue-600 to-indigo-600 text-white shadow-xs shadow-indigo-600/20 hover:from-blue-700 hover:to-indigo-700 active:from-blue-800 active:to-indigo-800",
   secondary:
-    "bg-zinc-100 text-zinc-900 hover:bg-zinc-200/80 active:bg-zinc-200",
+    "bg-indigo-50 text-indigo-700 hover:bg-indigo-100/90 active:bg-indigo-200/70",
   outline:
-    "border border-zinc-200 bg-white text-zinc-800 shadow-2xs hover:bg-zinc-50 hover:text-zinc-950",
-  ghost: "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
+    "border border-slate-200/95 bg-white text-slate-700 shadow-2xs hover:border-indigo-200 hover:bg-slate-50/90 hover:text-indigo-700",
+  ghost: "text-slate-600 hover:bg-slate-100/90 hover:text-slate-900",
   danger: "bg-red-600 text-white shadow-2xs hover:bg-red-700",
 };
 
@@ -50,7 +50,7 @@ export function ConsoleButton({
     <button
       type={type}
       className={cx(
-        "inline-flex shrink-0 cursor-pointer items-center justify-center font-medium transition-colors focus-visible:ring-2 focus-visible:ring-zinc-900/20 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
+        "inline-flex shrink-0 cursor-pointer items-center justify-center font-medium transition-all focus-visible:ring-2 focus-visible:ring-indigo-500/25 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
         TONE_MAP[tone],
         SCALE_MAP[scale],
         className
@@ -71,7 +71,7 @@ export function ConsoleCard({
   return (
     <div
       className={cx(
-        "rounded-xl border border-zinc-200/90 bg-white text-zinc-950 shadow-2xs",
+        "rounded-2xl border border-slate-200/85 bg-white text-slate-900 shadow-xs shadow-slate-900/[0.025]",
         className
       )}
       {...rest}
@@ -96,16 +96,16 @@ export function ConsoleCardHeader({
   return (
     <div
       className={cx(
-        "flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4",
+        "flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-slate-50/60 via-white to-white px-5 py-4 rounded-t-2xl",
         className
       )}
     >
       <div className="space-y-0.5">
-        <h3 className="text-sm font-semibold tracking-tight text-zinc-900">
+        <h3 className="text-sm font-semibold tracking-tight text-slate-900">
           {title}
         </h3>
         {description && (
-          <p className="text-xs leading-relaxed text-zinc-500">{description}</p>
+          <p className="text-xs leading-relaxed text-slate-500">{description}</p>
         )}
       </div>
       {action && <div className="flex items-center gap-2">{action}</div>}
@@ -132,15 +132,17 @@ type BadgeTone =
   | "warning"
   | "danger"
   | "info"
+  | "indigo"
   | "dark";
 
 const BADGE_TONES: Record<BadgeTone, string> = {
-  neutral: "border-zinc-200 bg-zinc-50 text-zinc-700",
+  neutral: "border-slate-200 bg-slate-50 text-slate-700",
   success: "border-emerald-200 bg-emerald-50 text-emerald-700",
   warning: "border-amber-200 bg-amber-50 text-amber-700",
   danger: "border-red-200 bg-red-50 text-red-700",
   info: "border-blue-200 bg-blue-50 text-blue-700",
-  dark: "border-zinc-900 bg-zinc-900 text-white",
+  indigo: "border-indigo-200 bg-indigo-50 text-indigo-700",
+  dark: "border-indigo-600 bg-indigo-600 text-white",
 };
 
 // 【功能】企业级控制台状态徽标组件
@@ -175,7 +177,7 @@ export const ConsoleInput = React.forwardRef<
     <input
       ref={ref}
       className={cx(
-        "flex h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-900 shadow-2xs transition placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none disabled:bg-zinc-50 disabled:opacity-60",
+        "flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 shadow-2xs transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none disabled:bg-slate-50 disabled:opacity-60",
         className
       )}
       {...props}
@@ -192,7 +194,7 @@ export function ConsoleSelect({
   return (
     <select
       className={cx(
-        "flex h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-900 shadow-2xs transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none disabled:bg-zinc-50",
+        "flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 shadow-2xs transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none disabled:bg-slate-50",
         className
       )}
       {...props}
@@ -217,7 +219,7 @@ export function ConsoleSwitch({
       checked={checked}
       onCheckedChange={onCheckedChange}
       disabled={disabled}
-      className="peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-zinc-200 shadow-2xs transition-colors focus-visible:ring-2 focus-visible:ring-zinc-900/20 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-zinc-900"
+      className="peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-slate-200 shadow-2xs transition-colors focus-visible:ring-2 focus-visible:ring-indigo-500/25 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-indigo-600"
     >
       <SwitchPrimitive.Thumb className="pointer-events-none block h-4 w-4 rounded-full bg-white shadow-sm ring-0 transition-transform data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0" />
     </SwitchPrimitive.Root>
@@ -238,7 +240,7 @@ export function ConsoleTabsList({
   return (
     <TabsPrimitive.List
       className={cx(
-        "inline-flex flex-wrap items-center gap-1 rounded-lg border border-zinc-200/80 bg-zinc-100/80 p-1 text-zinc-600",
+        "inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/85 bg-slate-100/80 p-1 text-slate-600",
         className
       )}
     >
@@ -261,7 +263,7 @@ export function ConsoleTabsTrigger({
     <TabsPrimitive.Trigger
       value={value}
       className={cx(
-        "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:outline-none data-[state=active]:bg-white data-[state=active]:font-semibold data-[state=active]:text-zinc-950 data-[state=active]:shadow-2xs",
+        "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:outline-none hover:text-slate-900 data-[state=active]:bg-white data-[state=active]:font-semibold data-[state=active]:text-indigo-700 data-[state=active]:shadow-xs data-[state=active]:ring-1 data-[state=active]:ring-indigo-100",
         className
       )}
     >
@@ -311,31 +313,31 @@ export function ConsoleModal({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px]" />
         <DialogPrimitive.Content
           className={cx(
-            "fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-zinc-200 bg-white shadow-xl focus:outline-none",
+            "fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-indigo-950/15 focus:outline-none",
             maxWidthClass
           )}
         >
-          <div className="flex items-start justify-between gap-4 border-b border-zinc-100 px-6 py-4">
+          <div className="flex items-start justify-between gap-4 border-b border-slate-100 bg-gradient-to-r from-indigo-50/40 via-white to-white px-6 py-4 rounded-t-2xl">
             <div>
-              <DialogPrimitive.Title className="text-base font-semibold text-zinc-950">
+              <DialogPrimitive.Title className="text-base font-semibold text-slate-900">
                 {title}
               </DialogPrimitive.Title>
               {description && (
-                <DialogPrimitive.Description className="mt-0.5 text-xs text-zinc-500">
+                <DialogPrimitive.Description className="mt-0.5 text-xs text-slate-500">
                   {description}
                 </DialogPrimitive.Description>
               )}
             </div>
-            <DialogPrimitive.Close className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700">
+            <DialogPrimitive.Close className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
               <X className="h-4 w-4" />
             </DialogPrimitive.Close>
           </div>
           <div className="max-h-[75vh] overflow-y-auto px-6 py-5">{children}</div>
           {footer && (
-            <div className="flex items-center justify-end gap-2 border-t border-zinc-100 bg-zinc-50/60 px-6 py-3.5 rounded-b-2xl">
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-6 py-3.5 rounded-b-2xl">
               {footer}
             </div>
           )}
@@ -345,35 +347,68 @@ export function ConsoleModal({
   );
 }
 
-// 【功能】企业级核心指标统计卡片
+type KpiAccent = "blue" | "indigo" | "emerald" | "amber";
+
+const KPI_ICON_STYLES: Record<KpiAccent, string> = {
+  blue: "bg-blue-50 text-blue-600 ring-1 ring-blue-100",
+  indigo: "bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100",
+  emerald: "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100",
+  amber: "bg-amber-50 text-amber-600 ring-1 ring-amber-100",
+};
+
+const KPI_TOP_BAR: Record<KpiAccent, string> = {
+  blue: "from-blue-500 to-sky-400",
+  indigo: "from-indigo-500 to-violet-400",
+  emerald: "from-emerald-500 to-teal-400",
+  amber: "from-amber-500 to-orange-400",
+};
+
+// 【功能】带微彩强调条与彩色图标徽标的企业级核心指标卡片
 export function ConsoleKpiCard({
   label,
   value,
   hint,
   icon,
+  accent = "blue",
   valueClassName,
 }: {
   label: string;
   value: React.ReactNode;
   hint?: React.ReactNode;
   icon?: React.ReactNode;
+  accent?: KpiAccent;
   valueClassName?: string;
 }) {
   return (
-    <ConsoleCard className="p-5">
-      <div className="flex items-center justify-between text-xs font-medium text-zinc-500">
+    <ConsoleCard className="relative overflow-hidden p-5">
+      <div
+        className={cx(
+          "absolute inset-x-0 top-0 h-1 bg-gradient-to-r",
+          KPI_TOP_BAR[accent]
+        )}
+      />
+      <div className="flex items-center justify-between text-xs font-medium text-slate-500">
         <span>{label}</span>
-        {icon && <span className="text-zinc-400">{icon}</span>}
+        {icon && (
+          <span
+            className={cx(
+              "inline-flex h-8 w-8 items-center justify-center rounded-lg",
+              KPI_ICON_STYLES[accent]
+            )}
+          >
+            {icon}
+          </span>
+        )}
       </div>
       <div
         className={cx(
-          "mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-zinc-950",
+          "mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-slate-900",
           valueClassName
         )}
       >
         {value}
       </div>
-      {hint && <div className="mt-1.5 text-xs text-zinc-500">{hint}</div>}
+      {hint && <div className="mt-1.5 text-xs text-slate-500">{hint}</div>}
     </ConsoleCard>
   );
 }

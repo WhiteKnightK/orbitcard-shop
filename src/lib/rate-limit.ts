@@ -32,10 +32,18 @@ function getLoginLocks() {
   return globalRateState.__orbitLoginLocks;
 }
 
-// 【功能】安全解析 JSON 对象请求体（格式非法或非对象时统一返回 null，避免抛出 500）
+// 【功能】安全解析 JSON 对象请求体（拦截表单 Content-Type 跨站伪造，格式非法或非对象时统一返回 null）
 export async function parseJsonObject(
   request: NextRequest
 ): Promise<Record<string, unknown> | null> {
+  const ct = (request.headers.get("content-type") || "").toLowerCase();
+  if (
+    ct.includes("application/x-www-form-urlencoded") ||
+    ct.includes("multipart/form-data") ||
+    ct.includes("text/plain")
+  ) {
+    return null;
+  }
   try {
     const parsed: unknown = await request.json();
     if (
@@ -51,8 +59,8 @@ export async function parseJsonObject(
   }
 }
 
-// 【功能】从反向代理头提取不可伪造的真实客户端 IP（优先取 Nginx 覆盖的 X-Real-IP 或 XFF 最右侧跳）
-export function getClientIp(request: NextRequest): string {
+// 【功能】提取仅由可信反向代理注入的真实客户端 IP（无代理头时返回空串，供 IP 白名单严格闭锁校验）
+export function getVerifiedClientIp(request: NextRequest): string {
   if (process.env.TRUST_CF_CONNECTING_IP === "true") {
     const cfIp = request.headers.get("cf-connecting-ip")?.trim();
     if (cfIp) return cfIp.slice(0, 64);
@@ -73,7 +81,12 @@ export function getClientIp(request: NextRequest): string {
     if (last) return last.slice(0, 64);
   }
 
-  return "127.0.0.1";
+  return "";
+}
+
+// 【功能】从反向代理头提取不可伪造的真实客户端 IP（优先取 Nginx 覆盖的 X-Real-IP 或 XFF 最右侧跳）
+export function getClientIp(request: NextRequest): string {
+  return getVerifiedClientIp(request) || "127.0.0.1";
 }
 
 // 【功能】滑动窗口内存限流（防恶意脚本刷单、猜卡密或刷屏）

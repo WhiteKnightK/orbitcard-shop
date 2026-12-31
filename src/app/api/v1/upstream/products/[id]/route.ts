@@ -53,6 +53,6 @@ export async function GET(
 
   return NextResponse.json({
     ok: true,
-    product: formatDujiaoUpstreamProduct(productId, skus),
+    product: formatDujiaoUpstreamProduct(productId, skus, request.nextUrl.origin),
   });
 }

@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit, getClientIp, parseJsonObject } from "@/lib/rate-limit";
+import {
+  checkRateLimit,
+  getClientIp,
+  getVerifiedClientIp,
+  parseJsonObject,
+} from "@/lib/rate-limit";
 import {
   getResellerOrderByNo,
   getWholesaleCatalogForReseller,
@@ -11,6 +16,7 @@ import {
 export async function POST(request: NextRequest) {
   const auth = verifySimpleResellerHeaders(
     request.headers,
+    getVerifiedClientIp(request),
     getClientIp(request)
   );
   if (!auth.ok) {

@@ -38,6 +38,14 @@ import {
   ConsoleTabsList,
   ConsoleTabsTrigger,
 } from "@/components/console-ui";
+import {
+  getRegionDisplayMeta,
+  groupSkusIntoCategoryBlocks,
+  resolveWholesaleCategoryKey,
+  WHOLESALE_CATEGORIES,
+  WholesaleBrandLogo,
+  WholesaleCategoryKey,
+} from "@/components/WholesaleBrandVisuals";
 import { SERVICE_META } from "@/lib/catalog";
 import { ServiceCode } from "@/types/subscription";
 
@@ -83,6 +91,8 @@ interface WholesaleOrderItem {
   username?: string;
   downstreamOrderNo?: string;
   skuId: number;
+  serviceCode?: ServiceCode;
+  planType?: string;
   planName: string;
   paymentRegion: string;
   quantity: number;
@@ -139,7 +149,7 @@ interface ResellerDetailPayload {
   }>;
 }
 
-// 【功能】企业级“代理供货与独角数卡上游中心”管理组件
+// 【功能】企业级“代理供货与独角数卡上游中心”管理组件（微彩企业视觉 + 四大官方品牌分块控价矩阵）
 export function AdminResellersPanel() {
   const [data, setData] = useState<AdminResellersOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,9 +160,9 @@ export function AdminResellersPanel() {
     "all" | "active" | "disabled"
   >("all");
 
-  const [skuServiceFilter, setSkuServiceFilter] = useState<ServiceCode | "all">(
-    "all"
-  );
+  const [skuCategoryFilter, setSkuCategoryFilter] = useState<
+    WholesaleCategoryKey | "all"
+  >("all");
   const [skuQuery, setSkuQuery] = useState("");
   const [skuOverridesDraft, setSkuOverridesDraft] = useState<
     Record<string, string>
@@ -259,18 +269,43 @@ export function AdminResellersPanel() {
     const list = data?.skus ?? [];
     const q = skuQuery.trim().toLowerCase();
     return list.filter((s) => {
-      if (skuServiceFilter !== "all" && s.serviceCode !== skuServiceFilter) {
+      const catKey = resolveWholesaleCategoryKey(s.serviceCode, s.planType);
+      if (skuCategoryFilter !== "all" && catKey !== skuCategoryFilter) {
         return false;
       }
       if (!q) return true;
+      const regMeta = getRegionDisplayMeta(s.regionCode);
       return (
         String(s.skuId).includes(q) ||
         s.skuCode.toLowerCase().includes(q) ||
         s.planName.toLowerCase().includes(q) ||
-        s.regionCode.toLowerCase().includes(q)
+        s.regionCode.toLowerCase().includes(q) ||
+        regMeta.cnName.toLowerCase().includes(q)
       );
     });
-  }, [data, skuServiceFilter, skuQuery]);
+  }, [data, skuCategoryFilter, skuQuery]);
+
+  const groupedPricingBlocks = useMemo(
+    () => groupSkusIntoCategoryBlocks(filteredSkus),
+    [filteredSkus]
+  );
+
+  const categorySkuCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: data?.skus.length ?? 0 };
+    for (const c of WHOLESALE_CATEGORIES) counts[c.key] = 0;
+    for (const s of data?.skus ?? []) {
+      const k = resolveWholesaleCategoryKey(s.serviceCode, s.planType);
+      counts[k] = (counts[k] || 0) + 1;
+    }
+    return counts;
+  }, [data]);
+
+  const activeOverrideCount = useMemo(
+    () =>
+      Object.values(skuOverridesDraft).filter((v) => Boolean((v || "").trim()))
+        .length,
+    [skuOverridesDraft]
+  );
 
   const filteredOrders = useMemo(() => {
     const list = data?.recentOrders ?? [];
@@ -511,7 +546,7 @@ export function AdminResellersPanel() {
         return;
       }
       if (json.overview) syncFromPayload(json.overview);
-      toast.success("单品批发控价矩阵已更新并同步至全部下游接口");
+      toast.success("品牌分类批发控价已保存并实时同步下游接口");
     } finally {
       setSavingSkuPricing(false);
     }
@@ -521,6 +556,7 @@ export function AdminResellersPanel() {
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <ConsoleKpiCard
+          accent="blue"
           label="合作分销商 (活跃 / 总计)"
           value={`${data?.summary.activeResellers ?? 0} / ${
             data?.summary.totalResellers ?? 0
@@ -533,12 +569,14 @@ export function AdminResellersPanel() {
           icon={<Users className="h-4 w-4" />}
         />
         <ConsoleKpiCard
+          accent="indigo"
           label="代理预存可用资金池"
           value={`¥${data?.summary.totalBalanceCny ?? "0.00"}`}
           hint={`历史累计预充入账 ¥${data?.summary.totalRechargedCny ?? "0.00"}`}
           icon={<Wallet className="h-4 w-4" />}
         />
         <ConsoleKpiCard
+          accent="emerald"
           label="累计批发供货成交"
           value={`¥${data?.summary.totalSpentCny ?? "0.00"}`}
           valueClassName="text-emerald-700"
@@ -548,12 +586,13 @@ export function AdminResellersPanel() {
           icon={<Layers className="h-4 w-4" />}
         />
         <ConsoleKpiCard
+          accent="amber"
           label="防亏本保护与协议状态"
           value={`+¥${data?.config.minProfitFloorCny.toFixed(2) ?? "2.00"} 保底`}
           hint={`默认 ${
             data?.config.defaultDiscountPercent ?? 95
           }% 折扣 · Dujiao-Next 协议在线`}
-          icon={<ShieldCheck className="h-4 w-4 text-emerald-600" />}
+          icon={<ShieldCheck className="h-4 w-4" />}
         />
       </div>
 
@@ -566,7 +605,7 @@ export function AdminResellersPanel() {
             </ConsoleTabsTrigger>
             <ConsoleTabsTrigger value="pricing">
               <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>单品批发控价矩阵 ({data?.skus.length ?? 0})</span>
+              <span>品牌分类控价矩阵 ({data?.skus.length ?? 0})</span>
             </ConsoleTabsTrigger>
             <ConsoleTabsTrigger value="orders">
               <KeyRound className="h-3.5 w-3.5" />
@@ -619,11 +658,11 @@ export function AdminResellersPanel() {
           <ConsoleCard>
             <ConsoleCardHeader
               title="分销商商户列表"
-              description="管理全部下游独角数卡商户账号、预存钱包余额、专属批发折扣、服务器 IP 白名单与启停权限"
+              description="管理全部下游独角数卡商户账号、预存钱包余额、专属批发折扣、服务器严格闭锁 IP 白名单与启停权限"
               action={
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative w-56">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     <ConsoleInput
                       value={accountQuery}
                       onChange={(e) => setAccountQuery(e.target.value)}
@@ -650,7 +689,7 @@ export function AdminResellersPanel() {
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-zinc-200 bg-zinc-50/80 font-medium text-zinc-500">
+                  <tr className="border-b border-slate-200 bg-slate-50/80 font-medium text-slate-500">
                     <th className="px-4 py-3">ID</th>
                     <th className="px-4 py-3">代理账号 / 联系方式</th>
                     <th className="px-4 py-3">API Key & 白名单</th>
@@ -661,15 +700,15 @@ export function AdminResellersPanel() {
                     <th className="px-4 py-3 text-right">操作</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-100">
+                <tbody className="divide-y divide-slate-100">
                   {filteredResellers.length === 0 ? (
                     <tr>
                       <td
                         colSpan={8}
-                        className="px-4 py-12 text-center text-zinc-500"
+                        className="px-4 py-12 text-center text-slate-500"
                       >
                         暂无匹配的分销商账号。可直接点击右上角「手动开通代理商」，或将{" "}
-                        <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-zinc-800">
+                        <code className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-indigo-700">
                           /reseller
                         </code>{" "}
                         发给下游自助注册充值。
@@ -679,22 +718,22 @@ export function AdminResellersPanel() {
                     filteredResellers.map((r) => (
                       <tr
                         key={r.id}
-                        className="transition-colors hover:bg-zinc-50/70"
+                        className="transition-colors hover:bg-indigo-50/30"
                       >
-                        <td className="px-4 py-3 font-mono text-zinc-500">
+                        <td className="px-4 py-3 font-mono text-slate-500">
                           #{r.id}
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-zinc-900">
+                          <div className="font-semibold text-slate-900">
                             {r.username}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-zinc-500">
+                          <div className="mt-0.5 text-[11px] text-slate-500">
                             {r.contact || "未留联系方式"} · {r.createdAt.slice(0, 10)}
                           </div>
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1.5">
-                            <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-800">
+                            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-800">
                               {r.apiKey.slice(0, 14)}...
                             </code>
                             <button
@@ -706,7 +745,7 @@ export function AdminResellersPanel() {
                                   "已复制 API Key"
                                 )
                               }
-                              className="cursor-pointer text-zinc-400 hover:text-zinc-800"
+                              className="cursor-pointer text-slate-400 hover:text-indigo-600"
                             >
                               {copiedKey === `ak_${r.id}` ? (
                                 <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -715,21 +754,21 @@ export function AdminResellersPanel() {
                               )}
                             </button>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-zinc-500">
+                          <div className="mt-0.5 text-[11px] text-slate-500">
                             {r.ipWhitelist
                               ? `白名单: ${r.ipWhitelist}`
                               : "不限调用服务器 IP"}
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <ConsoleBadge tone="info">
+                          <ConsoleBadge tone="indigo">
                             {r.discountPercent}% 折扣
                           </ConsoleBadge>
                         </td>
-                        <td className="px-4 py-3 text-right font-mono text-sm font-bold tabular-nums text-zinc-950">
+                        <td className="px-4 py-3 text-right font-mono text-sm font-bold tabular-nums text-slate-900">
                           ¥{r.balanceCny}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-zinc-600">
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
                           <div>+¥{(r.totalRechargedCents / 100).toFixed(2)}</div>
                           <div className="text-[11px] text-emerald-700">
                             消耗 ¥{(r.totalSpentCents / 100).toFixed(2)}
@@ -788,34 +827,73 @@ export function AdminResellersPanel() {
         </ConsoleTabsContent>
 
         <ConsoleTabsContent value="pricing">
-          <ConsoleCard>
-            <ConsoleCardHeader
-              title="全部商品与区服单品批发控价矩阵"
-              description={`当前记账汇率 ${
-                data?.fxRate ?? 6.63
-              } · 未填独立覆写价的规格自动按「零售价 × 代理折扣」计算，且所有规格均受「实时成本 + 保底净利 ¥${
-                data?.config.minProfitFloorCny.toFixed(2) ?? "2.00"
-              }」硬托底保护`}
-              action={
+          <div className="space-y-5">
+            <ConsoleCard className="p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <ConsoleSelect
-                    value={skuServiceFilter}
-                    onChange={(e) =>
-                      setSkuServiceFilter(e.target.value as ServiceCode | "all")
-                    }
-                    className="h-8 w-36 text-xs"
+                  <button
+                    type="button"
+                    onClick={() => setSkuCategoryFilter("all")}
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                      skuCategoryFilter === "all"
+                        ? "border-indigo-300 bg-indigo-50 text-indigo-700 shadow-2xs"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                    }`}
                   >
-                    <option value="all">全部平台</option>
-                    <option value="chatgpt">ChatGPT</option>
-                    <option value="grok">xAI Grok</option>
-                    <option value="google-one">Gemini / Google</option>
-                  </ConsoleSelect>
-                  <ConsoleInput
-                    value={skuQuery}
-                    onChange={(e) => setSkuQuery(e.target.value)}
-                    placeholder="搜 SKU ID / 套餐 / 区服"
-                    className="h-8 w-44 text-xs"
-                  />
+                    <Layers className="h-4 w-4 text-indigo-600" />
+                    <span>全部四大品类</span>
+                    <span className="rounded-md bg-white/90 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-slate-200/80">
+                      {categorySkuCounts.all ?? 0}
+                    </span>
+                  </button>
+
+                  {WHOLESALE_CATEGORIES.map((cat) => {
+                    const active = skuCategoryFilter === cat.key;
+                    return (
+                      <button
+                        key={cat.key}
+                        type="button"
+                        onClick={() => setSkuCategoryFilter(cat.key)}
+                        className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                          active
+                            ? "border-indigo-300 bg-indigo-50/90 text-indigo-800 shadow-2xs"
+                            : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span
+                          style={{ background: cat.iconBgStyle }}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md ring-1 ring-black/10"
+                        >
+                          <img
+                            src={cat.logoSrc}
+                            alt={cat.vendor}
+                            className="h-3.5 w-3.5 select-none"
+                          />
+                        </span>
+                        <span>{cat.shortLabel}</span>
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                          {categorySkuCounts[cat.key] ?? 0}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeOverrideCount > 0 && (
+                    <ConsoleBadge tone="indigo">
+                      已单独锁价 {activeOverrideCount} 个 SKU
+                    </ConsoleBadge>
+                  )}
+                  <div className="relative w-48">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <ConsoleInput
+                      value={skuQuery}
+                      onChange={(e) => setSkuQuery(e.target.value)}
+                      placeholder="搜套餐 / 区服 / SKU ID"
+                      className="h-8 pl-8 text-xs"
+                    />
+                  </div>
                   <ConsoleButton
                     tone="primary"
                     scale="sm"
@@ -827,106 +905,197 @@ export function AdminResellersPanel() {
                     ) : (
                       <Save className="h-3.5 w-3.5" />
                     )}
-                    <span>保存控价矩阵</span>
+                    <span>保存全部控价</span>
                   </ConsoleButton>
                 </div>
-              }
-            />
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-zinc-200 bg-zinc-50/80 font-medium text-zinc-500">
-                    <th className="px-4 py-3">SKU ID</th>
-                    <th className="px-4 py-3">平台与商品规格</th>
-                    <th className="px-4 py-3">区服</th>
-                    <th className="px-4 py-3 text-right">预估综合成本</th>
-                    <th className="px-4 py-3 text-right">本店零售价</th>
-                    <th className="px-4 py-3 text-right">当前生效供货价</th>
-                    <th className="px-4 py-3 text-right">单张预计净利</th>
-                    <th className="px-4 py-3 w-48">独立固定批发价覆写 (¥)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100">
-                  {filteredSkus.map((s) => {
-                    const key = String(s.skuId);
-                    const hasOverride = Boolean(
-                      (skuOverridesDraft[key] ?? "").trim()
-                    );
-                    return (
-                      <tr key={s.skuId} className="hover:bg-zinc-50/70">
-                        <td className="px-4 py-2.5 font-mono font-semibold text-zinc-700">
-                          {s.skuId}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <span className="font-semibold text-zinc-900">
-                            {SERVICE_META[s.serviceCode]?.label} · {s.planName}
+              </div>
+              <div className="mt-2.5 text-[11px] text-slate-500">
+                记账汇率{" "}
+                <strong className="font-mono text-slate-700">
+                  {data?.fxRate ?? 6.63}
+                </strong>{" "}
+                · 未填独立锁价的商品自动按「零售价 × 代理折扣」计算，且全部规格均受「实时美元成本 + 保底毛利 ¥
+                {data?.config.minProfitFloorCny.toFixed(2) ?? "2.00"}」硬托底保护。
+              </div>
+            </ConsoleCard>
+
+            {groupedPricingBlocks.length === 0 ? (
+              <ConsoleCard className="p-12 text-center text-xs text-slate-500">
+                没有找到匹配的商品规格
+              </ConsoleCard>
+            ) : (
+              groupedPricingBlocks.map((block) => (
+                <div key={block.meta.key} className="space-y-3">
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-3.5 ${block.meta.headerBgClass}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div
+                        style={{ background: block.meta.iconBgStyle }}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-xs ring-1 ring-black/10"
+                      >
+                        <img
+                          src={block.meta.logoSrc}
+                          alt={block.meta.vendor}
+                          className="h-5.5 w-5.5 select-none"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-bold text-slate-900">
+                            {block.meta.title}
+                          </h3>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${block.meta.badgeClass}`}
+                          >
+                            {block.products.length} 款商品 · {block.totalSkus} 个区服规格
                           </span>
-                          <span className="ml-2 text-[11px] text-zinc-400">
-                            {s.billingCycle}
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <ConsoleBadge tone="neutral">
-                            {s.regionName} ({s.regionCode})
-                          </ConsoleBadge>
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-zinc-500">
-                          {s.estimatedCostCny > 0
-                            ? `¥${s.estimatedCostCny.toFixed(2)}`
-                            : "-"}
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-zinc-700">
-                          ¥{s.retailPriceText}
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-mono font-bold tabular-nums text-zinc-950">
-                          ¥{s.wholesalePriceText}
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-emerald-700">
-                          +¥{s.estimatedProfitCny.toFixed(2)}
-                        </td>
-                        <td className="px-4 py-2">
-                          <div className="flex items-center gap-1.5">
-                            <ConsoleInput
-                              type="number"
-                              step="0.1"
-                              min={0}
-                              value={skuOverridesDraft[key] ?? ""}
-                              onChange={(e) =>
-                                setSkuOverridesDraft((prev) => ({
-                                  ...prev,
-                                  [key]: e.target.value,
-                                }))
-                              }
-                              placeholder={`默认 ¥${s.wholesalePriceText}`}
-                              className={`h-7 font-mono text-xs ${
-                                hasOverride
-                                  ? "border-blue-400 bg-blue-50/40 font-semibold"
-                                  : ""
-                              }`}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          {block.meta.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                    {block.products.map((prod) => (
+                      <ConsoleCard
+                        key={prod.productId}
+                        className={`overflow-hidden transition ${block.meta.borderAccentClass}`}
+                      >
+                        <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50 px-4 py-3">
+                          <div className="flex items-center gap-3">
+                            <WholesaleBrandLogo
+                              serviceCode={prod.serviceCode}
+                              planType={prod.planType}
+                              size="md"
                             />
-                            {hasOverride && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setSkuOverridesDraft((prev) => ({
-                                    ...prev,
-                                    [key]: "",
-                                  }))
-                                }
-                                className="cursor-pointer text-[11px] text-zinc-400 hover:text-zinc-800"
-                              >
-                                重置
-                              </button>
-                            )}
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-bold text-slate-900">
+                                  {SERVICE_META[prod.serviceCode]?.label} ·{" "}
+                                  {prod.planName}
+                                </span>
+                                <ConsoleBadge tone="neutral">
+                                  {prod.billingCycle}
+                                </ConsoleBadge>
+                              </div>
+                              <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                商品 ID #{prod.productId} · 代码 {prod.planType}
+                              </div>
+                            </div>
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </ConsoleCard>
+                          <div className="text-right">
+                            <div className="text-[11px] text-slate-500">
+                              最低供货价
+                            </div>
+                            <div
+                              className={`font-mono text-base font-bold ${block.meta.priceTextClass}`}
+                            >
+                              ¥{prod.minWholesaleCny.toFixed(2)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="divide-y divide-slate-100">
+                          {prod.skus.map((s) => {
+                            const key = String(s.skuId);
+                            const hasOverride = Boolean(
+                              (skuOverridesDraft[key] ?? "").trim()
+                            );
+                            const regMeta = getRegionDisplayMeta(s.regionCode);
+                            return (
+                              <div
+                                key={s.skuId}
+                                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-slate-50/80"
+                              >
+                                <div className="min-w-[140px]">
+                                  <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                                    <span>{regMeta.flag}</span>
+                                    <span>{regMeta.cnName}</span>
+                                    <span className="font-mono text-[11px] text-slate-400">
+                                      ({s.regionCode})
+                                    </span>
+                                  </div>
+                                  <div className="font-mono text-[11px] text-slate-400">
+                                    SKU #{s.skuId}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-4 font-mono">
+                                  <div className="text-right">
+                                    <div className="text-[10px] text-slate-400">
+                                      成本 / 零售
+                                    </div>
+                                    <div className="text-slate-600">
+                                      {s.estimatedCostCny > 0
+                                        ? `¥${s.estimatedCostCny.toFixed(2)}`
+                                        : "-"}{" "}
+                                      / ¥{s.retailPriceText}
+                                    </div>
+                                  </div>
+
+                                  <div className="text-right">
+                                    <div className="text-[10px] text-slate-400">
+                                      生效批发 / 净利
+                                    </div>
+                                    <div>
+                                      <strong className="text-slate-900">
+                                        ¥{s.wholesalePriceText}
+                                      </strong>{" "}
+                                      <span className="font-semibold text-emerald-600">
+                                        (+¥{s.estimatedProfitCny.toFixed(2)})
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <ConsoleInput
+                                      type="number"
+                                      step="0.1"
+                                      min={0}
+                                      value={skuOverridesDraft[key] ?? ""}
+                                      onChange={(e) =>
+                                        setSkuOverridesDraft((prev) => ({
+                                          ...prev,
+                                          [key]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={`默认 ¥${s.wholesalePriceText}`}
+                                      className={`h-7 w-28 font-mono text-xs ${
+                                        hasOverride
+                                          ? "border-indigo-400 bg-indigo-50/50 font-semibold text-indigo-800"
+                                          : ""
+                                      }`}
+                                    />
+                                    {hasOverride && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setSkuOverridesDraft((prev) => ({
+                                            ...prev,
+                                            [key]: "",
+                                          }))
+                                        }
+                                        className="cursor-pointer text-[11px] text-slate-400 hover:text-indigo-700"
+                                      >
+                                        重置
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </ConsoleCard>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </ConsoleTabsContent>
 
         <ConsoleTabsContent value="orders">
@@ -936,7 +1105,7 @@ export function AdminResellersPanel() {
               description="实时记录所有 API 自动采购单与代理商网页批量提卡单，点击「查看卡密」可核查发出的全部卡密"
               action={
                 <div className="relative w-64">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <ConsoleInput
                     value={orderQuery}
                     onChange={(e) => setOrderQuery(e.target.value)}
@@ -949,10 +1118,10 @@ export function AdminResellersPanel() {
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-zinc-200 bg-zinc-50/80 font-medium text-zinc-500">
+                  <tr className="border-b border-slate-200 bg-slate-50/80 font-medium text-slate-500">
                     <th className="px-4 py-3">批发单号</th>
                     <th className="px-4 py-3">代理商</th>
-                    <th className="px-4 py-3">商品与区服</th>
+                    <th className="px-4 py-3">品牌商品与区服</th>
                     <th className="px-4 py-3 text-right">单价 × 数量</th>
                     <th className="px-4 py-3 text-right">扣款金额</th>
                     <th className="px-4 py-3">下游关联单号</th>
@@ -960,52 +1129,67 @@ export function AdminResellersPanel() {
                     <th className="px-4 py-3 text-right">交付内容</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-100">
+                <tbody className="divide-y divide-slate-100">
                   {filteredOrders.length === 0 ? (
                     <tr>
                       <td
                         colSpan={8}
-                        className="px-4 py-10 text-center text-zinc-500"
+                        className="px-4 py-10 text-center text-slate-500"
                       >
                         暂无批发采购订单
                       </td>
                     </tr>
                   ) : (
-                    filteredOrders.map((o) => (
-                      <tr key={o.id} className="hover:bg-zinc-50/70">
-                        <td className="px-4 py-3 font-mono font-semibold text-zinc-900">
-                          {o.orderNo}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-zinc-800">
-                          {o.username}
-                        </td>
-                        <td className="px-4 py-3">
-                          {o.planName} ({o.paymentRegion})
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-zinc-600">
-                          ¥{o.unitPriceCny} × {o.quantity}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-emerald-700">
-                          ¥{o.totalPriceCny}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-zinc-500">
-                          {o.downstreamOrderNo || "控制台手动提卡"}
-                        </td>
-                        <td className="px-4 py-3 text-zinc-500">
-                          {o.createdAt}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <ConsoleButton
-                            tone="outline"
-                            scale="xs"
-                            onClick={() => setInspectOrder(o)}
-                          >
-                            <Eye className="h-3 w-3" />
-                            <span>查看卡密 ({o.cards.length})</span>
-                          </ConsoleButton>
-                        </td>
-                      </tr>
-                    ))
+                    filteredOrders.map((o) => {
+                      const reg = getRegionDisplayMeta(o.paymentRegion);
+                      return (
+                        <tr key={o.id} className="hover:bg-indigo-50/25">
+                          <td className="px-4 py-3 font-mono font-semibold text-slate-900">
+                            {o.orderNo}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-indigo-700">
+                            {o.username}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <WholesaleBrandLogo
+                                serviceCode={o.serviceCode || "chatgpt"}
+                                planType={o.planType}
+                                size="xs"
+                              />
+                              <span className="font-semibold text-slate-900">
+                                {o.planName}
+                              </span>
+                              <ConsoleBadge tone="neutral">
+                                {reg.flag} {reg.code}
+                              </ConsoleBadge>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
+                            ¥{o.unitPriceCny} × {o.quantity}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-emerald-700">
+                            ¥{o.totalPriceCny}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-slate-500">
+                            {o.downstreamOrderNo || "控制台手动提卡"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-500">
+                            {o.createdAt}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <ConsoleButton
+                              tone="outline"
+                              scale="xs"
+                              onClick={() => setInspectOrder(o)}
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>查看卡密 ({o.cards.length})</span>
+                            </ConsoleButton>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1018,15 +1202,15 @@ export function AdminResellersPanel() {
             <ConsoleCard className="lg:col-span-7">
               <ConsoleCardHeader
                 title="全局分销开户与防亏本底线设置"
-                description="所有 API 下单与网页提卡均强制经过实时成本核算与整数分原子扣款，杜绝并发透支与汇率倒挂亏钱"
+                description="所有 API 下单与网页提卡均强制经过实时成本核算、同源防伪、防重放与整数分原子扣款，杜绝并发透支与汇率倒挂亏钱"
               />
               <ConsoleCardBody className="space-y-5">
-                <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50/50 p-4">
+                <div className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
                   <div>
-                    <div className="text-sm font-semibold text-zinc-900">
+                    <div className="text-sm font-semibold text-slate-900">
                       允许代理商在 /reseller 自助注册开户
                     </div>
-                    <div className="mt-0.5 text-xs text-zinc-500">
+                    <div className="mt-0.5 text-xs text-slate-500">
                       关闭后外部人员无法自行注册，仅可由你在后台点击「手动开通代理商」创建账号
                     </div>
                   </div>
@@ -1038,7 +1222,7 @@ export function AdminResellersPanel() {
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-zinc-700">
+                    <label className="block text-xs font-semibold text-slate-700">
                       新注册代理默认折扣率 (%)
                     </label>
                     <ConsoleInput
@@ -1049,13 +1233,13 @@ export function AdminResellersPanel() {
                       value={defaultDiscount}
                       onChange={(e) => setDefaultDiscount(e.target.value)}
                     />
-                    <p className="text-[11px] text-zinc-500">
+                    <p className="text-[11px] text-slate-500">
                       填 95 代表按本店零售价的 95% 计算基础批发价
                     </p>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-zinc-700">
+                    <label className="block text-xs font-semibold text-slate-700">
                       单张卡密最低保底净利 (¥ 人民币)
                     </label>
                     <ConsoleInput
@@ -1066,7 +1250,7 @@ export function AdminResellersPanel() {
                       value={minFloor}
                       onChange={(e) => setMinFloor(e.target.value)}
                     />
-                    <p className="text-[11px] text-zinc-500">
+                    <p className="text-[11px] text-slate-500">
                       批发价绝不会低于「上游实时美元成本 + 通道损耗 + 保底净利」
                     </p>
                   </div>
@@ -1098,24 +1282,24 @@ export function AdminResellersPanel() {
                 {[
                   ["POST", "/api/v1/upstream/ping", "Dujiao-Next 连通性与余额校验"],
                   ["GET", "/api/v1/upstream/categories", "同步商品分类目录"],
-                  ["GET", "/api/v1/upstream/products", "同步全量商品与地区 SKU 报价"],
-                  ["POST", "/api/v1/upstream/orders", "幂等扣余额自动出卡 + 签名回调"],
+                  ["GET", "/api/v1/upstream/products", "同步全量商品、官方Logo与SKU"],
+                  ["POST", "/api/v1/upstream/orders", "防重放幂等扣余额 + 签名回调"],
                   ["GET", "/api/v1/upstream/orders/:id", "采购单状态与卡密回查"],
                   ["POST", "/api/reseller/open", "老版独角数卡 / 脚本极简 JSON 取卡"],
                 ].map(([m, path, desc]) => (
                   <div
                     key={path}
-                    className="flex items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/60 px-3 py-2"
+                    className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2"
                   >
                     <div className="flex items-center gap-2">
                       <ConsoleBadge tone={m === "POST" ? "dark" : "info"}>
                         {m}
                       </ConsoleBadge>
-                      <code className="font-mono text-[11px] font-semibold text-zinc-900">
+                      <code className="font-mono text-[11px] font-semibold text-slate-900">
                         {path}
                       </code>
                     </div>
-                    <span className="text-[11px] text-zinc-500">{desc}</span>
+                    <span className="text-[11px] text-slate-500">{desc}</span>
                   </div>
                 ))}
               </ConsoleCardBody>
@@ -1148,7 +1332,7 @@ export function AdminResellersPanel() {
         <div className="space-y-4 text-xs">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
+              <label className="font-semibold text-slate-700">
                 登录账号 (3~48位字母/数字/邮箱)
               </label>
               <ConsoleInput
@@ -1158,7 +1342,7 @@ export function AdminResellersPanel() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
+              <label className="font-semibold text-slate-700">
                 初始登录密码 (至少 8 位)
               </label>
               <ConsoleInput
@@ -1172,7 +1356,7 @@ export function AdminResellersPanel() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
+              <label className="font-semibold text-slate-700">
                 专属拿货折扣 (%)
               </label>
               <ConsoleInput
@@ -1185,7 +1369,7 @@ export function AdminResellersPanel() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
+              <label className="font-semibold text-slate-700">
                 初始预存余额加款 (¥)
               </label>
               <ConsoleInput
@@ -1199,7 +1383,7 @@ export function AdminResellersPanel() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="font-semibold text-zinc-700">
+            <label className="font-semibold text-slate-700">
               备注 / 联系方式 (选填)
             </label>
             <ConsoleInput
@@ -1210,8 +1394,8 @@ export function AdminResellersPanel() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="font-semibold text-zinc-700">
-              API 服务器 IP 白名单 (选填，留空不限制，多个用逗号分隔)
+            <label className="font-semibold text-slate-700">
+              API 服务器 IP 白名单 (选填，留空不限制，配置后严格闭锁拦截非白名单 IP)
             </label>
             <ConsoleInput
               value={newWhitelist}
@@ -1262,22 +1446,22 @@ export function AdminResellersPanel() {
       >
         {createdCredentials && (
           <div className="space-y-3 text-xs">
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2 font-mono">
+            <div className="space-y-2 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3.5 font-mono">
               <div>
-                <span className="text-zinc-500">账号：</span>
-                <strong className="text-zinc-950">
+                <span className="text-slate-500">账号：</span>
+                <strong className="text-slate-900">
                   {createdCredentials.username}
                 </strong>
               </div>
               <div className="break-all">
-                <span className="text-zinc-500">API Key：</span>
-                <strong className="text-zinc-950">
+                <span className="text-slate-500">API Key：</span>
+                <strong className="text-slate-900">
                   {createdCredentials.apiKey}
                 </strong>
               </div>
               <div className="break-all">
-                <span className="text-zinc-500">API Secret：</span>
-                <strong className="text-emerald-700">
+                <span className="text-slate-500">API Secret：</span>
+                <strong className="text-indigo-700">
                   {createdCredentials.apiSecret}
                 </strong>
               </div>
@@ -1318,7 +1502,7 @@ export function AdminResellersPanel() {
         <div className="space-y-4 text-xs">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
+              <label className="font-semibold text-slate-700">
                 余额增减调账 (¥，正数加款 / 负数扣款)
               </label>
               <ConsoleInput
@@ -1330,7 +1514,7 @@ export function AdminResellersPanel() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
+              <label className="font-semibold text-slate-700">
                 调账备注说明
               </label>
               <ConsoleInput
@@ -1343,7 +1527,7 @@ export function AdminResellersPanel() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
+              <label className="font-semibold text-slate-700">
                 专属拿货折扣 (%)
               </label>
               <ConsoleInput
@@ -1356,8 +1540,8 @@ export function AdminResellersPanel() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="font-semibold text-zinc-700">
-                重置登录密码 (不改请留空)
+              <label className="font-semibold text-slate-700">
+                重置登录密码 (重置后旧会话自动吊销)
               </label>
               <ConsoleInput
                 type="text"
@@ -1369,7 +1553,7 @@ export function AdminResellersPanel() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="font-semibold text-zinc-700">联系方式备注</label>
+            <label className="font-semibold text-slate-700">联系方式备注</label>
             <ConsoleInput
               value={editContact}
               onChange={(e) => setEditContact(e.target.value)}
@@ -1378,7 +1562,7 @@ export function AdminResellersPanel() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="font-semibold text-zinc-700">
+            <label className="font-semibold text-slate-700">
               API 调用服务器 IP 白名单 (留空不限制)
             </label>
             <ConsoleInput
@@ -1415,7 +1599,7 @@ export function AdminResellersPanel() {
         }
       >
         {detailLoading || !detailData ? (
-          <div className="flex items-center justify-center py-12 text-xs text-zinc-500">
+          <div className="flex items-center justify-center py-12 text-xs text-slate-500">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             正在读取流水明细...
           </div>
@@ -1434,9 +1618,9 @@ export function AdminResellersPanel() {
             </ConsoleTabsList>
 
             <ConsoleTabsContent value="ledger">
-              <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200">
+              <div className="max-h-80 overflow-y-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-zinc-50 text-zinc-500">
+                  <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="px-3 py-2">时间</th>
                       <th className="px-3 py-2 text-right">变动金额</th>
@@ -1445,17 +1629,17 @@ export function AdminResellersPanel() {
                       <th className="px-3 py-2">说明</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-100">
+                  <tbody className="divide-y divide-slate-100">
                     {detailData.ledger.map((l) => (
                       <tr key={l.id}>
-                        <td className="px-3 py-2 text-zinc-500">
+                        <td className="px-3 py-2 text-slate-500">
                           {l.createdAt}
                         </td>
                         <td
                           className={`px-3 py-2 text-right font-mono font-bold ${
                             l.deltaCents >= 0
                               ? "text-emerald-700"
-                              : "text-zinc-900"
+                              : "text-slate-900"
                           }`}
                         >
                           {l.deltaCny}
@@ -1463,7 +1647,7 @@ export function AdminResellersPanel() {
                         <td className="px-3 py-2 text-right font-mono">
                           ¥{l.balanceAfterCny}
                         </td>
-                        <td className="px-3 py-2 font-mono text-zinc-500">
+                        <td className="px-3 py-2 font-mono text-slate-500">
                           {l.refNo || "-"}
                         </td>
                         <td className="px-3 py-2">{l.note || l.type}</td>
@@ -1475,9 +1659,9 @@ export function AdminResellersPanel() {
             </ConsoleTabsContent>
 
             <ConsoleTabsContent value="topups">
-              <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200">
+              <div className="max-h-80 overflow-y-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-zinc-50 text-zinc-500">
+                  <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="px-3 py-2">充值单号</th>
                       <th className="px-3 py-2 text-right">金额</th>
@@ -1485,7 +1669,7 @@ export function AdminResellersPanel() {
                       <th className="px-3 py-2">创建时间</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-100">
+                  <tbody className="divide-y divide-slate-100">
                     {detailData.topups.map((t) => (
                       <tr key={t.orderNo}>
                         <td className="px-3 py-2 font-mono">{t.orderNo}</td>
@@ -1495,13 +1679,21 @@ export function AdminResellersPanel() {
                         <td className="px-3 py-2">
                           <ConsoleBadge
                             tone={
-                              t.status === "credited" ? "success" : "warning"
+                              t.status === "credited"
+                                ? "success"
+                                : t.status === "cancelled"
+                                ? "neutral"
+                                : "warning"
                             }
                           >
-                            {t.status === "credited" ? "已入账" : "待支付"}
+                            {t.status === "credited"
+                              ? "已入账"
+                              : t.status === "cancelled"
+                              ? "已取消"
+                              : "待支付"}
                           </ConsoleBadge>
                         </td>
-                        <td className="px-3 py-2 text-zinc-500">
+                        <td className="px-3 py-2 text-slate-500">
                           {t.createdAt}
                         </td>
                       </tr>
@@ -1512,9 +1704,9 @@ export function AdminResellersPanel() {
             </ConsoleTabsContent>
 
             <ConsoleTabsContent value="orders">
-              <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200">
+              <div className="max-h-80 overflow-y-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-zinc-50 text-zinc-500">
+                  <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="px-3 py-2">批发单号</th>
                       <th className="px-3 py-2">商品</th>
@@ -1523,7 +1715,7 @@ export function AdminResellersPanel() {
                       <th className="px-3 py-2">时间</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-100">
+                  <tbody className="divide-y divide-slate-100">
                     {detailData.orders.map((o) => (
                       <tr key={o.id}>
                         <td className="px-3 py-2 font-mono">{o.orderNo}</td>
@@ -1536,7 +1728,7 @@ export function AdminResellersPanel() {
                         <td className="px-3 py-2 text-right font-mono font-bold">
                           ¥{o.totalPriceCny}
                         </td>
-                        <td className="px-3 py-2 text-zinc-500">
+                        <td className="px-3 py-2 text-slate-500">
                           {o.createdAt}
                         </td>
                       </tr>
@@ -1588,7 +1780,7 @@ export function AdminResellersPanel() {
         }
       >
         {inspectOrder && (
-          <pre className="max-h-80 overflow-auto rounded-xl border border-zinc-200 bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-emerald-300">
+          <pre className="max-h-80 overflow-auto rounded-xl border border-slate-800 bg-[#0f172a] p-4 font-mono text-xs leading-relaxed text-sky-200">
             {inspectOrder.payloadText}
           </pre>
         )}

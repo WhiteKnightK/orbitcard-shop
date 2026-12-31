@@ -21,6 +21,10 @@ import {
   parseJsonObject,
   releaseRateLimitSlot,
 } from "@/lib/rate-limit";
+import {
+  cancelPendingResellerTopupOrder,
+  RESELLER_TOPUP_PLAN_TYPE,
+} from "@/lib/reseller-store";
 
 const globalQrCache = globalThis as unknown as {
   __orbitEpayQrCache?: Map<string, unknown>;
@@ -186,6 +190,9 @@ export async function POST(
     });
     if (!cancelled) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+    if (cancelled.planType === RESELLER_TOPUP_PLAN_TYPE) {
+      cancelPendingResellerTopupOrder(orderNo);
     }
 
     releaseRateLimitSlot("create_order", ip);

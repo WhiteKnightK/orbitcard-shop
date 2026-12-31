@@ -21,6 +21,7 @@ export async function POST(request: NextRequest) {
     pathname: request.nextUrl.pathname,
     rawBody,
     request,
+    enforceReplayGuard: true,
   });
   if (!auth.ok) {
     return NextResponse.json(

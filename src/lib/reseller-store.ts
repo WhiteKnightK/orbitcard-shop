@@ -1,7 +1,9 @@
 import crypto from "crypto";
 import dns from "dns";
+import https from "https";
 import net from "net";
 import { NextRequest } from "next/server";
+import { isSameOriginMutation } from "@/lib/admin-auth";
 import { isSafeExternalHttpsBaseUrl } from "@/lib/ai-support";
 import { CATALOG_PLANS, SERVICE_META } from "@/lib/catalog";
 import { formatLocalTime, getDb, getInternalHmacSecret } from "@/lib/db";
@@ -16,7 +18,7 @@ import {
   getEffectiveFxRate,
   verifyPriceCoversUpstreamCost,
 } from "@/lib/pricing-store";
-import { getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, getVerifiedClientIp } from "@/lib/rate-limit";
 import { createRedeemCodesBatch } from "@/lib/redeem-store";
 import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
 
@@ -158,6 +160,8 @@ interface UpstreamIdRegistry {
 
 const globalResellerCache = globalThis as unknown as {
   __orbitResellerAesKey?: Buffer;
+  __orbitResellerLoginLocks?: Map<string, { failures: number[]; lockedUntil: number }>;
+  __orbitDujiaoPostNonces?: Map<string, number>;
 };
 
 // 【功能】将整数分格式化为保留两位小数的人民币字符串
@@ -240,16 +244,19 @@ function normalizeIpWhitelist(raw?: string): string {
   return valid.slice(0, 20).join(", ");
 }
 
-// 【功能】检查客户端请求 IP 是否命中分销商配置的 IP 白名单（未配置则放行）
-function isIpAllowedByWhitelist(whitelistRaw: string | undefined, clientIp?: string): boolean {
+// 【功能】检查客户端请求 IP 是否命中分销商配置的 IP 白名单（未配置则放行，已配置则严格闭锁校验）
+export function isIpAllowedByWhitelist(
+  whitelistRaw: string | undefined,
+  clientIp?: string
+): boolean {
   const list = (whitelistRaw || "")
     .split(/[\s,;]+/)
-    .map((x) => x.trim().replace(/^::ffff:/i, ""))
+    .map((x) => x.trim().replace(/^::ffff:/i, "").toLowerCase())
     .filter(Boolean);
   if (list.length === 0) return true;
-  if (!clientIp) return true;
-  const cleanClient = clientIp.trim().replace(/^::ffff:/i, "");
-  if (cleanClient === "127.0.0.1" || cleanClient === "::1") return true;
+  if (!clientIp) return false;
+  const cleanClient = clientIp.trim().replace(/^::ffff:/i, "").toLowerCase();
+  if (!cleanClient || !net.isIP(cleanClient)) return false;
   return list.includes(cleanClient);
 }
 
@@ -363,9 +370,10 @@ export function saveResellerGlobalConfig(
   const current = getResellerGlobalConfig();
   const nextDiscount = Number(patch.defaultDiscountPercent);
   const nextFloor = Number(patch.minProfitFloorCny);
-  const nextOverrides: Record<string, number> = {
-    ...current.wholesaleSkuOverrides,
-  };
+  const nextOverrides: Record<string, number> = Object.assign(
+    Object.create(null) as Record<string, number>,
+    current.wholesaleSkuOverrides
+  );
 
   if (patch.skuPricePatch && typeof patch.skuPricePatch === "object") {
     for (const [skuKey, rawVal] of Object.entries(patch.skuPricePatch)) {
@@ -405,21 +413,41 @@ export function saveResellerGlobalConfig(
   return next;
 }
 
-// 【功能】签发分销商网页控制台会话令牌
+// 【功能】根据分销商密码哈希派生会话绑定指纹（修改或重置密码后历史 Cookie 立即自动失效）
+function computePasswordSessionFingerprint(passwordHash: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(`reseller-pwd-fp:${passwordHash}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
+// 【功能】签发绑定当前密码指纹的分销商网页控制台会话令牌
 export function signResellerSessionToken(resellerId: number): string {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT password_hash FROM resellers WHERE id = ?")
+    .get(resellerId) as { password_hash: string } | undefined;
+  const pwdFp = computePasswordSessionFingerprint(row?.password_hash || "");
   const expiresAt = Math.floor(Date.now() / 1000) + 7 * 24 * 3600;
   const payload = `${resellerId}.${expiresAt}`;
   const sig = crypto
-    .createHmac("sha256", `orbitcard-reseller-sess:${getInternalHmacSecret()}`)
+    .createHmac(
+      "sha256",
+      `orbitcard-reseller-sess:${getInternalHmacSecret()}:${pwdFp}`
+    )
     .update(payload)
     .digest("hex");
   return `${payload}.${sig}`;
 }
 
-// 【功能】从请求 Cookie 中校验并加载当前活跃分销商账号
+// 【功能】从请求 Cookie 中校验同源防伪策略与密码指纹，加载当前活跃分销商账号
 export function getAuthenticatedResellerFromRequest(
   request: NextRequest
 ): ResellerAccount | null {
+  if (!isSameOriginMutation(request)) {
+    return null;
+  }
   const raw = request.cookies.get(RESELLER_SESSION_COOKIE)?.value?.trim();
   if (!raw) return null;
   const parts = raw.split(".");
@@ -436,8 +464,18 @@ export function getAuthenticatedResellerFromRequest(
   ) {
     return null;
   }
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM resellers WHERE id = ?")
+    .get(resellerId) as ResellerRow | undefined;
+  if (!row || row.status !== "active") return null;
+
+  const pwdFp = computePasswordSessionFingerprint(row.password_hash);
   const expected = crypto
-    .createHmac("sha256", `orbitcard-reseller-sess:${getInternalHmacSecret()}`)
+    .createHmac(
+      "sha256",
+      `orbitcard-reseller-sess:${getInternalHmacSecret()}:${pwdFp}`
+    )
     .update(`${resellerId}.${expiresAt}`)
     .digest("hex")
     .toLowerCase();
@@ -446,11 +484,6 @@ export function getAuthenticatedResellerFromRequest(
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
     return null;
   }
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM resellers WHERE id = ?")
-    .get(resellerId) as ResellerRow | undefined;
-  if (!row || row.status !== "active") return null;
   return mapResellerRow(row);
 }
 
@@ -541,19 +574,54 @@ export function registerReseller(input: {
   return { account: mapResellerRow(row), apiSecret };
 }
 
-// 【功能】校验分销商账号密码登录
+// 【功能】获取分销商单账号密码防爆破锁定表（防御分布式代理池轮换 IP 撞库）
+function getResellerAccountLocks() {
+  if (!globalResellerCache.__orbitResellerLoginLocks) {
+    globalResellerCache.__orbitResellerLoginLocks = new Map();
+  }
+  return globalResellerCache.__orbitResellerLoginLocks;
+}
+
+// 【功能】校验分销商账号密码登录（含单账号失败锁定防分布式代理池爆破）
 export function authenticateResellerLogin(
   rawUsername: string,
   password: string
 ): ResellerAccount {
   const username = rawUsername.trim().toLowerCase();
+  if (!username || !password) {
+    throw new Error("账号或密码错误");
+  }
+
+  const now = Date.now();
+  const locks = getResellerAccountLocks();
+  if (locks.size > 2000) {
+    for (const [k, v] of locks.entries()) {
+      if (v.lockedUntil <= now && v.failures.every((t) => now - t > 10 * 60_000)) {
+        locks.delete(k);
+      }
+    }
+  }
+  const lockEntry = locks.get(username);
+  if (lockEntry && lockEntry.lockedUntil > now) {
+    const waitSec = Math.max(1, Math.ceil((lockEntry.lockedUntil - now) / 1000));
+    throw new Error(`该账号密码连续输错已被临时保护锁定，请 ${waitSec} 秒后再试`);
+  }
+
   const db = getDb();
   const row = db
     .prepare("SELECT * FROM resellers WHERE username = ?")
     .get(username) as ResellerRow | undefined;
   if (!row || !verifyResellerPassword(password, row.password_hash)) {
+    const cur = locks.get(username) ?? { failures: [], lockedUntil: 0 };
+    cur.failures = cur.failures.filter((t) => now - t < 10 * 60_000);
+    cur.failures.push(now);
+    if (cur.failures.length >= 8) {
+      cur.lockedUntil = now + 15 * 60_000;
+    }
+    locks.set(username, cur);
     throw new Error("账号或密码错误");
   }
+  locks.delete(username);
   if (row.status !== "active") {
     throw new Error("该分销账号已被停用，请联系站长");
   }
@@ -865,10 +933,27 @@ export function getWholesaleCatalogForReseller(discountPercent: number): {
   return { categories, skus, bySkuId, byProductId };
 }
 
+// 【功能】返回商品对应的官方模型矢量图标路径
+function getProductOfficialLogoPath(
+  serviceCode: ServiceCode,
+  planType: string
+): string {
+  if (serviceCode === "chatgpt") {
+    return planType.toLowerCase().startsWith("gpt-pro-")
+      ? "/brand/models/openai-gold.svg"
+      : "/brand/models/openai-green.svg";
+  }
+  if (serviceCode === "grok") {
+    return "/brand/models/grok-white.svg";
+  }
+  return "/brand/models/gemini-color.svg";
+}
+
 // 【功能】构造单个商品的 Dujiao-Next 标准 UpstreamProduct JSON 对象
 export function formatDujiaoUpstreamProduct(
   productId: number,
-  productSkus: WholesaleSkuView[]
+  productSkus: WholesaleSkuView[],
+  originHint?: string
 ) {
   const first = productSkus[0];
   const sortedPrices = [...productSkus].sort(
@@ -877,6 +962,8 @@ export function formatDujiaoUpstreamProduct(
   const minSku = sortedPrices[0];
   const svcMeta = SERVICE_META[first.serviceCode];
   const updatedIso = new Date().toISOString();
+  const origin = resolveSiteOrigin(originHint);
+  const logoPath = getProductOfficialLogoPath(first.serviceCode, first.planType);
 
   return {
     id: productId,
@@ -897,7 +984,7 @@ export function formatDujiaoUpstreamProduct(
         "Automatically delivers a one-time redeem code and neutral self-service activation link upon payment.",
     },
     seo_meta: { title: {}, keywords: {}, description: {} },
-    images: [],
+    images: origin ? [`${origin}${logoPath}`] : [],
     tags: [first.serviceCode, first.billingCycle],
     price_amount: minSku.wholesalePriceText,
     original_price: minSku.retailPriceText,
@@ -947,13 +1034,39 @@ export function computeDujiaoSignature(
     .digest("hex");
 }
 
-// 【功能】校验下游 Dujiao-Next 站点发来的签名请求头与 IP 白名单并返回对应分销商
+// 【功能】消费并登记 Dujiao-Next 下单签名一次性随机数（拦截 120 秒时间窗内的抓包重放扣款）
+function consumeDujiaoOrderReplayNonce(
+  apiKey: string,
+  tsRaw: string,
+  sigRaw: string
+): boolean {
+  if (!globalResellerCache.__orbitDujiaoPostNonces) {
+    globalResellerCache.__orbitDujiaoPostNonces = new Map();
+  }
+  const store = globalResellerCache.__orbitDujiaoPostNonces;
+  const now = Date.now();
+  if (store.size > 4000) {
+    for (const [k, exp] of store.entries()) {
+      if (exp <= now) store.delete(k);
+    }
+  }
+  const nonceKey = `${apiKey}:${tsRaw}:${sigRaw}`;
+  const existingExp = store.get(nonceKey);
+  if (existingExp && existingExp > now) {
+    return false;
+  }
+  store.set(nonceKey, now + 180_000);
+  return true;
+}
+
+// 【功能】校验下游 Dujiao-Next 站点发来的签名请求头、防爆破限流、IP 白名单与防重放状态
 export function verifyDujiaoUpstreamHeaders(params: {
   headers: Headers;
   method: string;
   pathname: string;
   rawBody: string;
   request?: NextRequest;
+  enforceReplayGuard?: boolean;
 }):
   | { ok: true; reseller: ResellerAccount; apiSecret: string }
   | { ok: false; status: number; code: string; message: string } {
@@ -972,6 +1085,7 @@ export function verifyDujiaoUpstreamHeaders(params: {
     };
   }
 
+  const rateIp = params.request ? getClientIp(params.request) : "unknown";
   const ts = Number(tsRaw);
   const nowSec = Math.floor(Date.now() / 1000);
   if (!Number.isInteger(ts) || Math.abs(nowSec - ts) > 120) {
@@ -997,6 +1111,7 @@ export function verifyDujiaoUpstreamHeaders(params: {
     .prepare("SELECT * FROM resellers WHERE api_key = ?")
     .get(apiKey) as ResellerRow | undefined;
   if (!row || row.status !== "active") {
+    checkRateLimit("reseller_api_auth_fail", rateIp, 20, 5 * 60_000);
     return {
       ok: false,
       status: 401,
@@ -1005,15 +1120,15 @@ export function verifyDujiaoUpstreamHeaders(params: {
     };
   }
 
-  const clientIp = params.request
-    ? getClientIp(params.request)
-    : (params.headers.get("x-forwarded-for") || "").split(",")[0]?.trim();
-  if (!isIpAllowedByWhitelist(row.ip_whitelist, clientIp)) {
+  const verifiedIp = params.request
+    ? getVerifiedClientIp(params.request)
+    : (params.headers.get("x-real-ip") || "").trim();
+  if (!isIpAllowedByWhitelist(row.ip_whitelist, verifiedIp)) {
     return {
       ok: false,
       status: 403,
       code: "ip_not_whitelisted",
-      message: `Client IP ${clientIp || "unknown"} is not in reseller IP whitelist`,
+      message: `Client IP ${verifiedIp || "unverified"} is not in reseller IP whitelist`,
     };
   }
 
@@ -1040,6 +1155,15 @@ export function verifyDujiaoUpstreamHeaders(params: {
   const a = Buffer.from(sigRaw, "utf8");
   const b = Buffer.from(expected, "utf8");
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    const failRl = checkRateLimit("reseller_api_auth_fail", rateIp, 20, 5 * 60_000);
+    if (!failRl.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        code: "rate_limited",
+        message: "Too many failed authentication attempts",
+      };
+    }
     return {
       ok: false,
       status: 401,
@@ -1048,13 +1172,26 @@ export function verifyDujiaoUpstreamHeaders(params: {
     };
   }
 
+  if (
+    params.enforceReplayGuard &&
+    !consumeDujiaoOrderReplayNonce(apiKey, tsRaw, sigRaw)
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      code: "duplicate_request",
+      message: "Duplicate signed request replay rejected",
+    };
+  }
+
   return { ok: true, reseller: mapResellerRow(row), apiSecret };
 }
 
-// 【功能】校验极简 API（X-Api-Key + X-Api-Secret + IP白名单）请求，供老版独角数卡 PHP 二开或脚本直接取卡
+// 【功能】校验极简 API（X-Api-Key + X-Api-Secret + 严格闭锁 IP 白名单）请求
 export function verifySimpleResellerHeaders(
   headers: Headers,
-  clientIp?: string
+  verifiedClientIp?: string,
+  rateLimitIp?: string
 ):
   | { ok: true; reseller: ResellerAccount; apiSecret: string }
   | { ok: false; status: number; error: string } {
@@ -1063,34 +1200,40 @@ export function verifySimpleResellerHeaders(
   if (!apiKey || !givenSecret) {
     return { ok: false, status: 401, error: "Missing X-Api-Key or X-Api-Secret" };
   }
-  const db = getDb();
-  const row = db
+  const rlIp = rateLimitIp || verifiedClientIp || "unknown";
+  const failCheck = getDb()
     .prepare("SELECT * FROM resellers WHERE api_key = ?")
     .get(apiKey) as ResellerRow | undefined;
-  if (!row || row.status !== "active") {
+  if (!failCheck || failCheck.status !== "active") {
+    const rl = checkRateLimit("reseller_api_auth_fail", rlIp, 20, 5 * 60_000);
+    if (!rl.allowed) {
+      return { ok: false, status: 429, error: "Too many failed attempts" };
+    }
     return { ok: false, status: 401, error: "Invalid or disabled API key" };
   }
-  const resolvedIp =
-    clientIp || (headers.get("x-forwarded-for") || "").split(",")[0]?.trim();
-  if (!isIpAllowedByWhitelist(row.ip_whitelist, resolvedIp)) {
+  if (!isIpAllowedByWhitelist(failCheck.ip_whitelist, verifiedClientIp)) {
     return {
       ok: false,
       status: 403,
-      error: `Client IP ${resolvedIp || "unknown"} is not in reseller IP whitelist`,
+      error: `Client IP ${verifiedClientIp || "unverified"} is not in reseller IP whitelist`,
     };
   }
   let realSecret = "";
   try {
-    realSecret = decryptResellerApiSecret(row.api_secret_enc);
+    realSecret = decryptResellerApiSecret(failCheck.api_secret_enc);
   } catch {
     return { ok: false, status: 500, error: "Secret verification failed" };
   }
   const a = crypto.createHash("sha256").update(givenSecret, "utf8").digest();
   const b = crypto.createHash("sha256").update(realSecret, "utf8").digest();
   if (!crypto.timingSafeEqual(a, b)) {
+    const rl = checkRateLimit("reseller_api_auth_fail", rlIp, 20, 5 * 60_000);
+    if (!rl.allowed) {
+      return { ok: false, status: 429, error: "Too many failed attempts" };
+    }
     return { ok: false, status: 401, error: "Invalid API secret" };
   }
-  return { ok: true, reseller: mapResellerRow(row), apiSecret: realSecret };
+  return { ok: true, reseller: mapResellerRow(failCheck), apiSecret: realSecret };
 }
 
 // 【功能】解析站点无痕卡密核销页根地址
@@ -1140,47 +1283,69 @@ function isPrivateOrReservedIp(ip: string): boolean {
   return true;
 }
 
-// 【功能】向已配置公网 HTTPS callback_url 的下游 Dujiao-Next 站点异步推送已发货签名通知（含 DNS 公网解析防重绑定与固定回调路径约束）
+// 【功能】校验并规范化 Dujiao-Next 下游回调地址（强制公网 HTTPS、无凭据、路径固定为 /api/v1/upstream/callback）
+function normalizeDujiaoCallbackUrl(rawUrl: string): {
+  valid: boolean;
+  cleanUrl: string;
+  hostname: string;
+  port: number;
+} {
+  if (!isSafeExternalHttpsBaseUrl(rawUrl)) {
+    return { valid: false, cleanUrl: "", hostname: "", port: 443 };
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.pathname !== "/api/v1/upstream/callback"
+    ) {
+      return { valid: false, cleanUrl: "", hostname: "", port: 443 };
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (!/^[a-z0-9.-]{3,253}$/.test(hostname) || !hostname.includes(".")) {
+      return { valid: false, cleanUrl: "", hostname: "", port: 443 };
+    }
+    const port = parsed.port ? Number(parsed.port) : 443;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return { valid: false, cleanUrl: "", hostname: "", port: 443 };
+    }
+    const origin = port === 443 ? `https://${hostname}` : `https://${hostname}:${port}`;
+    return {
+      valid: true,
+      cleanUrl: `${origin}/api/v1/upstream/callback`,
+      hostname,
+      port,
+    };
+  } catch {
+    return { valid: false, cleanUrl: "", hostname: "", port: 443 };
+  }
+}
+
+// 【功能】向已配置公网 HTTPS callback_url 的下游 Dujiao-Next 站点异步推送已发货签名通知（单次 DNS 解析直绑 Socket 彻底消除 DNS 重绑定 TOCTOU）
 async function triggerDownstreamDujiaoCallback(params: {
   callbackUrl: string;
   apiKey: string;
   apiSecret: string;
   order: ResellerOrderRecord;
 }): Promise<void> {
-  if (!isSafeExternalHttpsBaseUrl(params.callbackUrl)) {
-    return;
-  }
-  let safeOrigin = "";
-  let hostForDns = "";
-  try {
-    const parsed = new URL(params.callbackUrl);
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
-      return;
-    }
-    if (parsed.pathname !== "/api/v1/upstream/callback") {
-      return;
-    }
-    hostForDns = parsed.hostname.toLowerCase();
-    if (!/^[a-z0-9.-]{3,253}$/.test(hostForDns) || !hostForDns.includes(".")) {
-      return;
-    }
-    const portNum = parsed.port ? Number(parsed.port) : 443;
-    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-      return;
-    }
-    safeOrigin =
-      portNum === 443
-        ? `https://${hostForDns}`
-        : `https://${hostForDns}:${portNum}`;
-  } catch {
+  const checked = normalizeDujiaoCallbackUrl(params.callbackUrl);
+  if (!checked.valid) {
     return;
   }
 
+  let pinnedIp = "";
+  let pinnedFamily: 4 | 6 = 4;
   try {
-    const addrs = await dns.promises.lookup(hostForDns, { all: true });
+    const addrs = await dns.promises.lookup(checked.hostname, { all: true });
     if (!addrs.length || addrs.some((a) => isPrivateOrReservedIp(a.address))) {
       return;
     }
+    pinnedIp = addrs[0].address;
+    pinnedFamily = addrs[0].family === 6 ? 6 : 4;
   } catch {
     return;
   }
@@ -1215,18 +1380,46 @@ async function triggerDownstreamDujiaoCallback(params: {
     rawBody
   );
 
-  await fetch(`${safeOrigin}${fixedCallbackPath}`, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      "Dujiao-Next-Api-Key": params.apiKey,
-      "Dujiao-Next-Timestamp": String(ts),
-      "Dujiao-Next-Signature": sig,
-    },
-    body: rawBody,
-    signal: AbortSignal.timeout(10_000),
-  }).catch(() => {});
+  await new Promise<void>((resolve) => {
+    const req = https.request(
+      {
+        hostname: checked.hostname,
+        servername: checked.hostname,
+        port: checked.port,
+        path: fixedCallbackPath,
+        method: "POST",
+        timeout: 10_000,
+        lookup: (_host, _opts, cb) => {
+          cb(null, pinnedIp, pinnedFamily);
+        },
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(rawBody, "utf8"),
+          "Dujiao-Next-Api-Key": params.apiKey,
+          "Dujiao-Next-Timestamp": String(ts),
+          "Dujiao-Next-Signature": sig,
+        },
+      },
+      (res) => {
+        let received = 0;
+        res.on("data", (chunk: Buffer) => {
+          received += chunk.length;
+          if (received > 8192) {
+            req.destroy();
+          }
+        });
+        res.on("end", () => resolve());
+        res.on("error", () => resolve());
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      resolve();
+    });
+    req.on("error", () => resolve());
+    req.write(rawBody);
+    req.end();
+  });
 }
 
 // 【功能】分销商原子扣减钱包余额并实时制卡发货（含幂等键防重扣、上游实时成本防亏本保护与回调通知）
@@ -1252,14 +1445,20 @@ export async function purchaseWholesaleCards(input: {
     };
   }
 
-  const cleanCallback = (input.callbackUrl || "").trim();
-  if (cleanCallback && !isSafeExternalHttpsBaseUrl(cleanCallback)) {
-    return {
-      ok: false,
-      httpStatus: 400,
-      errorCode: "invalid_callback_url",
-      errorMessage: "callback_url 必须为合法的公网 HTTPS 地址",
-    };
+  const rawCallback = (input.callbackUrl || "").trim();
+  let cleanCallback = "";
+  if (rawCallback) {
+    const cbCheck = normalizeDujiaoCallbackUrl(rawCallback);
+    if (!cbCheck.valid) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        errorCode: "invalid_callback_url",
+        errorMessage:
+          "callback_url 必须为合法的公网 HTTPS 地址且路径为 /api/v1/upstream/callback",
+      };
+    }
+    cleanCallback = cbCheck.cleanUrl;
   }
 
   const cleanDownstreamNo = (input.downstreamOrderNo || "").trim().slice(0, 80);
@@ -1359,6 +1558,24 @@ export async function purchaseWholesaleCards(input: {
         }
       }
 
+      const freshReseller = db
+        .prepare("SELECT * FROM resellers WHERE id = ?")
+        .get(input.resellerId) as ResellerRow | undefined;
+      if (!freshReseller || freshReseller.status !== "active") {
+        throw new Error("RESELLER_DISABLED_RACE");
+      }
+      const freshSku = getWholesaleCatalogForReseller(
+        freshReseller.discount_percent
+      ).bySkuId.get(Number(input.skuId));
+      if (!freshSku) {
+        throw new Error("SKU_UNAVAILABLE_RACE");
+      }
+      const effectiveUnitCents = Math.max(
+        unitCents,
+        Math.round(freshSku.wholesalePriceCny * 100)
+      );
+      const effectiveTotalCents = effectiveUnitCents * qty;
+
       const deduct = db
         .prepare(
           `UPDATE resellers
@@ -1367,7 +1584,13 @@ export async function purchaseWholesaleCards(input: {
                updated_at = ?
            WHERE id = ? AND status = 'active' AND balance_cents >= ?`
         )
-        .run(totalCents, totalCents, nowLocal, input.resellerId, totalCents);
+        .run(
+          effectiveTotalCents,
+          effectiveTotalCents,
+          nowLocal,
+          input.resellerId,
+          effectiveTotalCents
+        );
 
       if (deduct.changes !== 1) {
         throw new Error("INSUFFICIENT_BALANCE_RACE");
@@ -1378,13 +1601,13 @@ export async function purchaseWholesaleCards(input: {
         .get(input.resellerId) as { balance_cents: number };
 
       const cards = createRedeemCodesBatch({
-        serviceCode: sku.serviceCode,
-        planType: sku.planType,
-        planName: sku.planName,
-        paymentRegion: sku.regionCode,
-        priceCny: sku.wholesalePriceCny,
+        serviceCode: freshSku.serviceCode,
+        planType: freshSku.planType,
+        planName: freshSku.planName,
+        paymentRegion: freshSku.regionCode,
+        priceCny: Number((effectiveUnitCents / 100).toFixed(2)),
         quantity: qty,
-        note: `分销:${resellerRow.username}${
+        note: `分销:${freshReseller.username}${
           cleanDownstreamNo ? `/${cleanDownstreamNo}` : ""
         }`,
       });
@@ -1410,15 +1633,15 @@ export async function purchaseWholesaleCards(input: {
           wsOrderNo,
           input.resellerId,
           cleanDownstreamNo || null,
-          sku.skuId,
-          sku.productId,
-          sku.serviceCode,
-          sku.planType,
-          sku.planName,
-          sku.regionCode,
+          freshSku.skuId,
+          freshSku.productId,
+          freshSku.serviceCode,
+          freshSku.planType,
+          freshSku.planName,
+          freshSku.regionCode,
           qty,
-          unitCents,
-          totalCents,
+          effectiveUnitCents,
+          effectiveTotalCents,
           JSON.stringify(cardCodes),
           payloadText,
           cleanCallback || null,
@@ -1433,10 +1656,10 @@ export async function purchaseWholesaleCards(input: {
         ) VALUES (?, 'purchase', ?, ?, ?, ?, ?)`
       ).run(
         input.resellerId,
-        -totalCents,
+        -effectiveTotalCents,
         afterRow.balance_cents,
         wsOrderNo,
-        `采购 ${sku.planName} (${sku.regionCode}) × ${qty}`,
+        `采购 ${freshSku.planName} (${freshSku.regionCode}) × ${qty}`,
         nowLocal
       );
 
@@ -1469,6 +1692,22 @@ export async function purchaseWholesaleCards(input: {
         httpStatus: 402,
         errorCode: "insufficient_balance",
         errorMessage: "分销钱包余额不足",
+      };
+    }
+    if (err instanceof Error && err.message === "RESELLER_DISABLED_RACE") {
+      return {
+        ok: false,
+        httpStatus: 401,
+        errorCode: "unauthorized",
+        errorMessage: "分销账号已被停用",
+      };
+    }
+    if (err instanceof Error && err.message === "SKU_UNAVAILABLE_RACE") {
+      return {
+        ok: false,
+        httpStatus: 400,
+        errorCode: "sku_unavailable",
+        errorMessage: "商品规格已下架",
       };
     }
     return {
@@ -1620,7 +1859,15 @@ export function createResellerTopupOrder(
   return toPublicOrder(order);
 }
 
-// 【功能】在支付网关确认收款后幂等结算分销商钱包充值单并入账（CAS 防并发双加款）
+// 【功能】在买家主动取消未支付的钱包预充单时同步标记 reseller_topups 为已取消
+export function cancelPendingResellerTopupOrder(orderNo: string): void {
+  const db = getDb();
+  db.prepare(
+    "UPDATE reseller_topups SET status = 'cancelled' WHERE order_no = ? AND status = 'pending'"
+  ).run(orderNo);
+}
+
+// 【功能】在支付网关确认收款后幂等结算分销商钱包充值单并入账（CAS 防并发双加款，支持取消临界态补救入账）
 export function settleResellerTopupOrder(orderNo: string): SubscriptionOrder {
   const db = getDb();
   const now = formatLocalTime();
@@ -1637,10 +1884,10 @@ export function settleResellerTopupOrder(orderNo: string): SubscriptionOrder {
         }
       | undefined;
 
-    if (topup && topup.status === "pending") {
+    if (topup && (topup.status === "pending" || topup.status === "cancelled")) {
       const claim = db
         .prepare(
-          "UPDATE reseller_topups SET status = 'credited', credited_at = ? WHERE order_no = ? AND status = 'pending'"
+          "UPDATE reseller_topups SET status = 'credited', credited_at = ? WHERE order_no = ? AND status IN ('pending', 'cancelled')"
         )
         .run(now, orderNo);
 

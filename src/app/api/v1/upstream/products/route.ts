@@ -41,7 +41,9 @@ export async function GET(request: NextRequest) {
 
   const catalog = getWholesaleCatalogForReseller(auth.reseller.discountPercent);
   const allProducts = Array.from(catalog.byProductId.entries())
-    .map(([pid, skus]) => formatDujiaoUpstreamProduct(pid, skus))
+    .map(([pid, skus]) =>
+      formatDujiaoUpstreamProduct(pid, skus, request.nextUrl.origin)
+    )
     .filter((p) => (categoryId > 0 ? p.category_id === categoryId : true));
 
   const start = (page - 1) * pageSize;

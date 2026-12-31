@@ -5,7 +5,6 @@ import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Activity,
-  ArrowLeft,
   Check,
   CheckCircle2,
   Code2,
@@ -31,6 +30,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Wallet,
   X,
 } from "lucide-react";
@@ -50,6 +50,14 @@ import {
   ConsoleTabsList,
   ConsoleTabsTrigger,
 } from "@/components/console-ui";
+import {
+  getRegionDisplayMeta,
+  groupSkusIntoCategoryBlocks,
+  resolveWholesaleCategoryKey,
+  WHOLESALE_CATEGORIES,
+  WholesaleBrandLogo,
+  WholesaleCategoryKey,
+} from "@/components/WholesaleBrandVisuals";
 import { SERVICE_META } from "@/lib/catalog";
 import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
 
@@ -100,6 +108,8 @@ interface ResellerOrderItem {
   orderNo: string;
   downstreamOrderNo?: string;
   skuId: number;
+  serviceCode?: ServiceCode;
+  planType?: string;
   planName: string;
   paymentRegion: string;
   quantity: number;
@@ -146,12 +156,12 @@ const SECTION_TITLES: Record<
     subtitle: "原生兼容 Dujiao-Next 官方上游协议，同时提供经典版独角数卡与脚本 REST 接口",
   },
   catalog: {
-    title: "供货商品与批发价目表",
-    subtitle: "查看全部平台与区服 SKU 编码、官方零售价与您的实时拿货单价",
+    title: "官方品牌分类货源与批发价目表",
+    subtitle: "按 ChatGPT 会员、点数包、xAI Grok、Google Gemini 四大板块分区展示全部区服规格",
   },
   purchase: {
-    title: "在线批量提卡工作台",
-    subtitle: "使用账户预存余额实时制卡，一键导出独角数卡标准一行一卡 TXT",
+    title: "在线分类批量提卡工作台",
+    subtitle: "按品牌分类 → 套餐型号 → 区服规格三步快速选品，实时制卡并导出独角数卡一行一卡 TXT",
   },
   orders: {
     title: "采购订单与历史卡密库",
@@ -159,11 +169,11 @@ const SECTION_TITLES: Record<
   },
   settings: {
     title: "资金账单与安全设置",
-    subtitle: "核对每一笔充值与扣款流水，管理服务器 IP 白名单与登录密码",
+    subtitle: "核对每一笔充值与扣款流水，管理服务器严格闭锁 IP 白名单与登录密码",
   },
 };
 
-// 【功能】企业级 SaaS 分销商商户控制台主页面
+// 【功能】企业级微彩 SaaS 分销商商户控制台主页面（含官方品牌 Logo 四大分类分块货源大厅）
 export default function ResellerPortalPage() {
   const [loading, setLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
@@ -211,11 +221,13 @@ export default function ResellerPortalPage() {
   const [epayQrUrl, setEpayQrUrl] = useState<string | null>(null);
   const [epayPayLink, setEpayPayLink] = useState<string | null>(null);
 
-  const [catalogService, setCatalogService] = useState<ServiceCode | "all">(
-    "all"
-  );
+  const [catalogCategory, setCatalogCategory] = useState<
+    WholesaleCategoryKey | "all"
+  >("all");
   const [catalogSearch, setCatalogSearch] = useState("");
 
+  const [purchaseCatKey, setPurchaseCatKey] =
+    useState<WholesaleCategoryKey>("chatgpt-sub");
   const [selectedSkuId, setSelectedSkuId] = useState<number>(0);
   const [buyQty, setBuyQty] = useState<number>(5);
   const [buying, setBuying] = useState(false);
@@ -506,27 +518,72 @@ export default function ResellerPortalPage() {
     }
   };
 
+  const allCategoryBlocks = useMemo(
+    () => groupSkusIntoCategoryBlocks(skus),
+    [skus]
+  );
+
   const selectedSku = useMemo(
     () => skus.find((s) => s.skuId === selectedSkuId) ?? skus[0],
     [skus, selectedSkuId]
   );
 
-  const filteredSkus = useMemo(() => {
+  const jumpToPurchaseSku = (sku: WholesaleSkuItem) => {
+    const cat = resolveWholesaleCategoryKey(sku.serviceCode, sku.planType);
+    setPurchaseCatKey(cat);
+    setSelectedSkuId(sku.skuId);
+    setSection("purchase");
+  };
+
+  const filteredCatalogSkus = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
     return skus.filter((s) => {
-      if (catalogService !== "all" && s.serviceCode !== catalogService) {
+      const catKey = resolveWholesaleCategoryKey(s.serviceCode, s.planType);
+      if (catalogCategory !== "all" && catKey !== catalogCategory) {
         return false;
       }
       if (!q) return true;
+      const regMeta = getRegionDisplayMeta(s.regionCode);
       return (
         String(s.skuId).includes(q) ||
         s.skuCode.toLowerCase().includes(q) ||
         s.planName.toLowerCase().includes(q) ||
         s.regionCode.toLowerCase().includes(q) ||
-        s.regionName.toLowerCase().includes(q)
+        regMeta.cnName.toLowerCase().includes(q)
       );
     });
-  }, [skus, catalogService, catalogSearch]);
+  }, [skus, catalogCategory, catalogSearch]);
+
+  const filteredCatalogBlocks = useMemo(
+    () => groupSkusIntoCategoryBlocks(filteredCatalogSkus),
+    [filteredCatalogSkus]
+  );
+
+  const categorySkuCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: skus.length };
+    for (const c of WHOLESALE_CATEGORIES) counts[c.key] = 0;
+    for (const s of skus) {
+      const k = resolveWholesaleCategoryKey(s.serviceCode, s.planType);
+      counts[k] = (counts[k] || 0) + 1;
+    }
+    return counts;
+  }, [skus]);
+
+  const activePurchaseBlock = useMemo(
+    () =>
+      allCategoryBlocks.find((b) => b.meta.key === purchaseCatKey) ??
+      allCategoryBlocks[0],
+    [allCategoryBlocks, purchaseCatKey]
+  );
+
+  const activePurchaseProduct = useMemo(() => {
+    if (!activePurchaseBlock) return undefined;
+    return (
+      activePurchaseBlock.products.find((p) =>
+        p.skus.some((s) => s.skuId === selectedSkuId)
+      ) ?? activePurchaseBlock.products[0]
+    );
+  }, [activePurchaseBlock, selectedSkuId]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -650,7 +707,7 @@ export default function ResellerPortalPage() {
       }
       setOldPwd("");
       setNewPwd("");
-      toast.success("登录密码已更新");
+      toast.success("登录密码已更新，其他设备旧会话已自动吊销");
     } finally {
       setSavingPwd(false);
     }
@@ -658,8 +715,8 @@ export default function ResellerPortalPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-50 text-sm text-zinc-500">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+      <div className="flex min-h-screen items-center justify-center bg-[#f4f7fb] text-sm text-slate-500">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-indigo-600" />
         正在加载企业供货工作台...
       </div>
     );
@@ -667,11 +724,24 @@ export default function ResellerPortalPage() {
 
   if (!authenticated || !account) {
     return (
-      <div className="grid min-h-screen grid-cols-1 bg-zinc-50 lg:grid-cols-12">
-        <div className="flex flex-col justify-between bg-zinc-950 p-8 text-white lg:col-span-5 lg:p-12">
-          <div>
+      <div className="grid min-h-screen grid-cols-1 bg-[#f4f7fb] lg:grid-cols-12">
+        <div
+          style={{
+            background:
+              "linear-gradient(155deg, #0f172a 0%, #1e3a8a 52%, #312e81 100%)",
+          }}
+          className="relative flex flex-col justify-between overflow-hidden p-8 text-white lg:col-span-5 lg:p-12"
+        >
+          <div
+            style={{
+              background:
+                "radial-gradient(circle at 85% 15%, rgba(56, 189, 248, 0.25), transparent 55%)",
+            }}
+            className="pointer-events-none absolute inset-0"
+          />
+          <div className="relative z-10">
             <div className="inline-flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-zinc-950">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 text-white shadow-md shadow-indigo-950/40">
                 <Layers className="h-5 w-5" />
               </div>
               <span className="text-base font-semibold tracking-tight">
@@ -679,44 +749,77 @@ export default function ResellerPortalPage() {
               </span>
             </div>
 
-            <h1 className="mt-10 text-2xl font-bold tracking-tight sm:text-3xl">
+            <h1 className="mt-8 text-2xl font-bold tracking-tight sm:text-3xl">
               独角数卡 & 发卡网全自动上游供货中心
             </h1>
-            <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-              专为下游发卡站长打造的 24 小时无人值守供应链控制台，预存余额实时秒扣，终端客户全程无痕核销。
+            <p className="mt-3 text-sm leading-relaxed text-blue-100/85">
+              官方正版卡段 24 小时无人值守自动直充供货，支持预存钱包秒级结算，终端客户全程无痕白标核销。
             </p>
 
-            <div className="mt-8 space-y-4 text-xs">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+            <div className="mt-6 flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs backdrop-blur-xs">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#10a37f]">
+                  <img
+                    src="/brand/models/openai-white.svg"
+                    alt="OpenAI"
+                    className="h-3.5 w-3.5"
+                  />
+                </span>
+                <span>ChatGPT 全系</span>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs backdrop-blur-xs">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-slate-900">
+                  <img
+                    src="/brand/models/grok-white.svg"
+                    alt="Grok"
+                    className="h-3.5 w-3.5"
+                  />
+                </span>
+                <span>xAI Grok</span>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs backdrop-blur-xs">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-white">
+                  <img
+                    src="/brand/models/gemini-color.svg"
+                    alt="Gemini"
+                    className="h-3.5 w-3.5"
+                  />
+                </span>
+                <span>Google Gemini</span>
+              </div>
+            </div>
+
+            <div className="mt-7 space-y-3.5 text-xs">
+              <div className="rounded-xl border border-white/15 bg-white/10 p-4 backdrop-blur-xs">
                 <div className="font-semibold text-white">
                   1. 原生兼容新版 Dujiao-Next 官方协议
                 </div>
-                <p className="mt-1 text-zinc-400">
-                  实现完整 /api/v1/upstream/* HMAC-SHA256 签名接口，填入 API Key 即可一键同步全量商品与库存并自动发卡。
+                <p className="mt-1 text-blue-100/80">
+                  实现完整 /api/v1/upstream/* HMAC-SHA256 签名接口，填入 API Key 一键同步分类、官方图标与区服库存并自动发卡。
                 </p>
               </div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+              <div className="rounded-xl border border-white/15 bg-white/10 p-4 backdrop-blur-xs">
                 <div className="font-semibold text-white">
                   2. 经典版 PHP 独角数卡一键批量导卡
                 </div>
-                <p className="mt-1 text-zinc-400">
-                  支持在线按需提取 1~100 张标准「一行一卡」TXT，亦提供 5 行代码即可接入的极简 JSON 取卡接口。
+                <p className="mt-1 text-blue-100/80">
+                  支持按四大官方品牌分类选品，在线提取 1~100 张标准「一行一卡」TXT，亦提供 5 行代码接入的极简 JSON 取卡接口。
                 </p>
               </div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+              <div className="rounded-xl border border-white/15 bg-white/10 p-4 backdrop-blur-xs">
                 <div className="font-semibold text-white">
                   3. 100% 无痕白标买家核销页 (/redeem)
                 </div>
-                <p className="mt-1 text-zinc-400">
+                <p className="mt-1 text-blue-100/80">
                   终端核销页面零上游品牌露出、零价格展示、无主站回跳链接，卡密核销失败自动退回可重兑，彻底保护下游私域客源。
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="mt-8 flex items-center justify-between border-t border-white/10 pt-5 text-xs text-zinc-500">
+          <div className="relative z-10 mt-8 flex items-center justify-between border-t border-white/15 pt-5 text-xs text-blue-200/75">
             <span>Supply Protocol v1.0 · 24/7 Automated</span>
-            <Link href="/" className="text-zinc-300 hover:text-white">
+            <Link href="/" className="text-white/90 hover:text-white">
               返回零售前台 →
             </Link>
           </div>
@@ -725,10 +828,14 @@ export default function ResellerPortalPage() {
         <div className="flex items-center justify-center p-6 sm:p-12 lg:col-span-7">
           <div className="w-full max-w-md space-y-6">
             <div>
-              <h2 className="text-xl font-bold tracking-tight text-zinc-950">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Wholesale Partner Console</span>
+              </span>
+              <h2 className="mt-3 text-xl font-bold tracking-tight text-slate-900">
                 {authMode === "login" ? "登录分销商控制台" : "自助开通分销供货账号"}
               </h2>
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="mt-1 text-xs text-slate-500">
                 {registrationEnabled
                   ? `新注册商户默认享 ${defaultDiscount}% 批发拿货折扣，支持支付宝与 8 链 USDT 自助充值`
                   : "请输入站长为您开通的分销商账号与密码"}
@@ -755,7 +862,7 @@ export default function ResellerPortalPage() {
 
                 <form onSubmit={handleAuthSubmit} className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-zinc-700">
+                    <label className="block text-xs font-semibold text-slate-700">
                       分销商账号
                     </label>
                     <ConsoleInput
@@ -767,7 +874,7 @@ export default function ResellerPortalPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-zinc-700">
+                    <label className="block text-xs font-semibold text-slate-700">
                       登录密码
                     </label>
                     <ConsoleInput
@@ -782,7 +889,7 @@ export default function ResellerPortalPage() {
 
                   {authMode === "register" && (
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-zinc-700">
+                      <label className="block text-xs font-semibold text-slate-700">
                         联系方式（选填，量大联系站长调低专属折扣）
                       </label>
                       <ConsoleInput
@@ -840,12 +947,12 @@ export default function ResellerPortalPage() {
       ],
     },
     {
-      group: "货源对接与采购",
+      group: "品牌货源与采购",
       items: [
         { id: "integration", label: "独角数卡 API 对接", icon: Code2 },
         {
           id: "catalog",
-          label: "供货商品价目表",
+          label: "品牌分类价目表",
           icon: Layers,
           badge: String(skus.length),
         },
@@ -865,17 +972,17 @@ export default function ResellerPortalPage() {
   ];
 
   const renderSidebar = () => (
-    <div className="flex h-full flex-col border-r border-zinc-200 bg-white">
-      <div className="flex h-15 items-center justify-between border-b border-zinc-200 px-5">
+    <div className="flex h-full flex-col border-r border-slate-200/90 bg-white">
+      <div className="flex h-15 items-center justify-between border-b border-slate-100 px-5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white">
+          <div className="flex h-8.5 w-8.5 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-xs shadow-indigo-500/25">
             <Layers className="h-4 w-4" />
           </div>
           <div>
-            <div className="text-sm font-bold tracking-tight text-zinc-950">
+            <div className="text-sm font-bold tracking-tight text-slate-900">
               供货商户中心
             </div>
-            <div className="text-[11px] text-zinc-500">
+            <div className="text-[11px] text-indigo-600 font-medium">
               ID #{account.id} · {account.discountPercent}% 折扣
             </div>
           </div>
@@ -883,7 +990,7 @@ export default function ResellerPortalPage() {
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 lg:hidden"
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
         >
           <X className="h-4 w-4" />
         </button>
@@ -892,10 +999,10 @@ export default function ResellerPortalPage() {
       <div className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
         {navGroups.map((g) => (
           <div key={g.group}>
-            <div className="mb-1.5 px-3 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+            <div className="mb-1.5 px-3 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
               {g.group}
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {g.items.map((item) => {
                 const Icon = item.icon;
                 const active = section === item.id;
@@ -907,22 +1014,26 @@ export default function ResellerPortalPage() {
                       setSection(item.id);
                       setMobileOpen(false);
                     }}
-                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition ${
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
                       active
-                        ? "bg-zinc-900 font-semibold text-white shadow-2xs"
-                        : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+                        ? "bg-indigo-50/95 font-semibold text-indigo-700 ring-1 ring-indigo-200/80 shadow-2xs"
+                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
-                      <Icon className="h-4 w-4" />
+                      <Icon
+                        className={`h-4 w-4 ${
+                          active ? "text-indigo-600" : "text-slate-400"
+                        }`}
+                      />
                       <span>{item.label}</span>
                     </span>
                     {item.badge && (
                       <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
                           active
-                            ? "bg-white/20 text-white"
-                            : "bg-zinc-100 text-zinc-600"
+                            ? "bg-indigo-600 text-white"
+                            : "bg-slate-100 text-slate-600"
                         }`}
                       >
                         {item.badge}
@@ -936,9 +1047,9 @@ export default function ResellerPortalPage() {
         ))}
       </div>
 
-      <div className="border-t border-zinc-200 p-4">
+      <div className="border-t border-slate-100 bg-slate-50/40 p-4">
         <div className="mb-3 flex items-center justify-between text-xs">
-          <span className="truncate font-semibold text-zinc-900">
+          <span className="truncate font-semibold text-slate-900">
             {account.username}
           </span>
           <ConsoleBadge tone="success">供货正常</ConsoleBadge>
@@ -967,7 +1078,13 @@ export default function ResellerPortalPage() {
   const meta = SECTION_TITLES[section];
 
   return (
-    <div className="flex min-h-screen bg-zinc-50 text-zinc-950">
+    <div
+      style={{
+        backgroundImage:
+          "radial-gradient(ellipse 60% 320px at 20% -5%, rgba(59, 130, 246, 0.08), transparent 70%), radial-gradient(ellipse 50% 280px at 85% -5%, rgba(99, 102, 241, 0.07), transparent 70%)",
+      }}
+      className="flex min-h-screen bg-[#f4f7fb] text-slate-900"
+    >
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block">
         {renderSidebar()}
       </aside>
@@ -975,7 +1092,7 @@ export default function ResellerPortalPage() {
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/40"
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]"
             onClick={() => setMobileOpen(false)}
           />
           <div className="relative z-10 w-64">{renderSidebar()}</div>
@@ -983,18 +1100,18 @@ export default function ResellerPortalPage() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-15 items-center justify-between border-b border-zinc-200 bg-white/95 px-4 backdrop-blur-xs sm:px-6">
+        <header className="sticky top-0 z-20 flex h-15 items-center justify-between border-b border-slate-200/85 bg-white/92 px-4 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 lg:hidden"
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
             <div>
-              <h1 className="text-sm font-bold text-zinc-950">{meta.title}</h1>
-              <p className="hidden text-xs text-zinc-500 sm:block">
+              <h1 className="text-sm font-bold text-slate-900">{meta.title}</h1>
+              <p className="hidden text-xs text-slate-500 sm:block">
                 {meta.subtitle}
               </p>
             </div>
@@ -1031,6 +1148,7 @@ export default function ResellerPortalPage() {
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <ConsoleKpiCard
+                  accent="blue"
                   label="可用预存拿货余额"
                   value={`¥${account.balanceCny}`}
                   hint={`累计已充值 ¥${(
@@ -1039,18 +1157,21 @@ export default function ResellerPortalPage() {
                   icon={<Wallet className="h-4 w-4" />}
                 />
                 <ConsoleKpiCard
+                  accent="indigo"
                   label="当前代理折扣等级"
                   value={`${account.discountPercent}%`}
                   hint="按实时供货价单笔秒扣"
                   icon={<Activity className="h-4 w-4" />}
                 />
                 <ConsoleKpiCard
+                  accent="amber"
                   label="累计采购订单 / 出卡数"
                   value={`${orders.length} 单 / ${totalCardsPurchased} 张`}
                   hint="全部卡密附带无痕 /redeem 链接"
                   icon={<KeyRound className="h-4 w-4" />}
                 />
                 <ConsoleKpiCard
+                  accent="emerald"
                   label="累计采购总消耗"
                   value={`¥${(account.totalSpentCents / 100).toFixed(2)}`}
                   valueClassName="text-emerald-700"
@@ -1061,15 +1182,77 @@ export default function ResellerPortalPage() {
 
               <ConsoleCard>
                 <ConsoleCardHeader
+                  title="四大官方品牌货源直供总览"
+                  description="点击任意品牌板块可直接查看该品牌全系套餐与各区服实时批发拿货价"
+                />
+                <ConsoleCardBody className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+                  {WHOLESALE_CATEGORIES.map((cat) => {
+                    const block = allCategoryBlocks.find(
+                      (b) => b.meta.key === cat.key
+                    );
+                    const minPrice = block
+                      ? Math.min(...block.products.map((p) => p.minWholesaleCny))
+                      : 0;
+                    return (
+                      <button
+                        key={cat.key}
+                        type="button"
+                        onClick={() => {
+                          setCatalogCategory(cat.key);
+                          setSection("catalog");
+                        }}
+                        className={`flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md ${cat.headerBgClass}`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div
+                            style={{ background: cat.iconBgStyle }}
+                            className="flex h-10 w-10 items-center justify-center rounded-xl shadow-xs ring-1 ring-black/10"
+                          >
+                            <img
+                              src={cat.logoSrc}
+                              alt={cat.vendor}
+                              className="h-5.5 w-5.5"
+                            />
+                          </div>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${cat.badgeClass}`}
+                          >
+                            {block?.products.length ?? 0} 款 ·{" "}
+                            {block?.totalSkus ?? 0} SKU
+                          </span>
+                        </div>
+                        <div className="mt-3.5">
+                          <div className="text-sm font-bold text-slate-900">
+                            {cat.shortLabel}
+                          </div>
+                          <div className="mt-1 flex items-baseline justify-between">
+                            <span className="text-[11px] text-slate-500">
+                              批发拿货低至
+                            </span>
+                            <span
+                              className={`font-mono text-base font-bold ${cat.priceTextClass}`}
+                            >
+                              ¥{minPrice.toFixed(2)} 起
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </ConsoleCardBody>
+              </ConsoleCard>
+
+              <ConsoleCard>
+                <ConsoleCardHeader
                   title="快速接入向导"
                   description="3 步完成您的独角数卡或发卡网自动供货配置"
                 />
                 <ConsoleCardBody className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <div className="rounded-xl border border-zinc-200 p-4">
-                    <div className="text-xs font-bold text-zinc-900">
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/35 p-4">
+                    <div className="text-xs font-bold text-blue-950">
                       第一步 · 充值预存钱包
                     </div>
-                    <p className="mt-1 text-xs text-zinc-500">
+                    <p className="mt-1 text-xs text-slate-600">
                       支持支付宝扫码与 8 链 USDT / USDC，付款后 3 秒自动到账，供下游 API 7×24 小时自动扣款出卡。
                     </p>
                     <ConsoleButton
@@ -1081,12 +1264,12 @@ export default function ResellerPortalPage() {
                       去充值余额 →
                     </ConsoleButton>
                   </div>
-                  <div className="rounded-xl border border-zinc-200 p-4">
-                    <div className="text-xs font-bold text-zinc-900">
+                  <div className="rounded-xl border border-indigo-100 bg-indigo-50/35 p-4">
+                    <div className="text-xs font-bold text-indigo-950">
                       第二步 · 绑定新版 Dujiao-Next
                     </div>
-                    <p className="mt-1 text-xs text-zinc-500">
-                      复制您的 API Key 与 Secret 填入 Dujiao-Next 后台「站点连接」，一键同步全部商品与规格。
+                    <p className="mt-1 text-xs text-slate-600">
+                      复制您的 API Key 与 Secret 填入 Dujiao-Next 后台「站点连接」，一键同步全部商品、官方图标与规格。
                     </p>
                     <ConsoleButton
                       tone="outline"
@@ -1097,12 +1280,12 @@ export default function ResellerPortalPage() {
                       查看 API 密钥 →
                     </ConsoleButton>
                   </div>
-                  <div className="rounded-xl border border-zinc-200 p-4">
-                    <div className="text-xs font-bold text-zinc-900">
+                  <div className="rounded-xl border border-emerald-100 bg-emerald-50/35 p-4">
+                    <div className="text-xs font-bold text-emerald-950">
                       或 · 老版独角数卡批量提卡
                     </div>
-                    <p className="mt-1 text-xs text-zinc-500">
-                      经典版 PHP 独角数卡可直接在线按需提取「一行一卡」TXT，粘贴导入卡密库即可开售。
+                    <p className="mt-1 text-xs text-slate-600">
+                      经典版 PHP 独角数卡可按品牌分类在线提取「一行一卡」TXT，粘贴导入卡密库即可开售。
                     </p>
                     <ConsoleButton
                       tone="outline"
@@ -1130,39 +1313,50 @@ export default function ResellerPortalPage() {
                       </ConsoleButton>
                     }
                   />
-                  <div className="divide-y divide-zinc-100 text-xs">
+                  <div className="divide-y divide-slate-100 text-xs">
                     {orders.length === 0 ? (
-                      <div className="py-10 text-center text-zinc-400">
+                      <div className="py-10 text-center text-slate-400">
                         暂无采购出卡记录
                       </div>
                     ) : (
-                      orders.slice(0, 5).map((o) => (
-                        <div
-                          key={o.id}
-                          className="flex items-center justify-between px-5 py-3"
-                        >
-                          <div>
-                            <div className="font-semibold text-zinc-900">
-                              {o.planName} ({o.paymentRegion}) × {o.quantity} 张
+                      orders.slice(0, 5).map((o) => {
+                        const reg = getRegionDisplayMeta(o.paymentRegion);
+                        return (
+                          <div
+                            key={o.id}
+                            className="flex items-center justify-between px-5 py-3 hover:bg-slate-50/60"
+                          >
+                            <div className="flex items-center gap-3">
+                              <WholesaleBrandLogo
+                                serviceCode={o.serviceCode || "chatgpt"}
+                                planType={o.planType}
+                                size="sm"
+                              />
+                              <div>
+                                <div className="font-semibold text-slate-900">
+                                  {o.planName} ({reg.flag} {reg.code}) ×{" "}
+                                  {o.quantity} 张
+                                </div>
+                                <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                  {o.orderNo} · {o.createdAt}
+                                </div>
+                              </div>
                             </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                              {o.orderNo} · {o.createdAt}
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-slate-800">
+                                -¥{o.totalPriceCny}
+                              </span>
+                              <ConsoleButton
+                                tone="outline"
+                                scale="xs"
+                                onClick={() => setInspectOrder(o)}
+                              >
+                                提取
+                              </ConsoleButton>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold">
-                              -¥{o.totalPriceCny}
-                            </span>
-                            <ConsoleButton
-                              tone="outline"
-                              scale="xs"
-                              onClick={() => setInspectOrder(o)}
-                            >
-                              提取
-                            </ConsoleButton>
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </ConsoleCard>
@@ -1180,22 +1374,22 @@ export default function ResellerPortalPage() {
                       </ConsoleButton>
                     }
                   />
-                  <div className="divide-y divide-zinc-100 text-xs">
+                  <div className="divide-y divide-slate-100 text-xs">
                     {ledger.length === 0 ? (
-                      <div className="py-10 text-center text-zinc-400">
+                      <div className="py-10 text-center text-slate-400">
                         暂无资金变动记录
                       </div>
                     ) : (
                       ledger.slice(0, 5).map((l) => (
                         <div
                           key={l.id}
-                          className="flex items-center justify-between px-5 py-3"
+                          className="flex items-center justify-between px-5 py-3 hover:bg-slate-50/60"
                         >
                           <div>
-                            <div className="font-medium text-zinc-900">
+                            <div className="font-medium text-slate-900">
                               {l.note || l.type}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-zinc-500">
+                            <div className="mt-0.5 text-[11px] text-slate-500">
                               {l.createdAt}
                             </div>
                           </div>
@@ -1204,12 +1398,12 @@ export default function ResellerPortalPage() {
                               className={`font-bold ${
                                 l.deltaCents >= 0
                                   ? "text-emerald-700"
-                                  : "text-zinc-900"
+                                  : "text-slate-900"
                               }`}
                             >
                               {l.deltaCny}
                             </div>
-                            <div className="text-[11px] text-zinc-400">
+                            <div className="text-[11px] text-slate-400">
                               结余 ¥{l.balanceAfterCny}
                             </div>
                           </div>
@@ -1231,7 +1425,7 @@ export default function ResellerPortalPage() {
                 />
                 <ConsoleCardBody className="space-y-5">
                   <div>
-                    <label className="mb-2 block text-xs font-semibold text-zinc-700">
+                    <label className="mb-2 block text-xs font-semibold text-slate-700">
                       选择或输入充值金额（人民币 ¥）
                     </label>
                     <div className="flex flex-wrap items-center gap-2.5">
@@ -1241,10 +1435,10 @@ export default function ResellerPortalPage() {
                             key={amt}
                             type="button"
                             onClick={() => setTopupAmount(amt)}
-                            className={`h-9 cursor-pointer rounded-lg border px-4 font-mono text-xs font-bold transition ${
+                            className={`h-9 cursor-pointer rounded-xl border px-4 font-mono text-xs font-bold transition ${
                               topupAmount === amt
-                                ? "border-zinc-900 bg-zinc-900 text-white"
-                                : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50"
+                                ? "border-indigo-600 bg-gradient-to-b from-blue-600 to-indigo-600 text-white shadow-xs shadow-indigo-500/20"
+                                : "border-slate-200 bg-white text-slate-800 hover:border-indigo-200 hover:bg-indigo-50/40"
                             }`}
                           >
                             ¥{amt}
@@ -1264,7 +1458,7 @@ export default function ResellerPortalPage() {
                   </div>
 
                   <div>
-                    <label className="mb-2 block text-xs font-semibold text-zinc-700">
+                    <label className="mb-2 block text-xs font-semibold text-slate-700">
                       选择支付通道
                     </label>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1274,16 +1468,21 @@ export default function ResellerPortalPage() {
                           onClick={() => setTopupMethod("alipay")}
                           className={`flex cursor-pointer items-center justify-between rounded-xl border p-3.5 text-left text-xs transition ${
                             topupMethod === "alipay"
-                              ? "border-zinc-900 bg-zinc-50 ring-1 ring-zinc-900"
-                              : "border-zinc-200 hover:bg-zinc-50/50"
+                              ? "border-blue-500 bg-blue-50/50 ring-2 ring-blue-500/20"
+                              : "border-slate-200 hover:border-blue-200 hover:bg-slate-50/60"
                           }`}
                         >
-                          <div>
-                            <div className="font-bold text-zinc-900">
-                              支付宝当面付
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-zinc-500">
-                              扫码支付，3 秒自动入账
+                          <div className="flex items-center gap-3">
+                            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1677ff] font-bold text-white shadow-xs">
+                              支
+                            </span>
+                            <div>
+                              <div className="font-bold text-slate-900">
+                                支付宝当面付
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                扫码支付，3 秒自动入账
+                              </div>
                             </div>
                           </div>
                           <ConsoleBadge tone="info">推荐</ConsoleBadge>
@@ -1295,16 +1494,21 @@ export default function ResellerPortalPage() {
                           onClick={() => setTopupMethod("wxpay")}
                           className={`flex cursor-pointer items-center justify-between rounded-xl border p-3.5 text-left text-xs transition ${
                             topupMethod === "wxpay"
-                              ? "border-zinc-900 bg-zinc-50 ring-1 ring-zinc-900"
-                              : "border-zinc-200 hover:bg-zinc-50/50"
+                              ? "border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/20"
+                              : "border-slate-200 hover:border-emerald-200 hover:bg-slate-50/60"
                           }`}
                         >
-                          <div>
-                            <div className="font-bold text-zinc-900">
-                              微信扫码支付
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-zinc-500">
-                              实时回调自动入账
+                          <div className="flex items-center gap-3">
+                            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#16a34a] font-bold text-white shadow-xs">
+                              微
+                            </span>
+                            <div>
+                              <div className="font-bold text-slate-900">
+                                微信扫码支付
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                实时回调自动入账
+                              </div>
                             </div>
                           </div>
                         </button>
@@ -1315,16 +1519,30 @@ export default function ResellerPortalPage() {
                           onClick={() => setTopupMethod("crypto")}
                           className={`flex cursor-pointer items-center justify-between rounded-xl border p-3.5 text-left text-xs transition ${
                             topupMethod === "crypto"
-                              ? "border-zinc-900 bg-zinc-50 ring-1 ring-zinc-900"
-                              : "border-zinc-200 hover:bg-zinc-50/50"
+                              ? "border-indigo-500 bg-indigo-50/50 ring-2 ring-indigo-500/20"
+                              : "border-slate-200 hover:border-indigo-200 hover:bg-slate-50/60"
                           }`}
                         >
-                          <div>
-                            <div className="font-bold text-zinc-900">
-                              USDT / USDC 链上直充
+                          <div className="flex items-center gap-3">
+                            <div className="flex -space-x-1.5">
+                              <img
+                                src="/brand/payout/usdt.svg"
+                                alt="USDT"
+                                className="h-7 w-7 rounded-full bg-white ring-2 ring-white"
+                              />
+                              <img
+                                src="/brand/payout/usdc.svg"
+                                alt="USDC"
+                                className="h-7 w-7 rounded-full bg-white ring-2 ring-white"
+                              />
                             </div>
-                            <div className="mt-0.5 text-[11px] text-zinc-500">
-                              支持 BSC / Arbitrum / Base 等 8 链
+                            <div>
+                              <div className="font-bold text-slate-900">
+                                USDT / USDC 链上直充
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                支持 Arbitrum / Base / Solana 等 8 链
+                              </div>
                             </div>
                           </div>
                           <ConsoleBadge tone="success">0 手续费</ConsoleBadge>
@@ -1333,7 +1551,7 @@ export default function ResellerPortalPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end border-t border-zinc-100 pt-4">
+                  <div className="flex items-center justify-end border-t border-slate-100 pt-4">
                     <ConsoleButton
                       tone="primary"
                       scale="lg"
@@ -1358,7 +1576,7 @@ export default function ResellerPortalPage() {
                 />
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-zinc-200 bg-zinc-50/80 text-zinc-500">
+                    <thead className="border-b border-slate-200 bg-slate-50/80 text-slate-500">
                       <tr>
                         <th className="px-4 py-3">充值单号</th>
                         <th className="px-4 py-3 text-right">充值金额</th>
@@ -1367,19 +1585,19 @@ export default function ResellerPortalPage() {
                         <th className="px-4 py-3">入账时间</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-100">
+                    <tbody className="divide-y divide-slate-100">
                       {topups.length === 0 ? (
                         <tr>
                           <td
                             colSpan={5}
-                            className="px-4 py-10 text-center text-zinc-400"
+                            className="px-4 py-10 text-center text-slate-400"
                           >
                             暂无在线充值记录
                           </td>
                         </tr>
                       ) : (
                         topups.map((t) => (
-                          <tr key={t.orderNo} className="hover:bg-zinc-50/60">
+                          <tr key={t.orderNo} className="hover:bg-slate-50/60">
                             <td className="px-4 py-3 font-mono font-medium">
                               {t.orderNo}
                             </td>
@@ -1391,16 +1609,22 @@ export default function ResellerPortalPage() {
                                 tone={
                                   t.status === "credited"
                                     ? "success"
+                                    : t.status === "cancelled"
+                                    ? "neutral"
                                     : "warning"
                                 }
                               >
-                                {t.status === "credited" ? "已入账" : "待支付"}
+                                {t.status === "credited"
+                                  ? "已入账"
+                                  : t.status === "cancelled"
+                                  ? "已取消"
+                                  : "待支付"}
                               </ConsoleBadge>
                             </td>
-                            <td className="px-4 py-3 text-zinc-500">
+                            <td className="px-4 py-3 text-slate-500">
                               {t.createdAt}
                             </td>
-                            <td className="px-4 py-3 text-zinc-500">
+                            <td className="px-4 py-3 text-slate-500">
                               {t.creditedAt || "-"}
                             </td>
                           </tr>
@@ -1433,14 +1657,14 @@ export default function ResellerPortalPage() {
                   />
                   <ConsoleCardBody className="space-y-4 text-xs">
                     <div className="space-y-1">
-                      <label className="font-semibold text-zinc-600">
+                      <label className="font-semibold text-slate-600">
                         上游站点地址 (Base URL，末尾勿加斜杠)
                       </label>
                       <div className="flex items-center gap-2">
                         <ConsoleInput
                           readOnly
                           value={siteOrigin}
-                          className="bg-zinc-50 font-mono text-xs"
+                          className="bg-slate-50 font-mono text-xs"
                         />
                         <ConsoleButton
                           tone="outline"
@@ -1460,14 +1684,14 @@ export default function ResellerPortalPage() {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="font-semibold text-zinc-600">
+                      <label className="font-semibold text-slate-600">
                         API Key (Dujiao-Next-Api-Key)
                       </label>
                       <div className="flex items-center gap-2">
                         <ConsoleInput
                           readOnly
                           value={account.apiKey}
-                          className="bg-zinc-50 font-mono text-xs"
+                          className="bg-slate-50 font-mono text-xs"
                         />
                         <ConsoleButton
                           tone="outline"
@@ -1487,7 +1711,7 @@ export default function ResellerPortalPage() {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="font-semibold text-zinc-600">
+                      <label className="font-semibold text-slate-600">
                         API Secret (HMAC-SHA256 签名密钥)
                       </label>
                       <div className="flex items-center gap-2">
@@ -1498,7 +1722,7 @@ export default function ResellerPortalPage() {
                               ? apiSecret
                               : "••••••••••••••••••••••••••••••••••••••••"
                           }
-                          className="bg-zinc-50 font-mono text-xs"
+                          className="bg-slate-50 font-mono text-xs"
                         />
                         <ConsoleButton
                           tone="outline"
@@ -1552,12 +1776,12 @@ export default function ResellerPortalPage() {
                   />
                   <ConsoleCardBody>
                     {!selfTestResult ? (
-                      <div className="rounded-xl border border-dashed border-zinc-200 py-10 text-center text-xs text-zinc-400">
+                      <div className="rounded-xl border border-dashed border-indigo-200 bg-indigo-50/25 py-10 text-center text-xs text-slate-500">
                         点击右上角「运行联调自检」实时校验您的 API 密钥、余额读取与可同步商品数
                       </div>
                     ) : (
                       <div className="space-y-3 text-xs">
-                        <div className="flex items-center justify-between rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800">
+                        <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-800">
                           <span className="font-semibold">
                             POST /api/v1/upstream/ping 验签通过
                           </span>
@@ -1565,7 +1789,7 @@ export default function ResellerPortalPage() {
                             {selfTestResult.latencyMs}ms · {selfTestResult.skuCount} SKUs
                           </span>
                         </div>
-                        <pre className="max-h-44 overflow-auto rounded-xl bg-zinc-950 p-3 font-mono text-[11px] text-emerald-300">
+                        <pre className="max-h-44 overflow-auto rounded-xl border border-slate-800 bg-[#0f172a] p-3 font-mono text-[11px] text-sky-200">
                           {JSON.stringify(
                             {
                               headers: selfTestResult.headersSample,
@@ -1601,7 +1825,7 @@ export default function ResellerPortalPage() {
                     </ConsoleTabsList>
 
                     <ConsoleTabsContent value="dujiao_next">
-                      <ol className="list-decimal space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/50 p-5 pl-9 text-xs leading-relaxed text-zinc-700">
+                      <ol className="list-decimal space-y-2 rounded-xl border border-indigo-100 bg-indigo-50/35 p-5 pl-9 text-xs leading-relaxed text-slate-700">
                         <li>
                           登录您的 <strong>Dujiao-Next</strong> 管理后台，进入{" "}
                           <strong>「站点连接 / 上游管理」</strong> → 点击新建连接。
@@ -1613,19 +1837,19 @@ export default function ResellerPortalPage() {
                           <code>ok: true</code> 并展示您的当前预存余额即成功）。
                         </li>
                         <li>
-                          进入 <strong>「上游商品同步」</strong>，一键拉取本站全部分类与地区规格，设置您的零售加价策略即可上架售卖。终端买家付款后系统将全自动秒扣余额并发放「卡密 + 无痕白标核销地址」！
+                          进入 <strong>「上游商品同步」</strong>，一键拉取本站全部分类、官方模型图标与地区规格，设置您的零售加价策略即可上架售卖。终端买家付款后系统将全自动秒扣余额并发放「卡密 + 无痕白标核销地址」！
                         </li>
                       </ol>
                     </ConsoleTabsContent>
 
                     <ConsoleTabsContent value="dujiaoka_php">
-                      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-zinc-50/50 p-5 text-xs text-zinc-700">
+                      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-indigo-100 bg-indigo-50/35 p-5 text-xs text-slate-700">
                         <div className="max-w-2xl space-y-1.5">
-                          <div className="font-bold text-zinc-950">
+                          <div className="font-bold text-slate-900">
                             老版 PHP 独角数卡 (dujiaoka) 零代码 1 分钟上架流程
                           </div>
                           <p>
-                            经典版 PHP 独角数卡后台本身无上游同步模块，您只需在左侧菜单进入「在线批量提卡」，选择套餐提取 5~50 张卡密，一键复制生成的「一行一卡（卡密 + 无痕核销网址）」粘贴至您独角数卡后台「卡密管理 → 导入卡密」即可全自动发货。
+                            经典版 PHP 独角数卡后台本身无上游同步模块，您只需在左侧菜单进入「在线批量提卡」，按品牌分类选择套餐提取 5~50 张卡密，一键复制生成的「一行一卡（卡密 + 无痕核销网址）」粘贴至您独角数卡后台「卡密管理 → 导入卡密」即可全自动发货。
                           </p>
                         </div>
                         <ConsoleButton
@@ -1638,7 +1862,7 @@ export default function ResellerPortalPage() {
                     </ConsoleTabsContent>
 
                     <ConsoleTabsContent value="rest_api">
-                      <pre className="overflow-x-auto rounded-xl bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-emerald-300">
+                      <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-[#0f172a] p-4 font-mono text-xs leading-relaxed text-sky-200">
 {`curl -X POST "${siteOrigin}/api/reseller/open" \\
   -H "Content-Type: application/json" \\
   -H "X-Api-Key: ${account.apiKey}" \\
@@ -1658,124 +1882,360 @@ export default function ResellerPortalPage() {
           )}
 
           {section === "catalog" && (
-            <ConsoleCard>
-              <ConsoleCardHeader
-                title="全量供货商品与专属批发价目表"
-                description="所有规格库存充足（24 小时实时制卡），点击右侧「去提卡」可直接跳至批量提卡工作台"
-                action={
+            <div className="space-y-5">
+              <ConsoleCard className="p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <ConsoleSelect
-                      value={catalogService}
-                      onChange={(e) =>
-                        setCatalogService(e.target.value as ServiceCode | "all")
-                      }
-                      className="h-8 w-36 text-xs"
+                    <button
+                      type="button"
+                      onClick={() => setCatalogCategory("all")}
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                        catalogCategory === "all"
+                          ? "border-indigo-300 bg-indigo-50 text-indigo-700 shadow-2xs"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                      }`}
                     >
-                      <option value="all">全部平台</option>
-                      <option value="chatgpt">ChatGPT</option>
-                      <option value="grok">xAI Grok</option>
-                      <option value="google-one">Gemini / Google</option>
-                    </ConsoleSelect>
-                    <div className="relative w-48">
-                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-                      <ConsoleInput
-                        value={catalogSearch}
-                        onChange={(e) => setCatalogSearch(e.target.value)}
-                        placeholder="搜 SKU ID / 套餐 / 区服"
-                        className="h-8 pl-8 text-xs"
-                      />
+                      <Layers className="h-4 w-4 text-indigo-600" />
+                      <span>全部品牌货源</span>
+                      <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-slate-200/80">
+                        {categorySkuCounts.all ?? 0}
+                      </span>
+                    </button>
+
+                    {WHOLESALE_CATEGORIES.map((cat) => {
+                      const active = catalogCategory === cat.key;
+                      return (
+                        <button
+                          key={cat.key}
+                          type="button"
+                          onClick={() => setCatalogCategory(cat.key)}
+                          className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                            active
+                              ? "border-indigo-300 bg-indigo-50/90 text-indigo-800 shadow-2xs"
+                              : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span
+                            style={{ background: cat.iconBgStyle }}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md ring-1 ring-black/10"
+                          >
+                            <img
+                              src={cat.logoSrc}
+                              alt={cat.vendor}
+                              className="h-3.5 w-3.5 select-none"
+                            />
+                          </span>
+                          <span>{cat.shortLabel}</span>
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            {categorySkuCounts[cat.key] ?? 0}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="relative w-56">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <ConsoleInput
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                      placeholder="搜套餐 / 区服 / SKU ID"
+                      className="h-8 pl-8 text-xs"
+                    />
+                  </div>
+                </div>
+              </ConsoleCard>
+
+              {filteredCatalogBlocks.length === 0 ? (
+                <ConsoleCard className="p-12 text-center text-xs text-slate-500">
+                  暂无匹配的商品规格
+                </ConsoleCard>
+              ) : (
+                filteredCatalogBlocks.map((block) => (
+                  <div key={block.meta.key} className="space-y-3.5">
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-3.5 ${block.meta.headerBgClass}`}
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div
+                          style={{ background: block.meta.iconBgStyle }}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-xs ring-1 ring-black/10"
+                        >
+                          <img
+                            src={block.meta.logoSrc}
+                            alt={block.meta.vendor}
+                            className="h-6 w-6 select-none"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-sm font-bold text-slate-900">
+                              {block.meta.title}
+                            </h2>
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${block.meta.badgeClass}`}
+                            >
+                              {block.products.length} 款商品 · {block.totalSkus} 个区服规格
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-600">
+                            {block.meta.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                      <ConsoleBadge tone="success">
+                        24h 实时制卡 · 库存充足
+                      </ConsoleBadge>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                      {block.products.map((prod) => (
+                        <ConsoleCard
+                          key={prod.productId}
+                          className={`overflow-hidden transition hover:shadow-md ${block.meta.borderAccentClass}`}
+                        >
+                          <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/55 px-4 py-3.5">
+                            <div className="flex items-center gap-3">
+                              <WholesaleBrandLogo
+                                serviceCode={prod.serviceCode}
+                                planType={prod.planType}
+                                size="md"
+                              />
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-bold text-slate-900">
+                                    {SERVICE_META[prod.serviceCode]?.label} ·{" "}
+                                    {prod.planName}
+                                  </span>
+                                  <ConsoleBadge tone="neutral">
+                                    {prod.billingCycle}
+                                  </ConsoleBadge>
+                                </div>
+                                <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                  Product #{prod.productId} · {prod.skus.length} 个可选区服
+                                </div>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[11px] text-slate-500">
+                                专属拿货价
+                              </div>
+                              <div
+                                className={`font-mono text-base font-bold ${block.meta.priceTextClass}`}
+                              >
+                                ¥{prod.minWholesaleCny.toFixed(2)}
+                                {prod.skus.length > 1 ? " 起" : ""}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="divide-y divide-slate-100">
+                            {prod.skus.map((s) => {
+                              const regMeta = getRegionDisplayMeta(s.regionCode);
+                              const spread = Number(
+                                (s.retailPriceCny - s.wholesalePriceCny).toFixed(2)
+                              );
+                              return (
+                                <div
+                                  key={s.skuId}
+                                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs transition hover:bg-indigo-50/30"
+                                >
+                                  <div className="flex items-center gap-2.5">
+                                    <span className="text-base leading-none">
+                                      {regMeta.flag}
+                                    </span>
+                                    <div>
+                                      <div className="font-semibold text-slate-800">
+                                        {regMeta.cnName}{" "}
+                                        <span className="font-mono text-[11px] text-slate-400">
+                                          ({s.regionCode})
+                                        </span>
+                                      </div>
+                                      <div className="font-mono text-[10px] text-slate-400">
+                                        SKU #{s.skuId} · {s.skuCode}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-4">
+                                    <div className="text-right font-mono">
+                                      <div className="text-[11px] text-slate-400 line-through">
+                                        零售 ¥{s.retailPriceText}
+                                      </div>
+                                      <div className="text-sm font-bold text-emerald-700">
+                                        ¥{s.wholesalePriceText}
+                                      </div>
+                                    </div>
+                                    {spread > 0 && (
+                                      <span className="hidden rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 sm:inline-block">
+                                        省 ¥{spread.toFixed(2)}
+                                      </span>
+                                    )}
+                                    <ConsoleButton
+                                      tone="secondary"
+                                      scale="xs"
+                                      onClick={() => jumpToPurchaseSku(s)}
+                                    >
+                                      <span>提卡</span>
+                                    </ConsoleButton>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </ConsoleCard>
+                      ))}
                     </div>
                   </div>
-                }
-              />
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-zinc-200 bg-zinc-50/80 text-zinc-500">
-                    <tr>
-                      <th className="px-4 py-3">SKU ID</th>
-                      <th className="px-4 py-3">SKU 编码</th>
-                      <th className="px-4 py-3">平台与套餐</th>
-                      <th className="px-4 py-3">区服</th>
-                      <th className="px-4 py-3 text-right">官方零售价</th>
-                      <th className="px-4 py-3 text-right">您的批发价</th>
-                      <th className="px-4 py-3 text-center">库存状态</th>
-                      <th className="px-4 py-3 text-right">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100">
-                    {filteredSkus.map((s) => (
-                      <tr key={s.skuId} className="hover:bg-zinc-50/70">
-                        <td className="px-4 py-3 font-mono font-bold text-zinc-900">
-                          {s.skuId}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-zinc-500">
-                          {s.skuCode}
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-zinc-900">
-                          {SERVICE_META[s.serviceCode]?.label} · {s.planName}
-                        </td>
-                        <td className="px-4 py-3">
-                          <ConsoleBadge tone="neutral">
-                            {s.regionName} ({s.regionCode})
-                          </ConsoleBadge>
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-zinc-500">
-                          ¥{s.retailPriceText}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-emerald-700">
-                          ¥{s.wholesalePriceText}
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <ConsoleBadge tone="success">实时有货</ConsoleBadge>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <ConsoleButton
-                            tone="outline"
-                            scale="xs"
-                            onClick={() => {
-                              setSelectedSkuId(s.skuId);
-                              setSection("purchase");
-                            }}
-                          >
-                            去提卡 →
-                          </ConsoleButton>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </ConsoleCard>
+                ))
+              )}
+            </div>
           )}
 
           {section === "purchase" && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <ConsoleCard className="lg:col-span-5">
+              <ConsoleCard className="lg:col-span-6">
                 <ConsoleCardHeader
-                  title="在线批量提卡核算单"
-                  description={`当前钱包余额 ¥${account.balanceCny}`}
+                  title="分类可视化选品与批量提卡"
+                  description={`当前可用预存余额 ¥${account.balanceCny}`}
                 />
-                <ConsoleCardBody className="space-y-4 text-xs">
-                  <div className="space-y-1.5">
-                    <label className="font-semibold text-zinc-700">
-                      选择采购规格 (SKU)
+                <ConsoleCardBody className="space-y-5 text-xs">
+                  <div className="space-y-2">
+                    <label className="block font-semibold text-slate-700">
+                      1. 选择品牌分类
                     </label>
-                    <ConsoleSelect
-                      value={selectedSku?.skuId ?? ""}
-                      onChange={(e) => setSelectedSkuId(Number(e.target.value))}
-                    >
-                      {skus.map((s) => (
-                        <option key={s.skuId} value={s.skuId}>
-                          [{s.skuId}] {SERVICE_META[s.serviceCode]?.label}{" "}
-                          {s.planName} ({s.regionCode}) — ¥{s.wholesalePriceText}
-                        </option>
-                      ))}
-                    </ConsoleSelect>
+                    <div className="grid grid-cols-2 gap-2">
+                      {WHOLESALE_CATEGORIES.map((cat) => {
+                        const active = activePurchaseBlock?.meta.key === cat.key;
+                        return (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            onClick={() => {
+                              setPurchaseCatKey(cat.key);
+                              const blk = allCategoryBlocks.find(
+                                (b) => b.meta.key === cat.key
+                              );
+                              const firstSku = blk?.products[0]?.skus[0];
+                              if (firstSku) setSelectedSkuId(firstSku.skuId);
+                            }}
+                            className={`flex cursor-pointer items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                              active
+                                ? "border-indigo-500 bg-indigo-50/80 ring-2 ring-indigo-500/15"
+                                : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span
+                              style={{ background: cat.iconBgStyle }}
+                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg shadow-2xs ring-1 ring-black/10"
+                            >
+                              <img
+                                src={cat.logoSrc}
+                                alt={cat.vendor}
+                                className="h-4.5 w-4.5"
+                              />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-slate-900">
+                                {cat.shortLabel}
+                              </div>
+                              <div className="text-[10px] text-slate-500">
+                                {categorySkuCounts[cat.key] ?? 0} 个规格
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
+                  {activePurchaseBlock && (
+                    <div className="space-y-2">
+                      <label className="block font-semibold text-slate-700">
+                        2. 选择套餐型号
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {activePurchaseBlock.products.map((prod) => {
+                          const active =
+                            activePurchaseProduct?.productId === prod.productId;
+                          return (
+                            <button
+                              key={prod.productId}
+                              type="button"
+                              onClick={() => {
+                                if (prod.skus[0]) {
+                                  setSelectedSkuId(prod.skus[0].skuId);
+                                }
+                              }}
+                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
+                                active
+                                  ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/15"
+                                  : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <WholesaleBrandLogo
+                                  serviceCode={prod.serviceCode}
+                                  planType={prod.planType}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate font-bold text-slate-900">
+                                    {prod.planName}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-emerald-700 font-semibold">
+                                    ¥{prod.minWholesaleCny.toFixed(2)} 起
+                                  </div>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {activePurchaseProduct && (
+                    <div className="space-y-2">
+                      <label className="block font-semibold text-slate-700">
+                        3. 选择充值区服规格 (SKU)
+                      </label>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        {activePurchaseProduct.skus.map((s) => {
+                          const regMeta = getRegionDisplayMeta(s.regionCode);
+                          const active = selectedSku?.skuId === s.skuId;
+                          return (
+                            <button
+                              key={s.skuId}
+                              type="button"
+                              onClick={() => setSelectedSkuId(s.skuId)}
+                              className={`cursor-pointer rounded-xl border p-2.5 text-left transition ${
+                                active
+                                  ? "border-indigo-500 bg-indigo-50/90 ring-2 ring-indigo-500/15"
+                                  : "border-slate-200 bg-white hover:border-slate-300"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-slate-900">
+                                  {regMeta.flag} {s.regionCode}
+                                </span>
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  #{s.skuId}
+                                </span>
+                              </div>
+                              <div className="mt-1 font-mono text-xs font-bold text-emerald-700">
+                                ¥{s.wholesalePriceText}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-zinc-700">
-                      提卡数量 (1 ~ 100 张)
+                    <label className="font-semibold text-slate-700">
+                      4. 提卡数量 (1 ~ 100 张)
                     </label>
                     <div className="flex gap-2">
                       {[1, 5, 10, 20, 50].map((n) => (
@@ -1783,10 +2243,10 @@ export default function ResellerPortalPage() {
                           key={n}
                           type="button"
                           onClick={() => setBuyQty(n)}
-                          className={`h-8 flex-1 cursor-pointer rounded-lg border font-mono text-xs font-semibold ${
+                          className={`h-8 flex-1 cursor-pointer rounded-lg border font-mono text-xs font-semibold transition ${
                             buyQty === n
-                              ? "border-zinc-900 bg-zinc-900 text-white"
-                              : "border-zinc-200 bg-white hover:bg-zinc-50"
+                              ? "border-indigo-600 bg-indigo-600 text-white shadow-2xs"
+                              : "border-slate-200 bg-white hover:border-indigo-200 hover:bg-indigo-50/40"
                           }`}
                         >
                           {n}张
@@ -1808,20 +2268,23 @@ export default function ResellerPortalPage() {
                   </div>
 
                   {selectedSku && (
-                    <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
-                      <div className="flex justify-between">
-                        <span className="text-zinc-500">单张拿货价</span>
-                        <span className="font-mono font-semibold">
-                          ¥{selectedSku.wholesalePriceText}
+                    <div className="space-y-2 rounded-xl border border-indigo-100 bg-indigo-50/45 p-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">已选商品规格</span>
+                        <span className="font-semibold text-slate-900">
+                          {SERVICE_META[selectedSku.serviceCode]?.label} ·{" "}
+                          {selectedSku.planName} ({selectedSku.regionCode})
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-zinc-500">采购张数</span>
-                        <span className="font-mono">{buyQty} 张</span>
+                        <span className="text-slate-500">单张拿货价 × 张数</span>
+                        <span className="font-mono font-semibold text-slate-800">
+                          ¥{selectedSku.wholesalePriceText} × {buyQty} 张
+                        </span>
                       </div>
-                      <div className="flex justify-between border-t border-zinc-200 pt-2 text-sm font-bold">
-                        <span>应付总额</span>
-                        <span className="font-mono text-zinc-950">
+                      <div className="flex justify-between border-t border-indigo-200/60 pt-2 text-sm font-bold">
+                        <span className="text-slate-900">应付扣款总额</span>
+                        <span className="font-mono text-indigo-700">
                           ¥{(selectedSku.wholesalePriceCny * buyQty).toFixed(2)}
                         </span>
                       </div>
@@ -1841,7 +2304,7 @@ export default function ResellerPortalPage() {
                 </ConsoleCardBody>
               </ConsoleCard>
 
-              <ConsoleCard className="lg:col-span-7">
+              <ConsoleCard className="lg:col-span-6">
                 <ConsoleCardHeader
                   title="出卡导出工作区"
                   description="支持一键切换「含无痕核销网址」或「纯卡密」格式，直接粘贴进独角数卡"
@@ -1889,13 +2352,13 @@ export default function ResellerPortalPage() {
                 <ConsoleCardBody>
                   <textarea
                     readOnly
-                    rows={14}
+                    rows={18}
                     value={
                       latestBatch
                         ? formatOrderExportText(latestBatch)
-                        : "在左侧确认提卡后，此处将实时输出生成的全部卡密（历史批次也可随时在「采购订单与卡密」中重新提取）。"
+                        : "在左侧选好品牌套餐与区服并确认提卡后，此处将实时输出生成的全部卡密（历史批次也可随时在「采购订单与卡密」中重新提取）。"
                     }
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-emerald-300 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-800 bg-[#0f172a] p-4 font-mono text-xs leading-relaxed text-sky-200 focus:outline-none"
                   />
                 </ConsoleCardBody>
               </ConsoleCard>
@@ -1909,7 +2372,7 @@ export default function ResellerPortalPage() {
                 description="包含所有 Dujiao-Next API 自动采购订单与网页批量提卡订单"
                 action={
                   <div className="relative w-64">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     <ConsoleInput
                       value={orderSearch}
                       onChange={(e) => setOrderSearch(e.target.value)}
@@ -1921,10 +2384,10 @@ export default function ResellerPortalPage() {
               />
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-zinc-200 bg-zinc-50/80 text-zinc-500">
+                  <thead className="border-b border-slate-200 bg-slate-50/80 text-slate-500">
                     <tr>
                       <th className="px-4 py-3">采购单号</th>
-                      <th className="px-4 py-3">商品与区服</th>
+                      <th className="px-4 py-3">品牌商品与区服</th>
                       <th className="px-4 py-3 text-right">单价 × 数量</th>
                       <th className="px-4 py-3 text-right">扣款金额</th>
                       <th className="px-4 py-3">下游订单号</th>
@@ -1932,58 +2395,73 @@ export default function ResellerPortalPage() {
                       <th className="px-4 py-3 text-right">操作</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-100">
+                  <tbody className="divide-y divide-slate-100">
                     {filteredOrders.length === 0 ? (
                       <tr>
                         <td
                           colSpan={7}
-                          className="px-4 py-12 text-center text-zinc-400"
+                          className="px-4 py-12 text-center text-slate-400"
                         >
                           暂无匹配的采购订单
                         </td>
                       </tr>
                     ) : (
-                      filteredOrders.map((o) => (
-                        <tr key={o.id} className="hover:bg-zinc-50/70">
-                          <td className="px-4 py-3 font-mono font-semibold">
-                            {o.orderNo}
-                          </td>
-                          <td className="px-4 py-3 font-medium">
-                            {o.planName} ({o.paymentRegion})
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono text-zinc-600">
-                            ¥{o.unitPriceCny} × {o.quantity}
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono font-bold">
-                            ¥{o.totalPriceCny}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-zinc-500">
-                            {o.downstreamOrderNo || "网页控制台"}
-                          </td>
-                          <td className="px-4 py-3 text-zinc-500">
-                            {o.createdAt}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="inline-flex gap-1.5">
-                              <ConsoleButton
-                                tone="outline"
-                                scale="xs"
-                                onClick={() => setInspectOrder(o)}
-                              >
-                                <FileText className="h-3 w-3" />
-                                <span>查看卡密</span>
-                              </ConsoleButton>
-                              <ConsoleButton
-                                tone="ghost"
-                                scale="xs"
-                                onClick={() => downloadBatchTxt(o)}
-                              >
-                                <Download className="h-3 w-3" />
-                              </ConsoleButton>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                      filteredOrders.map((o) => {
+                        const reg = getRegionDisplayMeta(o.paymentRegion);
+                        return (
+                          <tr key={o.id} className="hover:bg-indigo-50/25">
+                            <td className="px-4 py-3 font-mono font-semibold text-slate-900">
+                              {o.orderNo}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2">
+                                <WholesaleBrandLogo
+                                  serviceCode={o.serviceCode || "chatgpt"}
+                                  planType={o.planType}
+                                  size="xs"
+                                />
+                                <span className="font-semibold text-slate-900">
+                                  {o.planName}
+                                </span>
+                                <ConsoleBadge tone="neutral">
+                                  {reg.flag} {reg.code}
+                                </ConsoleBadge>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-600">
+                              ¥{o.unitPriceCny} × {o.quantity}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
+                              ¥{o.totalPriceCny}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-slate-500">
+                              {o.downstreamOrderNo || "网页控制台"}
+                            </td>
+                            <td className="px-4 py-3 text-slate-500">
+                              {o.createdAt}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex gap-1.5">
+                                <ConsoleButton
+                                  tone="outline"
+                                  scale="xs"
+                                  onClick={() => setInspectOrder(o)}
+                                >
+                                  <FileText className="h-3 w-3" />
+                                  <span>查看卡密</span>
+                                </ConsoleButton>
+                                <ConsoleButton
+                                  tone="ghost"
+                                  scale="xs"
+                                  onClick={() => downloadBatchTxt(o)}
+                                >
+                                  <Download className="h-3 w-3" />
+                                </ConsoleButton>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1996,12 +2474,12 @@ export default function ResellerPortalPage() {
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 <ConsoleCard>
                   <ConsoleCardHeader
-                    title="API 服务器 IP 白名单与联系方式"
-                    description="配置您独角数卡服务器的公网 IP 后，其他任何 IP 即使拿到密钥也无法调用取卡 API"
+                    title="API 服务器严格闭锁 IP 白名单与联系方式"
+                    description="配置您独角数卡服务器的公网 IP 后，其他任何未授权 IP 即使拿到密钥也无法调用取卡 API"
                   />
                   <ConsoleCardBody className="space-y-4 text-xs">
                     <div className="space-y-1.5">
-                      <label className="font-semibold text-zinc-700">
+                      <label className="font-semibold text-slate-700">
                         调用服务器 IP 白名单（留空则不限制，多个 IP 用英文逗号分隔）
                       </label>
                       <ConsoleInput
@@ -2011,7 +2489,7 @@ export default function ResellerPortalPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="font-semibold text-zinc-700">
+                      <label className="font-semibold text-slate-700">
                         联系方式备注
                       </label>
                       <ConsoleInput
@@ -2041,11 +2519,11 @@ export default function ResellerPortalPage() {
                 <ConsoleCard>
                   <ConsoleCardHeader
                     title="修改控制台登录密码"
-                    description="定期更新密码保障您的预存资金安全"
+                    description="修改密码后，此前在其他设备上签发的旧登录会话将立即自动失效"
                   />
                   <ConsoleCardBody className="space-y-4 text-xs">
                     <div className="space-y-1.5">
-                      <label className="font-semibold text-zinc-700">
+                      <label className="font-semibold text-slate-700">
                         当前旧密码
                       </label>
                       <ConsoleInput
@@ -2056,7 +2534,7 @@ export default function ResellerPortalPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="font-semibold text-zinc-700">
+                      <label className="font-semibold text-slate-700">
                         新登录密码（不少于 8 位）
                       </label>
                       <ConsoleInput
@@ -2112,7 +2590,7 @@ export default function ResellerPortalPage() {
                 />
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-zinc-200 bg-zinc-50/80 text-zinc-500">
+                    <thead className="border-b border-slate-200 bg-slate-50/80 text-slate-500">
                       <tr>
                         <th className="px-4 py-3">发生时间</th>
                         <th className="px-4 py-3">类型</th>
@@ -2122,20 +2600,20 @@ export default function ResellerPortalPage() {
                         <th className="px-4 py-3">明细说明</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-100">
+                    <tbody className="divide-y divide-slate-100">
                       {filteredLedger.length === 0 ? (
                         <tr>
                           <td
                             colSpan={6}
-                            className="px-4 py-10 text-center text-zinc-400"
+                            className="px-4 py-10 text-center text-slate-400"
                           >
                             暂无匹配的资金流水
                           </td>
                         </tr>
                       ) : (
                         filteredLedger.map((l) => (
-                          <tr key={l.id} className="hover:bg-zinc-50/60">
-                            <td className="px-4 py-3 text-zinc-500">
+                          <tr key={l.id} className="hover:bg-slate-50/60">
+                            <td className="px-4 py-3 text-slate-500">
                               {l.createdAt}
                             </td>
                             <td className="px-4 py-3">
@@ -2153,7 +2631,7 @@ export default function ResellerPortalPage() {
                               className={`px-4 py-3 text-right font-mono font-bold ${
                                 l.deltaCents >= 0
                                   ? "text-emerald-700"
-                                  : "text-zinc-950"
+                                  : "text-slate-900"
                               }`}
                             >
                               {l.deltaCny}
@@ -2161,7 +2639,7 @@ export default function ResellerPortalPage() {
                             <td className="px-4 py-3 text-right font-mono">
                               ¥{l.balanceAfterCny}
                             </td>
-                            <td className="px-4 py-3 font-mono text-zinc-500">
+                            <td className="px-4 py-3 font-mono text-slate-500">
                               {l.refNo || "-"}
                             </td>
                             <td className="px-4 py-3">{l.note || "-"}</td>
@@ -2212,17 +2690,17 @@ export default function ResellerPortalPage() {
             ) : (
               <>
                 {epayQrUrl ? (
-                  <div className="mx-auto inline-block rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs">
+                  <div className="mx-auto inline-block rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm">
                     <QRCodeSVG value={epayQrUrl} size={180} />
                   </div>
                 ) : topupMethod !== "crypto" ? (
-                  <div className="flex items-center justify-center py-8 text-zinc-500">
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <div className="flex items-center justify-center py-8 text-slate-500">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin text-indigo-600" />
                     正在拉取支付网关二维码...
                   </div>
                 ) : null}
 
-                <div className="text-zinc-600">
+                <div className="text-slate-600">
                   付款完成后无需手动确认，系统每 3 秒自动核实并实时入账。
                 </div>
 
@@ -2232,7 +2710,7 @@ export default function ResellerPortalPage() {
                       href={epayPayLink}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-zinc-900 underline"
+                      className="inline-flex items-center gap-1 font-semibold text-indigo-700 underline"
                     >
                       <span>在浏览器新窗口打开收银链接</span>
                       <ExternalLink className="h-3 w-3" />
@@ -2286,7 +2764,7 @@ export default function ResellerPortalPage() {
           </>
         }
       >
-        <p className="text-xs leading-relaxed text-zinc-600">
+        <p className="text-xs leading-relaxed text-slate-600">
           如果您怀疑密钥不慎泄露，请立即执行重置；同时建议在「资金账单与安全」中配置您独角数卡服务器的固定公网 IP 白名单以获得双重保护。
         </p>
       </ConsoleModal>
@@ -2333,7 +2811,7 @@ export default function ResellerPortalPage() {
         }
       >
         {inspectOrder && (
-          <pre className="max-h-80 overflow-auto rounded-xl bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-emerald-300">
+          <pre className="max-h-80 overflow-auto rounded-xl border border-slate-800 bg-[#0f172a] p-4 font-mono text-xs leading-relaxed text-sky-200">
             {formatOrderExportText(inspectOrder)}
           </pre>
         )}

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isSameOriginMutation } from "@/lib/admin-auth";
 import { isCryptoPaymentReady } from "@/lib/crypto-pay";
 import { checkRateLimit, getClientIp, parseJsonObject } from "@/lib/rate-limit";
 import {
@@ -59,6 +60,12 @@ export async function GET(request: NextRequest) {
 
 // 【功能】处理分销商注册、登录、退出、修改资料/白名单、修改密码、查看/重置密钥与在线协议自检
 export async function POST(request: NextRequest) {
+  if (!isSameOriginMutation(request)) {
+    return NextResponse.json(
+      { error: "Cross-origin request rejected" },
+      { status: 403 }
+    );
+  }
   const ip = getClientIp(request);
   const body = await parseJsonObject(request);
   if (!body) {
@@ -183,7 +190,16 @@ export async function POST(request: NextRequest) {
         typeof body.currentPassword === "string" ? body.currentPassword : "",
         typeof body.newPassword === "string" ? body.newPassword : ""
       );
-      return NextResponse.json({ ok: true });
+      const freshToken = signResellerSessionToken(reseller.id);
+      const res = NextResponse.json({ ok: true });
+      res.cookies.set(RESELLER_SESSION_COOKIE, freshToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 7 * 24 * 3600,
+      });
+      return res;
     }
 
     if (action === "self_test_dujiao") {

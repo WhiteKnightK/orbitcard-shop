@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/rate-limit";
 import {
   getResellerOrderById,
   verifyDujiaoUpstreamHeaders,
@@ -10,6 +11,12 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   const rawBody = await request.text();
+  if (rawBody.length > 16_384) {
+    return NextResponse.json(
+      { ok: false, error_code: "bad_request", error_message: "Payload too large" },
+      { status: 400 }
+    );
+  }
   const auth = verifyDujiaoUpstreamHeaders({
     headers: request.headers,
     method: "POST",
@@ -21,6 +28,14 @@ export async function POST(
     return NextResponse.json(
       { ok: false, error_code: auth.code, error_message: auth.message },
       { status: auth.status }
+    );
+  }
+
+  const rl = checkRateLimit("dujiao_upstream", auth.reseller.apiKey, 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { ok: false, error_code: "rate_limited", error_message: "Too many requests" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 

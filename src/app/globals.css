@@ -346,37 +346,46 @@ body {
 }
 
 :root:not([data-theme="obsidian"]) .ios-admin-shell {
-  background-color: #fafafa !important;
-  background-image: none !important;
-  color: #09090b;
+  background-color: #f4f7fb !important;
+  background-image: radial-gradient(
+      ellipse 65% 360px at 15% -5%,
+      rgba(59, 130, 246, 0.09),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 55% 320px at 85% -4%,
+      rgba(99, 102, 241, 0.08),
+      transparent 70%
+    ) !important;
+  color: #0f172a;
 }
 
 :root:not([data-theme="obsidian"]) .ios-admin-shell .ios-glass-bar {
-  background: #ffffff !important;
-  backdrop-filter: none !important;
-  border-color: #e4e4e7 !important;
-  box-shadow: none !important;
+  background: rgba(255, 255, 255, 0.94) !important;
+  backdrop-filter: blur(12px) !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: 0 2px 12px -4px rgba(15, 23, 42, 0.05) !important;
 }
 
 :root:not([data-theme="obsidian"]) .ios-admin-shell .v-card,
 :root:not([data-theme="obsidian"]) .ios-admin-shell .ios-card {
   background: #ffffff !important;
   backdrop-filter: none !important;
-  border: 1px solid #e4e4e7 !important;
-  border-radius: 12px !important;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.03) !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.035) !important;
 }
 
 :root:not([data-theme="obsidian"]) .ios-admin-shell .v-pill-primary {
-  background: #18181b !important;
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%) !important;
   color: #ffffff !important;
-  border-radius: 8px !important;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 2px 8px -1px rgba(79, 70, 229, 0.28) !important;
 }
 
 :root:not([data-theme="obsidian"]) .ios-admin-shell .v-surface-muted {
-  background: #f4f4f5 !important;
-  border-radius: 8px;
+  background: #eef2f8 !important;
+  border-radius: 10px;
 }
 
 :root[data-theme="obsidian"] .ios-admin-shell .bg-white,

@@ -15,6 +15,7 @@ import {
   getClientIp,
   parseJsonObject,
 } from "@/lib/rate-limit";
+import { RESELLER_TOPUP_PLAN_TYPE } from "@/lib/reseller-store";
 
 // 【功能】已支付订单提交账号凭证并立即触发自动开通（强制校验买家归属权签名防截胡）
 export async function POST(
@@ -54,6 +55,12 @@ export async function POST(
     const existing = getStoredOrder(orderNo);
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+    if (existing.planType === RESELLER_TOPUP_PLAN_TYPE) {
+      return NextResponse.json(
+        { error: "Wallet top-up orders do not use credential activation" },
+        { status: 400 }
+      );
     }
 
     const bodyClaim =
