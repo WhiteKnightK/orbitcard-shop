@@ -20,6 +20,7 @@ import {
 } from "@/lib/pricing-store";
 import { checkRateLimit, getClientIp, getVerifiedClientIp } from "@/lib/rate-limit";
 import { createRedeemCodesBatch } from "@/lib/redeem-store";
+import { getEpayGatewayConfig } from "@/lib/site-config-store";
 import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
 
 export const RESELLER_TOPUP_PLAN_TYPE = "__reseller_topup__";
@@ -1261,17 +1262,28 @@ export function verifySimpleResellerHeaders(
   return { ok: true, reseller: mapResellerRow(failCheck), apiSecret: realSecret };
 }
 
-// 【功能】解析站点无痕卡密核销页根地址
+// 【功能】安全规范化站点根域名（仅保留 http/https 协议与合法主机端口，剥离一切路径与凭据防 Host 注入）
+function sanitizeHttpOrigin(raw?: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  try {
+    const u = new URL(trimmed);
+    if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password) {
+      return "";
+    }
+    return u.origin;
+  } catch {
+    return "";
+  }
+}
+
+// 【功能】解析站点无痕卡密核销页根地址（优先信任服务端固定配置的 SITE_BASE_URL，防止 Host 头投毒）
 export function resolveSiteOrigin(originHint?: string): string {
-  const envUrl = (process.env.SITE_BASE_URL || "").trim().replace(/\/+$/, "");
-  if (envUrl && /^https?:\/\//i.test(envUrl)) {
-    return envUrl;
-  }
-  const cleanHint = (originHint || "").trim().replace(/\/+$/, "");
-  if (cleanHint && /^https?:\/\//i.test(cleanHint)) {
-    return cleanHint;
-  }
-  return "";
+  const envOrigin = sanitizeHttpOrigin(process.env.SITE_BASE_URL);
+  if (envOrigin) return envOrigin;
+  const epayOrigin = sanitizeHttpOrigin(getEpayGatewayConfig().siteBaseUrl);
+  if (epayOrigin) return epayOrigin;
+  return sanitizeHttpOrigin(originHint);
 }
 
 // 【功能】校验解析后的 IPv4/IPv6 地址是否为私网、回环或保留段（拦截 nip.io 等域名重绑定 SSRF）

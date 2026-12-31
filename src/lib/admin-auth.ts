@@ -108,11 +108,11 @@ export function isSameOriginMutation(request: NextRequest): boolean {
     return false;
   }
 
-  const host = (
-    request.headers.get("x-forwarded-host") ||
-    request.headers.get("host") ||
-    ""
-  )
+  const rawHostHeader =
+    process.env.TRUST_FORWARDED_HOST === "true"
+      ? request.headers.get("x-forwarded-host") || request.headers.get("host") || ""
+      : request.headers.get("host") || "";
+  const host = rawHostHeader
     .split(",")[0]
     .trim()
     .toLowerCase();
