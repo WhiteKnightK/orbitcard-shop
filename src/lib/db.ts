@@ -155,6 +155,13 @@ export function getDb(): Database.Database {
 
     CREATE INDEX IF NOT EXISTS idx_support_session_created ON support_messages(session_id, id ASC);
     CREATE INDEX IF NOT EXISTS idx_support_unread_admin ON support_messages(read_by_admin, sender);
+
+    CREATE TABLE IF NOT EXISTS support_exhibited_sessions (
+      session_id TEXT PRIMARY KEY,
+      attack_tag TEXT NOT NULL DEFAULT '恶意试探',
+      custom_note TEXT,
+      exhibited_at TEXT NOT NULL
+    );
   `);
 
   migrateLegacyJsonOrders(db);

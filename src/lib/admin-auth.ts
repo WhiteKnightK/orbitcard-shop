@@ -231,6 +231,65 @@ export function getAdminHoneypotConfig(): {
   };
 }
 
+// 【功能】读取脱敏后的后台蜜罐捕获统计与最近咬钩记录（供公开处刑墙展示，自动隐去末段 IP 与本机自测记录）
+export function getPublicHoneypotWallStats(): {
+  totalHits: number;
+  recentHits: Array<{ maskedIp: string; ua: string; at: string }>;
+} {
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value FROM app_settings WHERE key = ?")
+      .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
+    if (!row?.value) {
+      return { totalHits: 0, recentHits: [] };
+    }
+    const parsed = JSON.parse(row.value) as {
+      totalHits?: number;
+      recent?: Array<{ ip?: string; ua?: string; at?: string }>;
+    };
+    const selfIp = (process.env.SERVER_PUBLIC_IP || "154.9.244.41").trim();
+    const rawList = Array.isArray(parsed.recent) ? parsed.recent : [];
+    const filtered = rawList.filter((item) => {
+      const ip = String(item.ip || "").trim();
+      return (
+        ip &&
+        ip !== "127.0.0.1" &&
+        ip !== "::1" &&
+        ip !== "unknown" &&
+        ip !== selfIp
+      );
+    });
+    const recentHits = filtered.slice(0, 20).map((item) => {
+      const ip = String(item.ip || "").trim();
+      let maskedIp = ip;
+      if (ip.includes(".")) {
+        const parts = ip.split(".");
+        if (parts.length === 4) {
+          maskedIp = `${parts[0]}.${parts[1]}.${parts[2]}.*`;
+        }
+      } else if (ip.includes(":")) {
+        maskedIp = `${ip.split(":").slice(0, 3).join(":")}:*`;
+      }
+      return {
+        maskedIp,
+        ua: String(item.ua || "unknown").slice(0, 90),
+        at: String(item.at || ""),
+      };
+    });
+    const totalHits = Math.max(
+      recentHits.length,
+      Number(parsed.totalHits || 0) - (rawList.length - filtered.length)
+    );
+    return {
+      totalHits: Math.max(0, totalHits),
+      recentHits,
+    };
+  } catch {
+    return { totalHits: 0, recentHits: [] };
+  }
+}
+
 // 【功能】读取当前已累计捕获的后台蜜罐触发次数（高频刷屏时免写库直接返回当前计数）
 export function getAdminHoneypotHitCount(): number {
   try {

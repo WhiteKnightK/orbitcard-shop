@@ -976,6 +976,12 @@ export async function syncOrderWithUpstream(
 
     const d = res.envelope.data;
     const upstreamStatus = String(d.status || "").toLowerCase();
+    const taskStatus = String(d.task_status || "").toLowerCase();
+    const errorCode = String(
+      d.error_code ||
+        (d.request_error as { code?: string } | undefined)?.code ||
+        ""
+    ).toLowerCase();
     const stage = typeof d.stage === "string" ? d.stage : undefined;
     const subSucceeded =
       typeof d.subscription_succeeded === "boolean"
@@ -1014,10 +1020,34 @@ export async function syncOrderWithUpstream(
     }
 
     let mappedStatus: StoredOrder["status"] = "processing";
+    let resolvedFailureMessage = failureMessage;
     if (upstreamStatus === "succeeded" && subSucceeded === true) {
       mappedStatus = "succeeded";
     } else if (upstreamStatus === "failed" || subSucceeded === false) {
       mappedStatus = "failed";
+    } else if (
+      taskStatus === "failed" ||
+      errorCode === "relay_tracking_timeout"
+    ) {
+      let unchargedConfirmed = !order.cardId;
+      if (order.cardId) {
+        try {
+          const det = await getCardDetail(order.cardId);
+          const avail = parseBalance(
+            det.envelope.data?.available_amount ??
+              det.envelope.data?.available_balance ??
+              det.envelope.data?.balance
+          );
+          if (avail >= Math.max(0.5, order.estimatedUsd)) {
+            unchargedConfirmed = true;
+          }
+        } catch {}
+      }
+      if (unchargedConfirmed) {
+        mappedStatus = "failed";
+        resolvedFailureMessage =
+          "上游通道连接支付网关超时未扣款，本次充值未完成，可重新提交凭证或联系客服退款。";
+      }
     } else if (stage === "awaiting_captcha") {
       mappedStatus = "awaiting_captcha";
     } else if (stage === "captcha_submitted") {
@@ -1026,10 +1056,14 @@ export async function syncOrderWithUpstream(
 
     const updated = updateStoredOrder(orderNo, {
       status: mappedStatus,
-      subscriptionSucceeded: subSucceeded,
+      subscriptionSucceeded:
+        mappedStatus === "failed" && subSucceeded === null ? false : subSucceeded,
       subscriptionCancelled: subCancelled,
       targetEmail,
-      failureMessage: mappedStatus === "failed" ? failureMessage || "上游订阅失败" : undefined,
+      failureMessage:
+        mappedStatus === "failed"
+          ? resolvedFailureMessage || "上游订阅失败"
+          : undefined,
       feeStatus: typeof d.fee_status === "string" ? d.fee_status : order.feeStatus,
       lastPolledAt: now,
     })!;

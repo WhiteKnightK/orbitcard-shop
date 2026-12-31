@@ -126,6 +126,10 @@ interface SupportSessionSummary {
   orderNo?: string;
   messageCount: number;
   unreadByAdmin: number;
+  suspectedAttackTag?: string;
+  exhibited?: boolean;
+  exhibitedTag?: string;
+  exhibitedAt?: string;
 }
 
 interface SupportMessageItem {
@@ -459,6 +463,11 @@ export default function AdminPage() {
   const [unreadSupport, setUnreadSupport] = useState<number>(0);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [supportSearch, setSupportSearch] = useState<string>("");
+  const [supportViewFilter, setSupportViewFilter] = useState<
+    "all" | "suspected" | "exhibited"
+  >("all");
+  const [togglingWallSid, setTogglingWallSid] = useState<string | null>(null);
+  const [batchingWall, setBatchingWall] = useState<boolean>(false);
   const [loadingSessionMsgs, setLoadingSessionMsgs] = useState<boolean>(false);
   const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>(
     []
@@ -1402,6 +1411,57 @@ export default function AdminPage() {
       }
     } finally {
       setTestingPushPlus(false);
+    }
+  };
+
+  const handleToggleExhibitSession = async (
+    session: SupportSessionSummary
+  ) => {
+    if (togglingWallSid) return;
+    setTogglingWallSid(session.sessionId);
+    try {
+      const res = await fetch("/api/admin/support", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "toggle",
+          sessionId: session.sessionId,
+          exhibited: !session.exhibited,
+          attackTag: session.suspectedAttackTag || session.exhibitedTag,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          sessions?: SupportSessionSummary[];
+        };
+        if (data.sessions) {
+          setSupportSessions(data.sessions);
+        }
+      }
+    } finally {
+      setTogglingWallSid(null);
+    }
+  };
+
+  const handleBatchExhibitSuspected = async () => {
+    if (batchingWall) return;
+    setBatchingWall(true);
+    try {
+      const res = await fetch("/api/admin/support", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "batch_suspected" }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          sessions?: SupportSessionSummary[];
+        };
+        if (data.sessions) {
+          setSupportSessions(data.sessions);
+        }
+      }
+    } finally {
+      setBatchingWall(false);
     }
   };
 
@@ -2974,20 +3034,95 @@ export default function AdminPage() {
           {section === "support" &&
             (() => {
               const q = supportSearch.trim().toLowerCase();
+              const suspectedCount = supportSessions.filter(
+                (s) => Boolean(s.suspectedAttackTag)
+              ).length;
+              const exhibitedCount = supportSessions.filter((s) =>
+                Boolean(s.exhibited)
+              ).length;
+              const baseFiltered = supportSessions.filter((s) => {
+                if (supportViewFilter === "suspected") {
+                  return Boolean(s.suspectedAttackTag);
+                }
+                if (supportViewFilter === "exhibited") {
+                  return Boolean(s.exhibited);
+                }
+                return true;
+              });
               const filteredSupportSessions = q
-                ? supportSessions.filter(
+                ? baseFiltered.filter(
                     (s) =>
                       s.sessionId.toLowerCase().includes(q) ||
                       s.lastMessage.toLowerCase().includes(q) ||
-                      (s.orderNo?.toLowerCase().includes(q) ?? false)
+                      (s.orderNo?.toLowerCase().includes(q) ?? false) ||
+                      (s.suspectedAttackTag?.toLowerCase().includes(q) ?? false)
                   )
-                : supportSessions;
+                : baseFiltered;
               const currentSessionObj = supportSessions.find(
                 (s) => s.sessionId === activeSessionId
               );
 
               return (
-                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                <div className="space-y-4">
+                  <div className="v-card flex flex-wrap items-center justify-between gap-3 rounded-[24px] px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(
+                        [
+                          {
+                            id: "all" as const,
+                            label: `全部会话 (${supportSessions.length})`,
+                          },
+                          {
+                            id: "suspected" as const,
+                            label: `🎯 疑似攻击 (${suspectedCount})`,
+                          },
+                          {
+                            id: "exhibited" as const,
+                            label: `📌 已挂处刑墙 (${exhibitedCount})`,
+                          },
+                        ]
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setSupportViewFilter(tab.id)}
+                          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                            supportViewFilter === tab.id
+                              ? "v-pill-primary"
+                              : "v-surface-muted text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {suspectedCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={batchingWall}
+                          onClick={() => void handleBatchExhibitSuspected()}
+                          className="v-surface-muted inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--ios-fg)] transition hover:text-[var(--ios-accent)] disabled:opacity-50"
+                        >
+                          {batchingWall && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          )}
+                          <span>一键将全部疑似攻击挂上处刑墙</span>
+                        </button>
+                      )}
+                      <Link
+                        href="/wall"
+                        target="_blank"
+                        className="v-badge-sage inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold"
+                      >
+                        <span>打开公开处刑墙 /wall</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                   <section className="v-card flex h-[640px] flex-col overflow-hidden rounded-[28px] p-4 lg:col-span-4">
                     <div className="mb-3 flex items-center justify-between px-1">
                       <div>
@@ -3080,11 +3215,23 @@ export default function AdminPage() {
                                 </span>
                                 {s.lastMessage}
                               </div>
-                              {s.orderNo && (
-                                <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--ios-fill)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ios-accent)]">
-                                  <span>订单 {s.orderNo}</span>
-                                </div>
-                              )}
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                {s.suspectedAttackTag && (
+                                  <span className="inline-flex items-center rounded-full bg-rose-500/12 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                                    🎯 {s.suspectedAttackTag}
+                                  </span>
+                                )}
+                                {s.exhibited && (
+                                  <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-600 dark:text-sky-300">
+                                    📌 已挂墙
+                                  </span>
+                                )}
+                                {s.orderNo && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ios-fill)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ios-accent)]">
+                                    订单 {s.orderNo}
+                                  </span>
+                                )}
+                              </div>
                             </button>
                           );
                         })}
@@ -3128,19 +3275,54 @@ export default function AdminPage() {
                             </div>
                           </div>
 
-                          {currentSessionObj?.orderNo && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOrderSearch(currentSessionObj.orderNo || "");
-                                setSection("orders");
-                              }}
-                              className="v-badge-sage inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-xs font-semibold"
-                            >
-                              <ShoppingBag className="h-3.5 w-3.5" />
-                              <span>查关联单 {currentSessionObj.orderNo}</span>
-                            </button>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {currentSessionObj && (
+                              <button
+                                type="button"
+                                disabled={
+                                  togglingWallSid ===
+                                  currentSessionObj.sessionId
+                                }
+                                onClick={() =>
+                                  void handleToggleExhibitSession(
+                                    currentSessionObj
+                                  )
+                                }
+                                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition disabled:opacity-50 ${
+                                  currentSessionObj.exhibited
+                                    ? "bg-sky-500/15 text-sky-600 ring-1 ring-sky-500/35 dark:text-sky-300"
+                                    : "v-surface-muted text-[var(--ios-fg-secondary)] hover:text-[var(--ios-fg)]"
+                                }`}
+                              >
+                                {togglingWallSid ===
+                                currentSessionObj.sessionId ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : null}
+                                <span>
+                                  {currentSessionObj.exhibited
+                                    ? "📌 已在 /wall 展览（点击撤下）"
+                                    : "📌 挂上公开处刑墙"}
+                                </span>
+                              </button>
+                            )}
+                            {currentSessionObj?.orderNo && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOrderSearch(
+                                    currentSessionObj.orderNo || ""
+                                  );
+                                  setSection("orders");
+                                }}
+                                className="v-badge-sage inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-xs font-semibold"
+                              >
+                                <ShoppingBag className="h-3.5 w-3.5" />
+                                <span>
+                                  查关联单 {currentSessionObj.orderNo}
+                                </span>
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs sm:text-[13px]">
@@ -3210,6 +3392,7 @@ export default function AdminPage() {
                       </>
                     )}
                   </section>
+                  </div>
                 </div>
               );
             })()}
