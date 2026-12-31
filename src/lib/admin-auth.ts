@@ -10,6 +10,8 @@ const PREAUTH_TTL_SEC = 15 * 60;
 
 const globalAdminSecret = globalThis as unknown as {
   __orbitEphemeralAdminKey?: string;
+  __orbitHoneypotLiveCount?: number;
+  __orbitHoneypotFlushedAt?: number;
 };
 
 // 【功能】生成当前进程一次性随机签名密钥（未配置 ADMIN_PASSWORD 时防静态密钥伪造）
@@ -231,18 +233,78 @@ export function getAdminHoneypotConfig(): {
   };
 }
 
-// 【功能】读取脱敏后的后台蜜罐捕获统计与最近咬钩记录（供公开处刑墙展示，自动隐去末段 IP 与本机自测记录）
+// 【功能】读取当前已累计捕获的后台蜜罐触发次数
+export function getAdminHoneypotHitCount(): number {
+  if (typeof globalAdminSecret.__orbitHoneypotLiveCount === "number") {
+    return globalAdminSecret.__orbitHoneypotLiveCount;
+  }
+  let storedCount = 0;
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value FROM app_settings WHERE key = ?")
+      .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as { totalHits?: number };
+      storedCount = Math.max(0, Number(parsed.totalHits || 0));
+    }
+  } catch {}
+  globalAdminSecret.__orbitHoneypotLiveCount = storedCount;
+  return storedCount;
+}
+
+// 【功能】累加一次蜜罐嘲笑页触发计数并按节流窗口落盘
+export function bumpAdminHoneypotViewCount(): number {
+  const nextCount = getAdminHoneypotHitCount() + 1;
+  globalAdminSecret.__orbitHoneypotLiveCount = nextCount;
+  const nowMs = Date.now();
+  const lastFlushed = globalAdminSecret.__orbitHoneypotFlushedAt ?? 0;
+  if (nowMs - lastFlushed >= 2_500) {
+    globalAdminSecret.__orbitHoneypotFlushedAt = nowMs;
+    try {
+      const db = getDb();
+      const row = db
+        .prepare("SELECT value FROM app_settings WHERE key = ?")
+        .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
+      let recent: Array<{ ip: string; ua: string; at: string }> = [];
+      if (row?.value) {
+        try {
+          const parsed = JSON.parse(row.value) as {
+            recent?: Array<{ ip: string; ua: string; at: string }>;
+          };
+          if (Array.isArray(parsed.recent)) {
+            recent = parsed.recent.slice(0, 30);
+          }
+        } catch {}
+      }
+      const nowStr = formatLocalTime();
+      db.prepare(
+        `INSERT INTO app_settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      ).run(
+        KEY_ADMIN_HONEYPOT_STATS,
+        JSON.stringify({ totalHits: nextCount, recent }),
+        nowStr
+      );
+    } catch {}
+  }
+  return nextCount;
+}
+
+// 【功能】读取脱敏后的后台蜜罐捕获统计与最近咬钩记录（自动隐去末段 IP 与本机自测记录）
 export function getPublicHoneypotWallStats(): {
   totalHits: number;
   recentHits: Array<{ maskedIp: string; ua: string; at: string }>;
 } {
+  const liveTotal = getAdminHoneypotHitCount();
   try {
     const db = getDb();
     const row = db
       .prepare("SELECT value FROM app_settings WHERE key = ?")
       .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
     if (!row?.value) {
-      return { totalHits: 0, recentHits: [] };
+      return { totalHits: liveTotal, recentHits: [] };
     }
     const parsed = JSON.parse(row.value) as {
       totalHits?: number;
@@ -277,32 +339,13 @@ export function getPublicHoneypotWallStats(): {
         at: String(item.at || ""),
       };
     });
-    const totalHits = Math.max(
-      recentHits.length,
-      Number(parsed.totalHits || 0) - (rawList.length - filtered.length)
-    );
     return {
-      totalHits: Math.max(0, totalHits),
+      totalHits: liveTotal,
       recentHits,
     };
   } catch {
-    return { totalHits: 0, recentHits: [] };
+    return { totalHits: liveTotal, recentHits: [] };
   }
-}
-
-// 【功能】读取当前已累计捕获的后台蜜罐触发次数（高频刷屏时免写库直接返回当前计数）
-export function getAdminHoneypotHitCount(): number {
-  try {
-    const db = getDb();
-    const row = db
-      .prepare("SELECT value FROM app_settings WHERE key = ?")
-      .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
-    if (row?.value) {
-      const parsed = JSON.parse(row.value) as { totalHits?: number };
-      return Math.max(1, Number(parsed.totalHits || 1));
-    }
-  } catch {}
-  return 1;
 }
 
 // 【功能】记录攻击者触发后台蜜罐诱饵口令的捕获计数与最近 30 条留底
@@ -311,26 +354,25 @@ export function recordAdminHoneypotHit(
   userAgent: string
 ): { hitNumber: number; capturedAt: string } {
   const capturedAt = formatLocalTime();
+  const hitNumber = getAdminHoneypotHitCount() + 1;
+  globalAdminSecret.__orbitHoneypotLiveCount = hitNumber;
+  globalAdminSecret.__orbitHoneypotFlushedAt = Date.now();
   try {
     const db = getDb();
     const row = db
       .prepare("SELECT value FROM app_settings WHERE key = ?")
       .get(KEY_ADMIN_HONEYPOT_STATS) as { value?: string } | undefined;
-    let totalHits = 0;
     let recent: Array<{ ip: string; ua: string; at: string }> = [];
     if (row?.value) {
       try {
         const parsed = JSON.parse(row.value) as {
-          totalHits?: number;
           recent?: Array<{ ip: string; ua: string; at: string }>;
         };
-        totalHits = Math.max(0, Number(parsed.totalHits || 0));
         if (Array.isArray(parsed.recent)) {
           recent = parsed.recent.slice(0, 29);
         }
       } catch {}
     }
-    const hitNumber = totalHits + 1;
     const nextRecent = [
       {
         ip: ip.slice(0, 64),
@@ -350,6 +392,6 @@ export function recordAdminHoneypotHit(
     );
     return { hitNumber, capturedAt };
   } catch {
-    return { hitNumber: 1, capturedAt };
+    return { hitNumber, capturedAt };
   }
 }

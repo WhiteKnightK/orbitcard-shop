@@ -241,12 +241,12 @@ export default function PublicHoneypotWallPage() {
 
             <div className="v-surface-muted rounded-[20px] p-4">
               <div className="text-[11px] font-semibold text-[var(--ios-fg-secondary)]">
-                12345678 后台蜜罐咬钩
+                12345678 蜜罐鱼篓战绩
               </div>
               <div className="mt-1 text-2xl font-black tracking-tight text-sky-600 dark:text-sky-300">
                 {payload?.honeypot?.totalHits ?? 0}{" "}
                 <span className="text-xs font-semibold text-[var(--ios-fg-secondary)]">
-                  次真去撞了假密码
+                  条大聪明钻进蜜罐
                 </span>
               </div>
             </div>

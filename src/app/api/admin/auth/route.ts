@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_COOKIE_NAME,
   ADMIN_PREAUTH_COOKIE_NAME,
+  bumpAdminHoneypotViewCount,
   createAdminPreAuthToken,
   createAdminSessionToken,
   getAdminHoneypotConfig,
@@ -22,16 +23,31 @@ import {
   recordAdminLoginFailure,
 } from "@/lib/rate-limit";
 
-// 【功能】检查当前管理员会话状态并下发绑定 IP 的前置挑战 Cookie
+// 【功能】检查当前管理员会话状态并下发绑定 IP 的前置挑战 Cookie（携带 honeypot=1 时同步累加蜜罐战绩计数）
 export async function GET(request: NextRequest) {
   const authenticated = isAdminRequest(request);
   const { isDefaultPassword } = getAdminPasswordConfig();
   const ip = getClientIp(request);
+  const isHoneypotView =
+    request.nextUrl.searchParams.get("honeypot") === "1";
+  let honeypotCount: number | undefined;
+  let honeypotTaunt: string | undefined;
+  if (isHoneypotView) {
+    const hpCfg = getAdminHoneypotConfig();
+    honeypotTaunt = hpCfg.tauntHeadline;
+    const bumpGate = checkRateLimit("honeypot_view_bump", ip, 1, 3_000);
+    honeypotCount = bumpGate.allowed
+      ? bumpAdminHoneypotViewCount()
+      : getAdminHoneypotHitCount();
+  }
   const res = NextResponse.json(
     {
       authenticated,
       isDefaultPassword:
         process.env.NODE_ENV !== "production" && isDefaultPassword,
+      ...(honeypotCount !== undefined
+        ? { honeypotCount, honeypotTaunt }
+        : {}),
     },
     { headers: { "Cache-Control": "no-store" } }
   );

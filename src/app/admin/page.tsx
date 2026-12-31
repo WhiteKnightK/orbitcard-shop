@@ -842,23 +842,42 @@ export default function AdminPage() {
       )
       .catch(() => {});
 
+    let isHoneypotPreview = false;
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       if (params.get("honeypot") === "1") {
+        isHoneypotPreview = true;
         setHoneypotHit({
           taunt: "你他妈还真信了？",
-          hitNumber: 1,
+          hitNumber: 0,
           capturedAt: "刚刚",
         });
       }
     }
 
-    fetch("/api/admin/auth", { cache: "no-store" })
+    fetch(
+      isHoneypotPreview ? "/api/admin/auth?honeypot=1" : "/api/admin/auth",
+      { cache: "no-store" }
+    )
       .then((r) => r.json())
-      .then((data: { authenticated?: boolean; isDefaultPassword?: boolean }) => {
-        setAuthenticated(Boolean(data.authenticated));
-        setIsDefaultPassword(Boolean(data.isDefaultPassword));
-      })
+      .then(
+        (data: {
+          authenticated?: boolean;
+          isDefaultPassword?: boolean;
+          honeypotCount?: number;
+          honeypotTaunt?: string;
+        }) => {
+          setAuthenticated(Boolean(data.authenticated));
+          setIsDefaultPassword(Boolean(data.isDefaultPassword));
+          if (isHoneypotPreview && typeof data.honeypotCount === "number") {
+            setHoneypotHit({
+              taunt: data.honeypotTaunt || "你他妈还真信了？",
+              hitNumber: data.honeypotCount,
+              capturedAt: "刚刚",
+            });
+          }
+        }
+      )
       .catch(() => {
         setAuthenticated(false);
       })
