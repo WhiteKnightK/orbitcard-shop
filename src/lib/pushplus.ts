@@ -1,3 +1,4 @@
+import { notifyLocalAiBridgeOrderFailure } from "@/lib/ai-support";
 import { formatLocalTime, getDb } from "@/lib/db";
 import { PaymentMethod } from "@/types/subscription";
 
@@ -235,4 +236,11 @@ export function notifyOrderFailure(params: {
     `\n买家可在页面直接重新粘贴正确凭证自助重试；如属上游卡池/余额异常请登录 \`/admin\` 检查。`,
   ];
   void sendPushPlusMessage(title, lines.join("\n"));
+  notifyLocalAiBridgeOrderFailure({
+    orderNo: params.orderNo,
+    planName: params.planName,
+    paymentRegion: params.paymentRegion,
+    amountCny: params.amountCny,
+    reason: params.reason,
+  });
 }

@@ -205,6 +205,7 @@ export async function POST(request: NextRequest) {
       const history = listSessionMessages(sessionId);
       const branding = getSiteBrandingConfig();
       const replyText = await generateAiSupportReply({
+        sessionId,
         history,
         latestVisitorContent: content,
         orderNo,
