@@ -90,6 +90,31 @@ export interface ResellerLedgerItem {
   createdAt: string;
 }
 
+export type ResellerCardLifecycleStage =
+  | "unused_fresh"
+  | "unused_returned"
+  | "processing"
+  | "redeemed_succeeded"
+  | "disabled"
+  | "not_owned";
+
+export interface ResellerCardStatusItem {
+  code: string;
+  owned: boolean;
+  stage: ResellerCardLifecycleStage;
+  stageLabel: string;
+  wsOrderNo?: string;
+  downstreamOrderNo?: string;
+  purchasedAt?: string;
+  serviceCode?: ServiceCode;
+  planType?: string;
+  planName?: string;
+  paymentRegion?: string;
+  usedAt?: string;
+  maskedTargetEmail?: string;
+  lastFailureReason?: string;
+}
+
 export interface WholesaleSkuView {
   skuId: number;
   productId: number;
@@ -1747,6 +1772,229 @@ export function getResellerOrderByNo(
     )
     .get(resellerId, q, q) as ResellerOrderRow | undefined;
   return row ? mapResellerOrderRow(row) : null;
+}
+
+// 【功能】脱敏终端买家充值邮箱（仅保留首尾字符用于分销商售后核对，保护终端买家隐私）
+function maskBuyerEmailForReseller(rawEmail?: string | null): string | undefined {
+  const email = (rawEmail || "").trim();
+  if (!email) return undefined;
+  const atIdx = email.indexOf("@");
+  if (atIdx <= 0) {
+    return email.length <= 3 ? "***" : `${email.slice(0, 2)}***`;
+  }
+  const local = email.slice(0, atIdx);
+  const domain = email.slice(atIdx + 1);
+  const safeLocal =
+    local.length <= 2
+      ? `${local[0] || "*"}***`
+      : `${local.slice(0, 2)}***${local.slice(-1)}`;
+  return `${safeLocal}@${domain}`;
+}
+
+// 【功能】从自由粘贴文本或卡密数组中提取规范化的卡密列表（上限 50 张）
+function extractNormalizedCardCodes(input: string | string[]): string[] {
+  const rawText = Array.isArray(input) ? input.join("\n") : String(input || "");
+  const matched = rawText.toUpperCase().match(/OC-[A-Z0-9-]{14,56}/g) ?? [];
+  const unique: string[] = [];
+  for (const c of matched) {
+    const clean = c.trim();
+    if (clean && !unique.includes(clean)) {
+      unique.push(clean);
+      if (unique.length >= 50) break;
+    }
+  }
+  return unique;
+}
+
+// 【功能】查询当前分销商名下已采购卡密的实时核销状态与售后失败原因（严格租户归属隔离，防跨租户越权探测）
+export function inspectResellerCardsStatus(
+  resellerId: number,
+  rawCodesInput: string | string[]
+): ResellerCardStatusItem[] {
+  const codes = extractNormalizedCardCodes(rawCodesInput);
+  if (codes.length === 0) {
+    return [];
+  }
+
+  const db = getDb();
+  const orderRows = db
+    .prepare(
+      "SELECT order_no, downstream_order_no, cards_json, created_at FROM reseller_orders WHERE reseller_id = ? ORDER BY id DESC"
+    )
+    .all(resellerId) as Array<{
+    order_no: string;
+    downstream_order_no: string | null;
+    cards_json: string;
+    created_at: string;
+  }>;
+
+  const ownedMap = new Map<
+    string,
+    { wsOrderNo: string; downstreamOrderNo?: string; purchasedAt: string }
+  >();
+  for (const r of orderRows) {
+    try {
+      const arr = JSON.parse(r.cards_json);
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (typeof item === "string") {
+            const norm = item.trim().toUpperCase();
+            if (norm && !ownedMap.has(norm)) {
+              ownedMap.set(norm, {
+                wsOrderNo: r.order_no,
+                downstreamOrderNo: r.downstream_order_no || undefined,
+                purchasedAt: r.created_at,
+              });
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const selectCardStmt = db.prepare(
+    `SELECT code, service_code, plan_type, plan_name, payment_region, status, used_at
+     FROM redeem_codes WHERE code = ?`
+  );
+  const selectLatestRedeemOrderStmt = db.prepare(
+    `SELECT status, subscription_succeeded, target_email, failure_message, updated_at
+     FROM orders
+     WHERE redeem_code = ?
+     ORDER BY created_at DESC LIMIT 1`
+  );
+
+  const results: ResellerCardStatusItem[] = [];
+  for (const code of codes) {
+    const ownerMeta = ownedMap.get(code);
+    if (!ownerMeta) {
+      results.push({
+        code,
+        owned: false,
+        stage: "not_owned",
+        stageLabel: "非本账号采购卡密",
+      });
+      continue;
+    }
+
+    const cardRow = selectCardStmt.get(code) as
+      | {
+          code: string;
+          service_code: ServiceCode;
+          plan_type: string;
+          plan_name: string;
+          payment_region: string;
+          status: string;
+          used_at: string | null;
+        }
+      | undefined;
+
+    if (!cardRow) {
+      results.push({
+        code,
+        owned: false,
+        stage: "not_owned",
+        stageLabel: "卡密记录不存在",
+      });
+      continue;
+    }
+
+    const latestOrder = selectLatestRedeemOrderStmt.get(code) as
+      | {
+          status: string;
+          subscription_succeeded: number | null;
+          target_email: string | null;
+          failure_message: string | null;
+          updated_at: string;
+        }
+      | undefined;
+
+    if (cardRow.status === "disabled") {
+      results.push({
+        code,
+        owned: true,
+        stage: "disabled",
+        stageLabel: "已作废",
+        wsOrderNo: ownerMeta.wsOrderNo,
+        downstreamOrderNo: ownerMeta.downstreamOrderNo,
+        purchasedAt: ownerMeta.purchasedAt,
+        serviceCode: cardRow.service_code,
+        planType: cardRow.plan_type,
+        planName: cardRow.plan_name,
+        paymentRegion: cardRow.payment_region,
+      });
+      continue;
+    }
+
+    if (cardRow.status === "unused") {
+      const hadFailedAttempt =
+        latestOrder &&
+        (latestOrder.status === "failed" || Boolean(latestOrder.failure_message));
+      results.push({
+        code,
+        owned: true,
+        stage: hadFailedAttempt ? "unused_returned" : "unused_fresh",
+        stageLabel: hadFailedAttempt
+          ? "未核销（上次失败已自动退回，可重兑）"
+          : "未核销（全新可用）",
+        wsOrderNo: ownerMeta.wsOrderNo,
+        downstreamOrderNo: ownerMeta.downstreamOrderNo,
+        purchasedAt: ownerMeta.purchasedAt,
+        serviceCode: cardRow.service_code,
+        planType: cardRow.plan_type,
+        planName: cardRow.plan_name,
+        paymentRegion: cardRow.payment_region,
+        maskedTargetEmail: maskBuyerEmailForReseller(latestOrder?.target_email),
+        lastFailureReason: hadFailedAttempt
+          ? latestOrder?.failure_message || "买家上次提交的充值凭证校验未通过"
+          : undefined,
+      });
+      continue;
+    }
+
+    const isProcessing =
+      latestOrder &&
+      (latestOrder.status === "processing" ||
+        latestOrder.status === "queued" ||
+        latestOrder.status === "awaiting_captcha" ||
+        latestOrder.status === "captcha_submitted");
+
+    if (isProcessing) {
+      results.push({
+        code,
+        owned: true,
+        stage: "processing",
+        stageLabel: "买家正在核销开通中",
+        wsOrderNo: ownerMeta.wsOrderNo,
+        downstreamOrderNo: ownerMeta.downstreamOrderNo,
+        purchasedAt: ownerMeta.purchasedAt,
+        serviceCode: cardRow.service_code,
+        planType: cardRow.plan_type,
+        planName: cardRow.plan_name,
+        paymentRegion: cardRow.payment_region,
+        usedAt: cardRow.used_at || latestOrder?.updated_at,
+        maskedTargetEmail: maskBuyerEmailForReseller(latestOrder?.target_email),
+      });
+      continue;
+    }
+
+    results.push({
+      code,
+      owned: true,
+      stage: "redeemed_succeeded",
+      stageLabel: "已核销充值成功",
+      wsOrderNo: ownerMeta.wsOrderNo,
+      downstreamOrderNo: ownerMeta.downstreamOrderNo,
+      purchasedAt: ownerMeta.purchasedAt,
+      serviceCode: cardRow.service_code,
+      planType: cardRow.plan_type,
+      planName: cardRow.plan_name,
+      paymentRegion: cardRow.payment_region,
+      usedAt: cardRow.used_at || latestOrder?.updated_at,
+      maskedTargetEmail: maskBuyerEmailForReseller(latestOrder?.target_email),
+    });
+  }
+
+  return results;
 }
 
 // 【功能】列出分销商近期采购订单与资金流水

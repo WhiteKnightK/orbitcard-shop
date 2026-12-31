@@ -46,6 +46,7 @@ import {
   WholesaleBrandLogo,
   WholesaleCategoryKey,
 } from "@/components/WholesaleBrandVisuals";
+import { generateDownstreamAiPrompt } from "@/components/ResellerAiPromptCard";
 import { SERVICE_META } from "@/lib/catalog";
 import { ServiceCode } from "@/types/subscription";
 
@@ -1416,24 +1417,60 @@ export function AdminResellersPanel() {
         footer={
           <>
             {createdCredentials && (
-              <ConsoleButton
-                tone="primary"
-                onClick={() => {
-                  const origin =
-                    typeof window !== "undefined" ? window.location.origin : "";
-                  const bundle = [
-                    `分销后台登录地址：${origin}/reseller`,
-                    `代理账号：${createdCredentials.username}`,
-                    `Dujiao-Next 上游地址：${origin}`,
-                    `API Key：${createdCredentials.apiKey}`,
-                    `API Secret：${createdCredentials.apiSecret}`,
-                  ].join("\n");
-                  copyToClipboard("cred_bundle", bundle, "已复制完整对接凭证");
-                }}
-              >
-                <Copy className="h-4 w-4" />
-                <span>一键复制整套对接信息</span>
-              </ConsoleButton>
+              <>
+                <ConsoleButton
+                  tone="secondary"
+                  onClick={() => {
+                    const origin =
+                      typeof window !== "undefined" ? window.location.origin : "";
+                    const aiPrompt = generateDownstreamAiPrompt({
+                      scenario: "universal_json",
+                      siteOrigin: origin,
+                      apiKey: createdCredentials.apiKey,
+                      apiSecret: createdCredentials.apiSecret,
+                      embedRealSecret: false,
+                      skus: data?.skus ?? [],
+                    });
+                    const fullPack = [
+                      `【代理商控制台与接口凭证】`,
+                      `分销控制台（登录查单/充值/复制各平台 AI 提示词）：${origin}/reseller`,
+                      `代理账号：${createdCredentials.username}`,
+                      `Dujiao-Next 上游地址：${origin}`,
+                      `API Key：${createdCredentials.apiKey}`,
+                      `API Secret：${createdCredentials.apiSecret}`,
+                      ``,
+                      `--- 以下整段可直接复制粘给您的 Cursor / Claude Code / ChatGPT 自动完成对接 ---`,
+                      aiPrompt,
+                    ].join("\n");
+                    copyToClipboard(
+                      "cred_ai_pack",
+                      fullPack,
+                      "已复制「凭证 + AI 自动对接提示词」完整开户包"
+                    );
+                  }}
+                >
+                  <Copy className="h-4 w-4" />
+                  <span>复制凭证 + AI 对接提示词</span>
+                </ConsoleButton>
+                <ConsoleButton
+                  tone="primary"
+                  onClick={() => {
+                    const origin =
+                      typeof window !== "undefined" ? window.location.origin : "";
+                    const bundle = [
+                      `分销后台登录地址：${origin}/reseller`,
+                      `代理账号：${createdCredentials.username}`,
+                      `Dujiao-Next 上游地址：${origin}`,
+                      `API Key：${createdCredentials.apiKey}`,
+                      `API Secret：${createdCredentials.apiSecret}`,
+                    ].join("\n");
+                    copyToClipboard("cred_bundle", bundle, "已复制完整对接凭证");
+                  }}
+                >
+                  <Copy className="h-4 w-4" />
+                  <span>仅复制凭证</span>
+                </ConsoleButton>
+              </>
             )}
             <ConsoleButton
               tone="outline"

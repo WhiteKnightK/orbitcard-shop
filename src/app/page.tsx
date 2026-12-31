@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AssistantPanel } from "@/components/AssistantPanel";
@@ -760,12 +761,20 @@ export default function HomePage() {
         {activeTab === "assistant" && <AssistantPanel />}
       </main>
 
-      {siteContacts.length > 0 && (
-        <footer className="ios-glass-bar border-t border-[var(--v-border)]">
-          <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-xs text-[var(--v-fg-muted)] sm:px-6">
+      <footer className="ios-glass-bar border-t border-[var(--v-border)]">
+        <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-xs text-[var(--v-fg-muted)] sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="font-semibold tracking-tight text-[var(--v-fg)]">
-              售后与客服联系
+              售后与商务合作
             </span>
+            <Link
+              href="/reseller"
+              className="ios-cell inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--v-fg)] transition hover:opacity-85"
+            >
+              <span>独角数卡 / 代理货源 API 对接 →</span>
+            </Link>
+          </div>
+          {siteContacts.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               {siteContacts.map((c) => {
                 const isUrl = /^https?:\/\//i.test(c.value);
@@ -809,9 +818,9 @@ export default function HomePage() {
                 );
               })}
             </div>
-          </div>
-        </footer>
-      )}
+          )}
+        </div>
+      </footer>
 
       <SupportChatWidget
         latestOrderNo={orders[0]?.orderNo}

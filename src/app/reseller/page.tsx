@@ -58,6 +58,10 @@ import {
   WholesaleBrandLogo,
   WholesaleCategoryKey,
 } from "@/components/WholesaleBrandVisuals";
+import {
+  ResellerAiPromptCard,
+  ResellerCardStatusInspector,
+} from "@/components/ResellerAiPromptCard";
 import { SERVICE_META } from "@/lib/catalog";
 import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
 
@@ -380,11 +384,8 @@ export default function ResellerPortalPage() {
     }
   };
 
-  const handleRevealSecret = async () => {
-    if (apiSecret) {
-      setShowSecret((prev) => !prev);
-      return;
-    }
+  const ensureSecretLoaded = useCallback(async (): Promise<string | null> => {
+    if (apiSecret) return apiSecret;
     setLoadingSecret(true);
     try {
       const res = await fetch("/api/reseller/auth", {
@@ -395,12 +396,23 @@ export default function ResellerPortalPage() {
       const data = (await res.json()) as { apiSecret?: string; error?: string };
       if (!res.ok || !data.apiSecret) {
         toast.error(data.error || "读取密钥失败");
-        return;
+        return null;
       }
       setApiSecret(data.apiSecret);
-      setShowSecret(true);
+      return data.apiSecret;
     } finally {
       setLoadingSecret(false);
+    }
+  }, [apiSecret]);
+
+  const handleRevealSecret = async () => {
+    if (apiSecret) {
+      setShowSecret((prev) => !prev);
+      return;
+    }
+    const loaded = await ensureSecretLoaded();
+    if (loaded) {
+      setShowSecret(true);
     }
   };
 
@@ -1144,6 +1156,28 @@ export default function ResellerPortalPage() {
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-4 sm:p-6">
+          {account.balanceCents < 11000 && section !== "wallet" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/90 bg-gradient-to-r from-amber-50/95 via-orange-50/40 to-white px-5 py-3 text-xs">
+              <div className="flex items-center gap-2.5 text-amber-900">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-amber-100 font-bold text-amber-700">
+                  !
+                </span>
+                <span>
+                  当前可用预存余额为{" "}
+                  <strong className="font-mono">¥{account.balanceCny}</strong>
+                  ，若已绑定独角数卡自动拉货，建议保持余额充足以免买家下单触发余额不足中断。
+                </span>
+              </div>
+              <ConsoleButton
+                tone="secondary"
+                scale="xs"
+                onClick={() => setSection("wallet")}
+              >
+                <span>立即补充余额 →</span>
+              </ConsoleButton>
+            </div>
+          )}
+
           {section === "overview" && (
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -1639,6 +1673,14 @@ export default function ResellerPortalPage() {
 
           {section === "integration" && (
             <div className="space-y-6">
+              <ResellerAiPromptCard
+                siteOrigin={siteOrigin}
+                apiKey={account.apiKey}
+                apiSecret={apiSecret}
+                onEnsureSecret={ensureSecretLoaded}
+                skus={skus}
+              />
+
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                 <ConsoleCard className="lg:col-span-7">
                   <ConsoleCardHeader
@@ -2366,7 +2408,10 @@ export default function ResellerPortalPage() {
           )}
 
           {section === "orders" && (
-            <ConsoleCard>
+            <div className="space-y-6">
+              <ResellerCardStatusInspector />
+
+              <ConsoleCard>
               <ConsoleCardHeader
                 title="历史采购订单与卡密库"
                 description="包含所有 Dujiao-Next API 自动采购订单与网页批量提卡订单"
@@ -2467,6 +2512,7 @@ export default function ResellerPortalPage() {
                 </table>
               </div>
             </ConsoleCard>
+            </div>
           )}
 
           {section === "settings" && (

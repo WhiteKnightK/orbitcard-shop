@@ -8,6 +8,7 @@ import {
 import {
   getResellerOrderByNo,
   getWholesaleCatalogForReseller,
+  inspectResellerCardsStatus,
   purchaseWholesaleCards,
   verifySimpleResellerHeaders,
 } from "@/lib/reseller-store";
@@ -113,8 +114,30 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  if (action === "card_status") {
+    const rawCodes =
+      typeof body.codes === "string"
+        ? body.codes.slice(0, 16_000)
+        : Array.isArray(body.codes)
+        ? body.codes
+            .filter((x): x is string => typeof x === "string")
+            .slice(0, 50)
+        : typeof body.code === "string"
+        ? body.code.slice(0, 128)
+        : "";
+    const items = inspectResellerCardsStatus(auth.reseller.id, rawCodes);
+    return NextResponse.json({
+      ok: true,
+      items,
+    });
+  }
+
   return NextResponse.json(
-    { ok: false, error: "Unsupported action (use balance | products | purchase | order)" },
+    {
+      ok: false,
+      error:
+        "Unsupported action (use balance | products | purchase | order | card_status)",
+    },
     { status: 400 }
   );
 }

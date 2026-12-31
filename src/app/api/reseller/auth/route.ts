@@ -9,6 +9,7 @@ import {
   getResellerGlobalConfig,
   getResellerHistory,
   getWholesaleCatalogForReseller,
+  inspectResellerCardsStatus,
   registerReseller,
   RESELLER_SESSION_COOKIE,
   revealResellerApiSecret,
@@ -207,6 +208,34 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(diag, {
         headers: { "Cache-Control": "no-store" },
       });
+    }
+
+    if (action === "inspect_cards") {
+      const rl = checkRateLimit(
+        "reseller_inspect_cards",
+        String(reseller.id),
+        30,
+        60_000
+      );
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: `查询过于频繁，请 ${rl.retryAfterSec} 秒后再试` },
+          { status: 429 }
+        );
+      }
+      const rawInput =
+        typeof body.codes === "string"
+          ? body.codes.slice(0, 16_000)
+          : Array.isArray(body.codes)
+          ? body.codes
+              .filter((x): x is string => typeof x === "string")
+              .slice(0, 50)
+          : "";
+      const items = inspectResellerCardsStatus(reseller.id, rawInput);
+      return NextResponse.json(
+        { ok: true, items },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
   } catch (err) {
     return NextResponse.json(
