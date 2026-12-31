@@ -6,12 +6,15 @@ import {
   CheckCircle2,
   ClipboardPaste,
   ExternalLink,
+  KeyRound,
   Loader2,
+  Lock,
   Search,
   Sparkles,
   ToggleLeft,
   ToggleRight,
 } from "lucide-react";
+import { ActivationGuideInfo, SubscriptionOrder } from "@/types/subscription";
 
 interface AccountResult {
   email: string;
@@ -45,8 +48,14 @@ function formatMinorAmount(amount: number, currency: string): string {
   return `${(amount / 100).toFixed(2)} ${currency}`;
 }
 
-// 【功能】对接真实后端 /api/assistant 的 ChatGPT 账号检测组件（iOS 风格）
+// 【功能】仅面向已付款订单买家的自助售后状态查询与续费开关组件
 export function AssistantPanel() {
+  const [orderNoInput, setOrderNoInput] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockedOrderNo, setUnlockedOrderNo] = useState<string | null>(null);
+  const [guide, setGuide] = useState<ActivationGuideInfo | null>(null);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+
   const [sessionInput, setSessionInput] = useState("");
   const [activeSessionObj, setActiveSessionObj] = useState<Record<
     string,
@@ -60,10 +69,44 @@ export function AssistantPanel() {
   const [quote, setQuote] = useState<UpgradeQuoteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const handleUnlockByOrder = async () => {
+    const cleaned = orderNoInput.trim().toUpperCase();
+    if (!cleaned) {
+      setUnlockError("请先输入本店已付款的 OP- 开头订单号");
+      return;
+    }
+    setUnlocking(true);
+    setUnlockError(null);
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(cleaned)}`, {
+        cache: "no-store",
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        order?: SubscriptionOrder;
+        error?: string;
+      };
+      if (!res.ok || !json.order) {
+        setUnlockError(json.error || "未找到该订单号，请核对后重试");
+        return;
+      }
+      if (!json.order.activationGuide) {
+        setUnlockError("该订单尚未完成付款，请先完成订单支付后再使用自助检测");
+        return;
+      }
+      setUnlockedOrderNo(json.order.orderNo);
+      setGuide(json.order.activationGuide);
+    } catch {
+      setUnlockError("网络异常，请稍后重试");
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   const fetchUpgradeQuote = async (
     sessionObj: Record<string, unknown>,
     planCode: string
   ) => {
+    if (!unlockedOrderNo) return;
     setLoadingQuote(true);
     try {
       const res = await fetch("/api/assistant", {
@@ -71,6 +114,7 @@ export function AssistantPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "upgrade-price",
+          orderNo: unlockedOrderNo,
           session: sessionObj,
           targetPlan: planCode,
         }),
@@ -91,8 +135,9 @@ export function AssistantPanel() {
   };
 
   const handleQueryAccount = async () => {
+    if (!unlockedOrderNo) return;
     if (!sessionInput.trim()) {
-      setError("请先粘贴 ChatGPT Session JSON");
+      setError("请先粘贴检测资料 JSON");
       return;
     }
 
@@ -100,7 +145,7 @@ export function AssistantPanel() {
     try {
       parsed = JSON.parse(sessionInput) as Record<string, unknown>;
     } catch {
-      setError("请输入合法的完整 Session JSON 对象");
+      setError("请输入合法的完整 JSON 对象");
       return;
     }
 
@@ -110,14 +155,18 @@ export function AssistantPanel() {
       const res = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "session", session: parsed }),
+        body: JSON.stringify({
+          action: "session",
+          orderNo: unlockedOrderNo,
+          session: parsed,
+        }),
       });
       const json = (await res.json()) as {
         data?: AccountResult;
         error?: string;
       };
       if (!res.ok || !json.data) {
-        setError(json.error || "查询失败，请检查 Session 是否有效");
+        setError(json.error || "查询失败，请核对资料是否有效");
         return;
       }
 
@@ -133,7 +182,8 @@ export function AssistantPanel() {
   };
 
   const handleToggleAutoRenewal = async () => {
-    if (!account || !activeSessionObj || !account.accountId) return;
+    if (!account || !activeSessionObj || !account.accountId || !unlockedOrderNo)
+      return;
     setTogglingRenew(true);
     setError(null);
     try {
@@ -143,6 +193,7 @@ export function AssistantPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "auto-renewal",
+          orderNo: unlockedOrderNo,
           session: activeSessionObj,
           accountId: account.accountId,
           enabled: nextEnabled,
@@ -163,13 +214,14 @@ export function AssistantPanel() {
   };
 
   const handleOpenBillingPortal = async () => {
-    if (!activeSessionObj) return;
+    if (!activeSessionObj || !unlockedOrderNo) return;
     setError(null);
     const res = await fetch("/api/assistant", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "billing-portal",
+        orderNo: unlockedOrderNo,
         session: activeSessionObj,
       }),
     });
@@ -193,76 +245,136 @@ export function AssistantPanel() {
           </div>
           <div>
             <h2 className="text-xl font-bold tracking-tight text-[var(--v-fg)]">
-              ChatGPT 账号状态检测
+              已购订单售后状态检测
             </h2>
             <p className="mt-0.5 text-xs text-[var(--v-fg-muted)]">
-              实时查询当前会员档位、到期时间、开关自动续费与打开官方账单中心（凭据不落盘）
+              验证本店已付款订单号后，可自助查询当前订阅到期时间、管理自动续费与查看升级差价
             </p>
           </div>
         </div>
 
-        <div className="mt-2">
-          <div className="mb-2 flex items-center justify-between">
-            <label className="text-xs font-semibold text-[var(--v-fg)]">
-              粘贴 ChatGPT Session JSON
-            </label>
-            <div className="flex items-center gap-1.5">
-              <a
-                href="https://chatgpt.com/api/auth/session"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="v-badge-sage inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-              >
-                <ExternalLink className="h-3 w-3" />
-                <span>一键跳转获取</span>
-              </a>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const text = await navigator.clipboard.readText();
-                    if (text) setSessionInput(text);
-                  } catch {
-                    setError("无法读取剪贴板，请手动粘贴");
-                  }
-                }}
-                className="v-surface-muted inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--v-fg)]"
-              >
-                <ClipboardPaste className="h-3 w-3" />
-                <span>粘贴</span>
-              </button>
+        {!unlockedOrderNo ? (
+          <div className="mt-3 space-y-4">
+            <div className="v-surface-subtle rounded-2xl p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--v-fg)]">
+                <Lock className="h-3.5 w-3.5 text-[var(--v-accent)]" />
+                <span>请输入本店已付款订单号（OP- 开头）解锁售后检测</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <div className="relative flex-1">
+                  <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--v-fg-faint)]" />
+                  <input
+                    type="text"
+                    value={orderNoInput}
+                    onChange={(e) => setOrderNoInput(e.target.value.toUpperCase())}
+                    placeholder="OP-XXXXXX-XXXXXXXXXXXX"
+                    className="v-surface-muted w-full rounded-xl py-2.5 pr-3 pl-10 font-mono text-xs text-[var(--v-fg)] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={unlocking}
+                  onClick={() => void handleUnlockByOrder()}
+                  className="v-pill-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold disabled:opacity-60"
+                >
+                  {unlocking ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>验证已购订单</span>
+                </button>
+              </div>
+              {unlockError && (
+                <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{unlockError}</span>
+                </div>
+              )}
             </div>
           </div>
-
-          <textarea
-            rows={5}
-            value={sessionInput}
-            onChange={(e) => setSessionInput(e.target.value)}
-            placeholder='{"user":{"email":"you@example.com"},"accessToken":"..."}'
-            className="v-surface-subtle w-full rounded-2xl p-3.5 font-mono text-xs text-[var(--v-fg)] placeholder:text-[var(--v-fg-faint)] focus:border-[var(--v-border-strong)] focus:outline-none"
-          />
-
-          {error && (
-            <div className="mt-2 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>{error}</span>
+        ) : (
+          <div className="mt-2">
+            <div className="mb-3 flex items-center justify-between rounded-xl bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700">
+              <span>已验证订单：{unlockedOrderNo}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setUnlockedOrderNo(null);
+                  setGuide(null);
+                  setAccount(null);
+                  setActiveSessionObj(null);
+                }}
+                className="font-semibold underline"
+              >
+                切换订单
+              </button>
             </div>
-          )}
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void handleQueryAccount()}
-            className="v-pill-primary mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold disabled:opacity-60"
-          >
-            {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Search className="h-3.5 w-3.5" />
+            <div className="mb-2 flex items-center justify-between">
+              <label className="text-xs font-semibold text-[var(--v-fg)]">
+                粘贴 {guide?.credentialTitle || "自助检测资料"}
+              </label>
+              <div className="flex items-center gap-1.5">
+                {guide?.quickLinkUrl && (
+                  <a
+                    href={guide.quickLinkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="v-badge-sage inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>{guide.quickLinkLabel || "一键跳转获取"}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const text = await navigator.clipboard.readText();
+                      if (text) setSessionInput(text);
+                    } catch {
+                      setError("无法读取剪贴板，请手动粘贴");
+                    }
+                  }}
+                  className="v-surface-muted inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--v-fg)]"
+                >
+                  <ClipboardPaste className="h-3 w-3" />
+                  <span>粘贴</span>
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              rows={5}
+              value={sessionInput}
+              onChange={(e) => setSessionInput(e.target.value)}
+              placeholder={guide?.credentialPlaceholder || "粘贴完整 JSON 文本"}
+              className="v-surface-subtle w-full rounded-2xl p-3.5 font-mono text-xs text-[var(--v-fg)] placeholder:text-[var(--v-fg-faint)] focus:border-[var(--v-border-strong)] focus:outline-none"
+            />
+
+            {error && (
+              <div className="mt-2 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{error}</span>
+              </div>
             )}
-            <span>查询账号状态与升级差价</span>
-          </button>
-        </div>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleQueryAccount()}
+              className="v-pill-primary mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold disabled:opacity-60"
+            >
+              {loading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Search className="h-3.5 w-3.5" />
+              )}
+              <span>查询订阅状态与升级差价</span>
+            </button>
+          </div>
+        )}
       </section>
 
       <aside className="ios-card rounded-[28px] p-5 sm:p-7 lg:col-span-5">
@@ -280,14 +392,14 @@ export function AssistantPanel() {
               }}
               className="text-xs text-[var(--v-fg-muted)] hover:text-[var(--v-fg)]"
             >
-              清除凭据
+              清除结果
             </button>
           )}
         </div>
 
         {!account ? (
           <div className="v-surface-subtle mt-6 rounded-2xl border-dashed px-4 py-10 text-center text-xs text-[var(--v-fg-muted)]">
-            在左侧粘贴 Session JSON 后点击查询，将实时展示套餐档位、到期时间、自动续费开关及升级补差价。
+            验证本店已付款订单号并提交查询后，将实时展示套餐档位、到期时间、自动续费状态及升级补差价。
           </div>
         ) : (
           <div className="mt-4 space-y-4">

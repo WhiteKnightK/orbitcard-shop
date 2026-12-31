@@ -1,70 +1,43 @@
 import {
+  ActivationGuideInfo,
   PlanItem,
   ServiceCode,
   SubscriptionOrder,
 } from "@/types/subscription";
 
-export const GOOGLE_EXTENSION_DOWNLOAD_URL =
-  "https://file.orbitcard.cc/extensions/google-cookie.zip";
-
-export const SERVICE_META: Record<
-  ServiceCode,
-  {
-    label: string;
-    credentialTitle: string;
-    credentialBarLabel: string;
-    credentialPlaceholder: string;
-    guideTitle: string;
-    guideSteps: string[];
-    supportsJsonFormat: boolean;
-    showExtensionDownload?: boolean;
-    quickLinkUrl?: string;
-    quickLinkLabel?: string;
-  }
-> = {
+export const SERVICE_META: Record<ServiceCode, ActivationGuideInfo> = {
   chatgpt: {
     label: "ChatGPT",
-    credentialTitle: "目标账号 Session JSON",
-    credentialBarLabel: "Session JSON",
-    credentialPlaceholder: "粘贴目标账号授权资料 JSON（包含 user / accessToken 等字段）",
-    guideTitle: "如何获取 Session JSON？",
+    credentialTitle: "自助开通核销资料",
+    credentialBarLabel: "自助开通资料",
+    credentialPlaceholder: "完成订单付款或验证有效兑换码后自动加载专属指引",
+    guideTitle: "自助开通说明",
     guideSteps: [
-      "在浏览器登录目标 ChatGPT 账号（chatgpt.com）。",
-      "在当前浏览器新标签页访问 https://chatgpt.com/api/auth/session。",
-      "全选并复制页面返回的完整 JSON 文本，粘贴到上方输入框即可。",
+      "请先完成当前订单扫码支付，或输入有效兑换码完成核验，系统将自动解锁专属自助开通步骤。",
     ],
     supportsJsonFormat: true,
-    quickLinkUrl: "https://chatgpt.com/api/auth/session",
-    quickLinkLabel: "一键跳转获取",
   },
   grok: {
     label: "Grok",
-    credentialTitle: "目标账号凭据",
-    credentialBarLabel: "Session JSON",
-    credentialPlaceholder: "粘贴 Grok sso / sso-rw Cookie 或凭据 JSON",
-    guideTitle: "如何获取 Grok 凭据？",
+    credentialTitle: "自助开通核销资料",
+    credentialBarLabel: "自助开通资料",
+    credentialPlaceholder: "完成订单付款或验证有效兑换码后自动加载专属指引",
+    guideTitle: "自助开通说明",
     guideSteps: [
-      "在浏览器登录目标 Grok 账号（grok.com），并确保停留在 grok.com 标签页内。",
-      "Windows 按 F12，Mac 在页面空白处双指点右键 → 选择「检查」（或按 ⌥+⌘+I），顶部点击 Application（应用）→ 左侧 Cookies → https://grok.com。",
-      "在右侧列表找到名称为 sso 的那一行，双击复制其 Value（值）粘贴到输入框即可。",
+      "请先完成当前订单扫码支付，或输入有效兑换码完成核验，系统将自动解锁专属自助开通步骤。",
     ],
     supportsJsonFormat: false,
-    quickLinkUrl: "https://grok.com",
-    quickLinkLabel: "打开 Grok",
   },
   "google-one": {
     label: "Google One",
-    credentialTitle: "目标账号 Google Cookie JSON",
-    credentialBarLabel: "Google Cookie JSON",
-    credentialPlaceholder: "粘贴浏览器扩展导出的完整 Google Cookie JSON（含 email 与 cookies）",
-    guideTitle: "如何获取 Google Cookie JSON？",
+    credentialTitle: "自助开通核销资料",
+    credentialBarLabel: "自助开通资料",
+    credentialPlaceholder: "完成订单付款或验证有效兑换码后自动加载专属指引",
+    guideTitle: "自助开通说明",
     guideSteps: [
-      "点击上方「下载扩展程序」获取官方导出插件（google-cookie.zip）并解压安装。",
-      "在浏览器登录需要开通会员的 Google 账号。",
-      "点击扩展图标一键导出完整 JSON（含 email 与 6 项核心 Cookie），粘贴到上方。",
+      "请先完成当前订单扫码支付，或输入有效兑换码完成核验，系统将自动解锁专属自助开通步骤。",
     ],
     supportsJsonFormat: true,
-    showExtensionDownload: true,
   },
 };
 
@@ -301,7 +274,7 @@ export const INITIAL_ORDERS: SubscriptionOrder[] = [
     subscriptionSucceeded: false,
     subscriptionCancelled: null,
     targetEmail: "demo.user@gmail.com",
-    failureMessage: "Google Cookie 核心字段已过期，请联系客服退款或重新提交凭证",
+    failureMessage: "提交的核销资料已过期，请联系客服退款或重新提交",
     createdAt: "2026-12-21 18:02:19",
     updatedAt: "2026-12-21 18:03:01",
   },

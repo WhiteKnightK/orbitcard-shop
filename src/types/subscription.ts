@@ -4,6 +4,20 @@ export type PlanCategory = "subscription" | "credits";
 
 export type NavTab = "subscribe" | "orders" | "assistant";
 
+export interface ActivationGuideInfo {
+  label: string;
+  credentialTitle: string;
+  credentialBarLabel: string;
+  credentialPlaceholder: string;
+  guideTitle: string;
+  guideSteps: string[];
+  supportsJsonFormat: boolean;
+  showExtensionDownload?: boolean;
+  extensionDownloadUrl?: string;
+  quickLinkUrl?: string;
+  quickLinkLabel?: string;
+}
+
 export interface RegionOption {
   code: string;
   label: string;
@@ -85,6 +99,7 @@ export interface SubscriptionOrder {
   failureMessage?: string;
   cryptoPaidUsd?: string;
   cryptoOverpaidUsd?: string;
+  activationGuide?: ActivationGuideInfo;
   createdAt: string;
   updatedAt: string;
 }

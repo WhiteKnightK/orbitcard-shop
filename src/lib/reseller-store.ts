@@ -1028,7 +1028,7 @@ export function formatDujiaoUpstreamProduct(
     },
     content: {
       "zh-CN":
-        "下单后自动发放一次性充值卡密与无痕自助核销地址，买家打开核销地址粘贴 Session/Cookie 即可 30 秒自动直充到账。",
+        "下单后自动发放一次性充值卡密与无痕自助核销地址，买家打开核销地址验证卡密后按页面指引提交即可 30 秒自动直充到账。",
       "en-US":
         "Automatically delivers a one-time redeem code and neutral self-service activation link upon payment.",
     },

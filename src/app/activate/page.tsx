@@ -33,11 +33,12 @@ import {
 } from "lucide-react";
 import { SupportChatWidget } from "@/components/SupportChatWidget";
 import { UiThemePreset } from "@/components/TopNav";
+import { SERVICE_META } from "@/lib/catalog";
 import {
-  GOOGLE_EXTENSION_DOWNLOAD_URL,
-  SERVICE_META,
-} from "@/lib/catalog";
-import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
+  ActivationGuideInfo,
+  ServiceCode,
+  SubscriptionOrder,
+} from "@/types/subscription";
 
 const LOCAL_ORDERS_KEY = "orbitpay.my_order_nos";
 const LOCAL_ORDER_CLAIMS_KEY = "orbitpay.order_claims";
@@ -65,6 +66,7 @@ interface VerifiedRedeemInfo {
   paymentRegion: string;
   seatQuantity?: number;
   priceCny: number;
+  activationGuide?: ActivationGuideInfo;
 }
 
 interface CredentialCheckState {
@@ -139,26 +141,27 @@ function saveOrderClaimLocally(orderNo: string, claimToken?: string) {
   } catch {}
 }
 
-// 【功能】在浏览器本地预检用户粘贴的 Session / Cookie 格式并提取账号提示
+// 【功能】在浏览器本地预检用户粘贴的开通资料基础语法格式并提取目标邮箱提示
 function inspectCredentialLocally(
   serviceCode: ServiceCode,
   rawText: string
 ): CredentialCheckState {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    return { status: "empty", label: "等待粘贴凭证内容" };
+    return { status: "empty", label: "等待粘贴开通资料内容" };
   }
 
-  if (serviceCode === "chatgpt") {
+  if (serviceCode === "chatgpt" || serviceCode === "google-one") {
     try {
       const parsed = JSON.parse(trimmed) as Record<string, unknown>;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return { status: "error", label: "JSON 结构不正确，请全选复制完整内容" };
       }
-      if (Object.keys(parsed).length === 0) {
+      const keys = Object.keys(parsed);
+      if (keys.length === 0) {
         return {
           status: "error",
-          label: "检测到空对象 {}：请先在浏览器登录 chatgpt.com 后再刷新获取页",
+          label: "检测到空对象 {}：请先在浏览器登录目标账号后再刷新获取页",
         };
       }
       const userObj =
@@ -171,20 +174,18 @@ function inspectCredentialLocally(
           : typeof parsed.email === "string"
           ? parsed.email
           : "";
-      const hasToken =
-        typeof parsed.accessToken === "string" && parsed.accessToken.length > 16;
-      if (hasToken && email) {
+      if (keys.length >= 2 && email) {
         return {
           status: "valid",
           label: `格式校验通过 · 已识别账号 ${email}`,
         };
       }
-      if (hasToken) {
-        return { status: "valid", label: "Session JSON 格式校验通过" };
+      if (keys.length >= 2) {
+        return { status: "valid", label: "JSON 格式校验通过" };
       }
       return {
         status: "warn",
-        label: "未检测到 accessToken，请确认已登录 ChatGPT 并复制完整内容",
+        label: "字段不完整，请确认已在浏览器登录目标账号并全选复制完整内容",
       };
     } catch {
       return {
@@ -194,30 +195,8 @@ function inspectCredentialLocally(
     }
   }
 
-  if (serviceCode === "google-one") {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      if (!parsed || typeof parsed !== "object") {
-        return { status: "error", label: "Google Cookie JSON 格式无效" };
-      }
-      const email = typeof parsed.email === "string" ? parsed.email : "";
-      if (email) {
-        return {
-          status: "valid",
-          label: `格式校验通过 · 已识别 Google 账号 ${email}`,
-        };
-      }
-      return { status: "valid", label: "JSON 格式校验通过" };
-    } catch {
-      return {
-        status: "error",
-        label: "不是完整的 JSON，请使用官方扩展一键导出后直接粘贴",
-      };
-    }
-  }
-
   if (trimmed.length < 16) {
-    return { status: "warn", label: "凭据长度偏短，请确认已复制完整 sso 凭据" };
+    return { status: "warn", label: "资料长度偏短，请确认已复制完整内容" };
   }
   return { status: "valid", label: `已就绪（共 ${trimmed.length} 字符）` };
 }
@@ -461,7 +440,10 @@ function ActivateWorkspaceInner() {
       ? verifiedCode?.serviceCode ?? "chatgpt"
       : order?.serviceCode ?? "chatgpt";
 
-  const activeMeta = SERVICE_META[activeServiceCode];
+  const activeMeta =
+    (workspaceMode === "redeem"
+      ? verifiedCode?.activationGuide
+      : order?.activationGuide) ?? SERVICE_META[activeServiceCode];
 
   const credentialInspection = useMemo(
     () => inspectCredentialLocally(activeServiceCode, credentialText),
@@ -611,7 +593,7 @@ function ActivateWorkspaceInner() {
       if (!info) return;
     }
     const raw = credentialText.trim();
-    const meta = SERVICE_META[info.serviceCode];
+    const meta = info.activationGuide ?? SERVICE_META[info.serviceCode];
     if (!raw) {
       setFeedback({
         type: "error",
@@ -1119,17 +1101,18 @@ function ActivateWorkspaceInner() {
                     </div>
                   )}
 
-                  {activeMeta.showExtensionDownload && (
-                    <a
-                      href={GOOGLE_EXTENSION_DOWNLOAD_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="v-pill-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold sm:text-sm"
-                    >
-                      <Download className="h-4 w-4" />
-                      <span>下载 Google Cookie 一键导出浏览器扩展 (.zip)</span>
-                    </a>
-                  )}
+                  {activeMeta.showExtensionDownload &&
+                    activeMeta.extensionDownloadUrl && (
+                      <a
+                        href={activeMeta.extensionDownloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="v-pill-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold sm:text-sm"
+                      >
+                        <Download className="h-4 w-4" />
+                        <span>下载官方一键导出浏览器扩展 (.zip)</span>
+                      </a>
+                    )}
                 </div>
 
                 <ol className="mt-4 space-y-2.5">

@@ -20,8 +20,12 @@ import {
   getRegionDisplayMeta,
   WholesaleBrandLogo,
 } from "@/components/WholesaleBrandVisuals";
-import { GOOGLE_EXTENSION_DOWNLOAD_URL, SERVICE_META } from "@/lib/catalog";
-import { ServiceCode, SubscriptionOrder } from "@/types/subscription";
+import { SERVICE_META } from "@/lib/catalog";
+import {
+  ActivationGuideInfo,
+  ServiceCode,
+  SubscriptionOrder,
+} from "@/types/subscription";
 
 interface VerifiedCardInfo {
   code: string;
@@ -29,6 +33,7 @@ interface VerifiedCardInfo {
   planType: string;
   planName: string;
   paymentRegion: string;
+  activationGuide?: ActivationGuideInfo;
 }
 
 // 【功能】无痕白标卡密自助核销主体组件（隐藏所有上游店名、零售报价与外链，专供下游分销商终端买家使用）
@@ -161,7 +166,7 @@ function WhiteLabelRedeemBody() {
   };
 
   const serviceCode = cardInfo?.serviceCode ?? "chatgpt";
-  const svcMeta = SERVICE_META[serviceCode];
+  const svcMeta = cardInfo?.activationGuide ?? SERVICE_META[serviceCode];
 
   return (
     <div className="min-h-screen bg-[#f5f6f8] px-4 py-10 text-[#111827]">
@@ -253,82 +258,43 @@ function WhiteLabelRedeemBody() {
                   <div className="rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-4">
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-xs font-bold text-[#111827]">
-                        第二步 · 获取目标账号一次性凭证
+                        第二步 · {svcMeta.guideTitle}
                       </span>
-                      {serviceCode === "chatgpt" && (
+                      {svcMeta.quickLinkUrl && (
                         <a
-                          href="https://chatgpt.com/api/auth/session"
+                          href={svcMeta.quickLinkUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 rounded-full bg-[#0071e3] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
                         >
-                          <span>打开 Session 获取页</span>
+                          <span>{svcMeta.quickLinkLabel || "打开获取页"}</span>
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       )}
-                      {serviceCode === "google-one" && (
-                        <a
-                          href={GOOGLE_EXTENSION_DOWNLOAD_URL}
-                          download
-                          className="inline-flex items-center gap-1 rounded-full bg-[#0071e3] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
-                        >
-                          <Download className="h-3 w-3" />
-                          <span>下载导出扩展</span>
-                        </a>
-                      )}
-                      {serviceCode === "grok" && (
-                        <a
-                          href="https://grok.com"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-full bg-[#0071e3] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
-                        >
-                          <span>打开 Grok 官网</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
+                      {svcMeta.showExtensionDownload &&
+                        svcMeta.extensionDownloadUrl && (
+                          <a
+                            href={svcMeta.extensionDownloadUrl}
+                            download
+                            className="inline-flex items-center gap-1 rounded-full bg-[#0071e3] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>下载导出扩展</span>
+                          </a>
+                        )}
                     </div>
 
-                    {serviceCode === "chatgpt" && (
-                      <ol className="list-decimal space-y-1 pl-4 text-xs text-[#4b5563]">
-                        <li>先在电脑浏览器登录需要充值的 chatgpt.com 账号。</li>
-                        <li>
-                          点击右上角蓝色按钮打开{" "}
-                          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                            chatgpt.com/api/auth/session
-                          </code>
-                          。
-                        </li>
-                        <li>
-                          将页面显示的整段{" "}
-                          <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px]">
-                            {"{...}"}
-                          </code>{" "}
-                          JSON 全选复制并粘贴到下方输入框。
-                        </li>
-                      </ol>
-                    )}
-
-                    {serviceCode === "grok" && (
-                      <ol className="list-decimal space-y-1 pl-4 text-xs text-[#4b5563]">
-                        <li>在电脑浏览器登录从未开过会员的干净 grok.com 账号。</li>
-                        <li>按 F12 → Application → Cookies → https://grok.com。</li>
-                        <li>复制 sso / sso-rw 字段或导出的 Cookie JSON 粘贴到下方。</li>
-                      </ol>
-                    )}
-
-                    {serviceCode === "google-one" && (
-                      <ol className="list-decimal space-y-1 pl-4 text-xs text-[#4b5563]">
-                        <li>下载右上角浏览器扩展压缩包并解压加载到 Chrome / Edge。</li>
-                        <li>登录 Google 账号后点击扩展一键导出完整 Cookie JSON 粘贴到下方。</li>
-                      </ol>
-                    )}
+                    <ol className="list-decimal space-y-1 pl-4 text-xs text-[#4b5563]">
+                      {svcMeta.guideSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ol>
                   </div>
 
                   <div>
                     <div className="mb-1.5 flex items-center justify-between">
                       <label className="text-xs font-semibold text-[#374151]">
-                        第三步 · 粘贴充值凭证并立即激活
+                        第三步 · 粘贴 {svcMeta.credentialTitle} 并立即激活
                       </label>
                       <button
                         type="button"
@@ -343,11 +309,7 @@ function WhiteLabelRedeemBody() {
                       rows={6}
                       value={credentialText}
                       onChange={(e) => setCredentialText(e.target.value)}
-                      placeholder={
-                        serviceCode === "chatgpt"
-                          ? '粘贴 {"user":{...},"accessToken":"..."} 完整 JSON'
-                          : "粘贴目标账号一次性充值凭证 JSON / Cookie"
-                      }
+                      placeholder={svcMeta.credentialPlaceholder}
                       className="w-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] p-3.5 font-mono text-xs text-[#111827] outline-none focus:border-[#0071e3] focus:bg-white"
                     />
                   </div>

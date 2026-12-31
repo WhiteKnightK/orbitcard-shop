@@ -25,11 +25,9 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
+import { SERVICE_META } from "@/lib/catalog";
 import {
-  GOOGLE_EXTENSION_DOWNLOAD_URL,
-  SERVICE_META,
-} from "@/lib/catalog";
-import {
+  ActivationGuideInfo,
   PlanItem,
   RegionOption,
   ServiceCode,
@@ -57,6 +55,7 @@ interface VerifiedRedeemInfo {
   paymentRegion: string;
   seatQuantity?: number;
   priceCny: number;
+  activationGuide?: ActivationGuideInfo;
 }
 
 interface SubscribeWorkbenchProps {
@@ -887,7 +886,7 @@ export function SubscribeWorkbench({
       if (!info) return;
     }
     const rawCred = credentialInput.trim();
-    const meta = SERVICE_META[info.serviceCode];
+    const meta = info.activationGuide ?? SERVICE_META[info.serviceCode];
     if (!rawCred) {
       setFeedback({
         type: "error",
@@ -926,7 +925,8 @@ export function SubscribeWorkbench({
   const handleActivateSubmit = async () => {
     if (!activeOrder) return;
     const raw = activateCredential.trim();
-    const orderMeta = SERVICE_META[activeOrder.serviceCode];
+    const orderMeta =
+      activeOrder.activationGuide ?? SERVICE_META[activeOrder.serviceCode];
     if (!raw) {
       setActivateFeedback({
         type: "error",
@@ -979,7 +979,9 @@ export function SubscribeWorkbench({
     }
   };
 
-  const redeemMeta = SERVICE_META[verifiedCode?.serviceCode ?? "chatgpt"];
+  const redeemMeta =
+    verifiedCode?.activationGuide ??
+    SERVICE_META[verifiedCode?.serviceCode ?? "chatgpt"];
 
   return (
     <div className="mx-auto max-w-[1160px] space-y-8">
@@ -1608,17 +1610,18 @@ export function SubscribeWorkbench({
                         <span>{redeemMeta.quickLinkLabel || "一键获取"}</span>
                       </a>
                     )}
-                    {redeemMeta.showExtensionDownload && (
-                      <a
-                        href={GOOGLE_EXTENSION_DOWNLOAD_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="v-badge-sage inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                      >
-                        <Download className="h-3 w-3" />
-                        <span>下载扩展</span>
-                      </a>
-                    )}
+                    {redeemMeta.showExtensionDownload &&
+                      redeemMeta.extensionDownloadUrl && (
+                        <a
+                          href={redeemMeta.extensionDownloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="v-badge-sage inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>下载扩展</span>
+                        </a>
+                      )}
                     <button
                       type="button"
                       onClick={async () => {
@@ -2094,7 +2097,9 @@ export function SubscribeWorkbench({
                 activeOrder.paymentMethod === "direct" &&
                 activeOrder.subscriptionSucceeded !== true)) &&
               (() => {
-                const orderMeta = SERVICE_META[activeOrder.serviceCode];
+                const orderMeta =
+                  activeOrder.activationGuide ??
+                  SERVICE_META[activeOrder.serviceCode];
                 const isRetry = activeOrder.status === "failed";
                 return (
                   <div className="mt-4 space-y-3.5">
@@ -2168,17 +2173,18 @@ export function SubscribeWorkbench({
                               </button>
                             </>
                           )}
-                          {orderMeta.showExtensionDownload && (
-                            <a
-                              href={GOOGLE_EXTENSION_DOWNLOAD_URL}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="v-badge-sage inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                            >
-                              <Download className="h-3 w-3" />
-                              <span>下载扩展</span>
-                            </a>
-                          )}
+                          {orderMeta.showExtensionDownload &&
+                            orderMeta.extensionDownloadUrl && (
+                              <a
+                                href={orderMeta.extensionDownloadUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="v-badge-sage inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>下载扩展</span>
+                              </a>
+                            )}
                         </div>
                       </div>
                       <ol className="mt-2 space-y-1 text-[11px] text-[var(--ios-fg-secondary)]">

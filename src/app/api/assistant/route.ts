@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isOrderEligibleForActivationGuide } from "@/lib/activation-guide";
+import { isAdminRequest } from "@/lib/admin-auth";
 import { callGptAssistant, isOrbitcardConfigured } from "@/lib/orbitcard";
+import { getStoredOrder } from "@/lib/order-store";
 import {
   checkRateLimit,
   getClientIp,
@@ -47,11 +50,32 @@ export async function POST(request: NextRequest) {
 
     const body = rawBody as {
       action?: AssistantAction;
+      orderNo?: string;
       session?: Record<string, unknown>;
       targetPlan?: string;
       accountId?: string;
       enabled?: boolean;
     };
+
+    const isAdmin = isAdminRequest(request);
+    if (!isAdmin) {
+      const orderNo =
+        typeof body.orderNo === "string" ? body.orderNo.trim() : "";
+      const paidOrder =
+        /^OP-[A-Z0-9-]{6,40}$/i.test(orderNo) ? getStoredOrder(orderNo) : null;
+      if (
+        !paidOrder ||
+        !isOrderEligibleForActivationGuide(paidOrder.status)
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "A verified paid order number is required to access post-purchase diagnostics",
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     const action = body.action;
     if (typeof action !== "string" || !VALID_ACTIONS.has(action)) {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getServerActivationGuide } from "@/lib/activation-guide";
 import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import {
   checkRateLimit,
@@ -89,6 +90,7 @@ export async function POST(request: NextRequest) {
         seatQuantity: record.seatQuantity,
         priceCny: record.priceCny,
         status: record.status,
+        activationGuide: getServerActivationGuide(record.serviceCode),
       },
     });
   } catch {

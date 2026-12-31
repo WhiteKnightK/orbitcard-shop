@@ -1,4 +1,8 @@
 import crypto from "crypto";
+import {
+  getServerActivationGuide,
+  isOrderEligibleForActivationGuide,
+} from "@/lib/activation-guide";
 import { formatLocalTime, getDb, getInternalHmacSecret } from "@/lib/db";
 import { getEffectiveFxRate } from "@/lib/pricing-store";
 import {
@@ -602,6 +606,9 @@ export function toPublicOrder(
     failureMessage: order.failureMessage,
     cryptoPaidUsd: order.cryptoPaidUsd,
     cryptoOverpaidUsd: order.cryptoOverpaidUsd,
+    activationGuide: isOrderEligibleForActivationGuide(order.status)
+      ? getServerActivationGuide(order.serviceCode)
+      : undefined,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };
