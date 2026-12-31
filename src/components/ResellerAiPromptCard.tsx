@@ -80,7 +80,7 @@ type PromptScenario =
 // 【功能】生成供下游 AI 编码助手直接读取的实时 SKU 映射 Markdown 简表
 function buildSkuMarkdownTable(skus: PromptSkuInput[]): string {
   if (skus.length === 0) {
-    return "| 10001 | ChatGPT Plus (月付) | PH | ¥106.31 | ¥108.00 |";
+    return "| 10001 | ChatGPT Plus (月付) | PH | ¥104.00 | ¥108.00 |";
   }
   const header = [
     "| sku_id (整数) | 品牌与套餐名称 | 区服代码 | 拿货批发价 (CNY) | 官方零售参考价 (CNY) |",
@@ -157,7 +157,7 @@ export function generateDownstreamAiPrompt(params: {
   "order_id": 12,
   "order_no": "WS-839201-A1B2C3D4E5",
   "downstream_order_no": "我方系统唯一订单号",
-  "amount": "106.31",
+  "amount": "104.00",
   "currency": "CNY",
   "cards": ["OC-GPT-PH-XXXX-XXXX-XXXX-XXXX"],
   "payload": "卡密：OC-GPT-PH-XXXX-XXXX-XXXX-XXXX ｜ 自助充值地址：${origin}/redeem?code=OC-GPT-PH-XXXX-XXXX-XXXX-XXXX",

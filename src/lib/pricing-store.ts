@@ -187,13 +187,14 @@ const singlePlanRegCache = new Map<
   { fetchedAt: number; supported: Set<string>; refUsdByRegion: Record<string, number> }
 >();
 
-// 【功能】校验单价是否覆盖上游实时美元成本 + 服务费 + 支付通道费（防倒挂亏本硬熔断）
+// 【功能】校验单价是否覆盖上游实时美元成本 + 服务费（区分直客支付网关费率与分销预存钱包防亏本底线）
 export async function verifyPriceCoversUpstreamCost(params: {
   serviceCode: string;
   planType: string;
   paymentRegion: string;
   unitPriceCny: number;
   fallbackRefUsd?: number;
+  isWholesaleWallet?: boolean;
 }): Promise<{
   ok: boolean;
   liveRefUsd: number;
@@ -264,7 +265,10 @@ export async function verifyPriceCoversUpstreamCost(params: {
   }
 
   const totalCostUsd = liveRefUsd + serviceFeeUsdt;
-  const minSafePriceCny = Number((totalCostUsd * fxRate * 1.015).toFixed(2));
+  const rawBaseCostCny = totalCostUsd * fxRate;
+  const minSafePriceCny = params.isWholesaleWallet
+    ? Number((rawBaseCostCny + 0.5).toFixed(2))
+    : Number((rawBaseCostCny * 1.012).toFixed(2));
 
   if (totalCostUsd > 0 && params.unitPriceCny + 0.01 < minSafePriceCny) {
     return {

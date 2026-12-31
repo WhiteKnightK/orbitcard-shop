@@ -382,7 +382,7 @@ export function getResellerGlobalConfig(): ResellerGlobalConfig {
     minProfitFloorCny:
       Number.isFinite(floor) && floor >= 0 && floor <= 200
         ? Number(floor.toFixed(2))
-        : 2,
+        : 1.5,
     wholesaleSkuOverrides: overrides,
   };
 }
@@ -902,12 +902,12 @@ export function getWholesaleCatalogForReseller(discountPercent: number): {
       const retailCny = Number(region.priceCny.toFixed(2));
       const refUsd = region.refUsd ?? 0;
       const estimatedCostCny =
-        refUsd > 0
-          ? Number(((refUsd + svcFee) * fxRate * 1.015).toFixed(2))
-          : 0;
-      const costFloor =
+        refUsd > 0 ? Number(((refUsd + svcFee) * fxRate).toFixed(2)) : 0;
+      const hardAntiLossFloor =
+        estimatedCostCny > 0 ? Number((estimatedCostCny + 0.5).toFixed(2)) : 0;
+      const autoDiscountFloor =
         estimatedCostCny > 0
-          ? estimatedCostCny + globalCfg.minProfitFloorCny
+          ? Number((estimatedCostCny + globalCfg.minProfitFloorCny).toFixed(2))
           : 0;
 
       const explicitOverride = globalCfg.wholesaleSkuOverrides[String(skuId)];
@@ -918,11 +918,13 @@ export function getWholesaleCatalogForReseller(discountPercent: number): {
             ? discountPercent / Math.max(1, globalCfg.defaultDiscountPercent)
             : 1;
         wholesaleCny = Number(
-          Math.max(explicitOverride * vipRatio, costFloor, estimatedCostCny).toFixed(2)
+          Math.max(explicitOverride * vipRatio, hardAntiLossFloor).toFixed(2)
         );
       } else {
         const discounted = retailCny * safeDiscount;
-        wholesaleCny = Number(Math.max(discounted, costFloor).toFixed(2));
+        wholesaleCny = Number(
+          Math.max(discounted, autoDiscountFloor, hardAntiLossFloor).toFixed(2)
+        );
       }
 
       const estimatedProfitCny = Number(
@@ -1551,6 +1553,7 @@ export async function purchaseWholesaleCards(input: {
     paymentRegion: sku.regionCode,
     unitPriceCny: sku.wholesalePriceCny,
     fallbackRefUsd: localRegion?.refUsd,
+    isWholesaleWallet: true,
   });
   if (!costGuard.ok) {
     return {
