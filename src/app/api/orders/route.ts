@@ -18,6 +18,7 @@ import {
   getClientIp,
   parseJsonObject,
 } from "@/lib/rate-limit";
+import { validateAndParseActivationCredential } from "@/lib/redeem-service";
 import { ServiceCode } from "@/types/subscription";
 
 // 【功能】查询订单列表（仅允许精确订单号查询，带频率限制，禁止全量枚举泄露他人订单）
@@ -127,49 +128,21 @@ export async function POST(request: NextRequest) {
     const hasCredential =
       body.sessionJson !== undefined &&
       body.sessionJson !== null &&
-      ((typeof body.sessionJson === "string" &&
-        body.sessionJson.trim() !== "") ||
-        (typeof body.sessionJson === "object" &&
-          !Array.isArray(body.sessionJson)));
+      !(typeof body.sessionJson === "string" && body.sessionJson.trim() === "");
 
     if (hasCredential) {
-      if (
-        typeof body.sessionJson === "string" &&
-        body.sessionJson.length > 524_288
-      ) {
+      const credCheck = validateAndParseActivationCredential(
+        serviceCode,
+        body.sessionJson
+      );
+      if (!credCheck.ok) {
         return NextResponse.json(
-          { error: "Credential payload too large" },
-          { status: 400 }
+          { error: credCheck.error },
+          { status: credCheck.httpStatus }
         );
       }
-      parsedCredential = body.sessionJson as
-        | string
-        | Record<string, unknown>;
-      if (serviceCode === "chatgpt" || serviceCode === "google-one") {
-        if (typeof body.sessionJson === "string") {
-          try {
-            parsedCredential = JSON.parse(body.sessionJson) as Record<
-              string,
-              unknown
-            >;
-          } catch {
-            return NextResponse.json(
-              { error: "Invalid JSON credential format" },
-              { status: 400 }
-            );
-          }
-        }
-        if (typeof parsedCredential === "object" && parsedCredential !== null) {
-          const userObj = parsedCredential.user as
-            | Record<string, unknown>
-            | undefined;
-          if (typeof userObj?.email === "string") {
-            targetEmail = userObj.email;
-          } else if (typeof parsedCredential.email === "string") {
-            targetEmail = parsedCredential.email;
-          }
-        }
-      }
+      parsedCredential = credCheck.parsedCredential;
+      targetEmail = credCheck.targetEmail;
     }
 
     const localPlan = getEffectiveCatalogPlans().find((p) => p.type === planType);

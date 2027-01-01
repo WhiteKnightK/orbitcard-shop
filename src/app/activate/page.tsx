@@ -65,7 +65,7 @@ interface VerifiedRedeemInfo {
   planName: string;
   paymentRegion: string;
   seatQuantity?: number;
-  priceCny: number;
+  priceCny?: number;
   activationGuide?: ActivationGuideInfo;
 }
 
@@ -112,28 +112,46 @@ function saveOrderNoLocally(orderNo: string) {
   } catch {}
 }
 
-// 【功能】读取本地存储的订单认领签名表
-function readSavedOrderClaims(): Record<string, string> {
-  if (typeof window === "undefined") return {};
+// 【功能】读取本地存储的订单认领签名 Map（严格校验键值格式防原型链属性注入）
+function readSavedOrderClaimsMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  if (typeof window === "undefined") return map;
   try {
     const raw = window.localStorage.getItem(LOCAL_ORDER_CLAIMS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : {};
-  } catch {
-    return {};
-  }
+    if (!raw) return map;
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        const normNo = k.trim().toUpperCase();
+        const normTok = typeof v === "string" ? v.trim().toLowerCase() : "";
+        if (
+          /^OP-[A-Z0-9-]{6,40}$/.test(normNo) &&
+          /^[a-f0-9]{24}$/.test(normTok)
+        ) {
+          map.set(normNo, normTok);
+        }
+      }
+    }
+  } catch {}
+  return map;
 }
 
-// 【功能】保存单笔订单认领签名到本地
+// 【功能】保存单笔订单认领签名到本地（使用 Map 消除动态属性写入）
 function saveOrderClaimLocally(orderNo: string, claimToken?: string) {
   if (typeof window === "undefined" || !orderNo || !claimToken) return;
+  const normNo = orderNo.trim().toUpperCase();
+  const normTok = claimToken.trim().toLowerCase();
+  if (
+    !/^OP-[A-Z0-9-]{6,40}$/.test(normNo) ||
+    !/^[a-f0-9]{24}$/.test(normTok)
+  ) {
+    return;
+  }
   try {
-    const claims = readSavedOrderClaims();
-    claims[orderNo] = claimToken;
-    const entries = Object.entries(claims).slice(-50);
+    const map = readSavedOrderClaimsMap();
+    map.delete(normNo);
+    map.set(normNo, normTok);
+    const entries = Array.from(map.entries()).slice(-50);
     window.localStorage.setItem(
       LOCAL_ORDER_CLAIMS_KEY,
       JSON.stringify(Object.fromEntries(entries))
@@ -251,11 +269,55 @@ function renderServiceIcon(serviceCode: ServiceCode) {
   );
 }
 
+// 【功能】从用户粘贴的订单号或完整跨设备激活链接中提取订单号与归属权签名
+function parseOrderLookupInput(raw: string): {
+  orderNo: string;
+  claimToken?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { orderNo: "" };
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes("orderNo=")) {
+    try {
+      const u = new URL(
+        trimmed.startsWith("http") ? trimmed : `https://local.invalid/${trimmed.replace(/^\/+/, "")}`
+      );
+      const no = (u.searchParams.get("orderNo") || "").trim().toUpperCase();
+      const claim = (u.searchParams.get("claim") || "").trim().toLowerCase();
+      if (no) {
+        return {
+          orderNo: no,
+          claimToken: /^[a-f0-9]{24}$/.test(claim) ? claim : undefined,
+        };
+      }
+    } catch {}
+  }
+  return { orderNo: trimmed.toUpperCase() };
+}
+
+// 【功能】拼接携带本地或传入归属权签名的跨设备安全激活路径
+function buildSignedActivatePath(
+  orderNo: string,
+  explicitClaim?: string,
+  memoryClaims?: Map<string, string>
+): string {
+  const normNo = orderNo.trim().toUpperCase();
+  const claim =
+    (explicitClaim && /^[a-f0-9]{24}$/i.test(explicitClaim.trim())
+      ? explicitClaim.trim().toLowerCase()
+      : "") ||
+    memoryClaims?.get(normNo) ||
+    readSavedOrderClaimsMap().get(normNo) ||
+    "";
+  const base = `/activate?orderNo=${encodeURIComponent(normNo)}`;
+  return claim ? `${base}&claim=${encodeURIComponent(claim)}` : base;
+}
+
 // 【功能】宽屏双栏凭证激活与卡密兑换工作台核心视图
 function ActivateWorkspaceInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const queryOrderNo = searchParams.get("orderNo")?.trim() || "";
+  const queryOrderNo = (searchParams.get("orderNo")?.trim() || "").toUpperCase();
+  const queryClaim = (searchParams.get("claim")?.trim() || "").toLowerCase();
   const queryMode = searchParams.get("mode")?.trim() || "";
 
   const [workspaceMode, setWorkspaceMode] = useState<"order" | "redeem">(
@@ -272,6 +334,12 @@ function ActivateWorkspaceInner() {
   const [apiMode, setApiMode] = useState<"live" | "demo" | "fallback">("live");
 
   const [order, setOrder] = useState<SubscriptionOrder | null>(null);
+  const [orderClaimVerified, setOrderClaimVerified] = useState<boolean>(false);
+  const [sessionClaims, setSessionClaims] = useState<Map<string, string>>(
+    () => new Map()
+  );
+  const [unlockLinkInput, setUnlockLinkInput] = useState<string>("");
+  const [unlockLinkError, setUnlockLinkError] = useState<string | null>(null);
   const [recentOrders, setRecentOrders] = useState<SubscriptionOrder[]>([]);
   const [loadingOrder, setLoadingOrder] = useState<boolean>(Boolean(queryOrderNo));
   const [lookupInput, setLookupInput] = useState<string>(queryOrderNo);
@@ -295,16 +363,59 @@ function ActivateWorkspaceInner() {
   } | null>(null);
 
   const [copiedOrderNo, setCopiedOrderNo] = useState(false);
+  const [copiedCrossLink, setCopiedCrossLink] = useState(false);
   const [copiedQuickLink, setCopiedQuickLink] = useState(false);
 
+  const rememberOrderClaim = useCallback(
+    (orderNo: string, claimToken?: string) => {
+      if (!orderNo || !claimToken) return;
+      const normNo = orderNo.trim().toUpperCase();
+      const normTok = claimToken.trim().toLowerCase();
+      if (
+        !/^OP-[A-Z0-9-]{6,40}$/.test(normNo) ||
+        !/^[a-f0-9]{24}$/.test(normTok)
+      ) {
+        return;
+      }
+      saveOrderClaimLocally(normNo, normTok);
+      setSessionClaims((prev) => {
+        const next = new Map(prev);
+        next.set(normNo, normTok);
+        return next;
+      });
+    },
+    []
+  );
+
+  const resolveLocalClaimForOrder = useCallback(
+    (orderNo: string, explicitClaim?: string): string => {
+      const normNo = orderNo.trim().toUpperCase();
+      if (explicitClaim && /^[a-f0-9]{24}$/i.test(explicitClaim.trim())) {
+        return explicitClaim.trim().toLowerCase();
+      }
+      if (queryOrderNo === normNo && /^[a-f0-9]{24}$/.test(queryClaim)) {
+        return queryClaim;
+      }
+      return (
+        sessionClaims.get(normNo) ||
+        readSavedOrderClaimsMap().get(normNo) ||
+        ""
+      );
+    },
+    [queryOrderNo, queryClaim, sessionClaims]
+  );
+
   useEffect(() => {
+    if (queryOrderNo && /^[a-f0-9]{24}$/.test(queryClaim)) {
+      rememberOrderClaim(queryOrderNo, queryClaim);
+    }
     if (queryMode === "redeem" && !queryOrderNo) {
       setWorkspaceMode("redeem");
     } else if (queryOrderNo) {
       setWorkspaceMode("order");
       setLookupInput(queryOrderNo);
     }
-  }, [queryMode, queryOrderNo]);
+  }, [queryMode, queryOrderNo, queryClaim, rememberOrderClaim]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -383,16 +494,23 @@ function ActivateWorkspaceInner() {
   }, []);
 
   const fetchSingleOrder = useCallback(
-    async (targetNo: string, force = false) => {
-      const cleaned = targetNo.trim();
+    async (targetNo: string, force = false, explicitClaim?: string) => {
+      const cleaned = targetNo.trim().toUpperCase();
       if (!cleaned) return;
       try {
+        const candidateClaim = resolveLocalClaimForOrder(cleaned, explicitClaim);
         const res = await fetch(
           `/api/orders/${encodeURIComponent(cleaned)}${force ? "?force=1" : ""}`,
-          { cache: "no-store" }
+          {
+            headers: candidateClaim
+              ? { "X-Order-Claim": candidateClaim }
+              : undefined,
+            cache: "no-store",
+          }
         );
         const data = (await res.json().catch(() => ({}))) as {
           order?: SubscriptionOrder;
+          claimVerified?: boolean;
           error?: string;
         };
         if (!res.ok || !data.order) {
@@ -402,13 +520,14 @@ function ActivateWorkspaceInner() {
         setLookupError(null);
         saveOrderNoLocally(data.order.orderNo);
         setOrder(data.order);
+        setOrderClaimVerified(Boolean(data.claimVerified));
       } catch {
         setLookupError("网络异常，未能读取订单状态");
       } finally {
         setLoadingOrder(false);
       }
     },
-    []
+    [resolveLocalClaimForOrder]
   );
 
   useEffect(() => {
@@ -417,8 +536,8 @@ function ActivateWorkspaceInner() {
       return;
     }
     setLoadingOrder(true);
-    void fetchSingleOrder(queryOrderNo, true);
-  }, [queryOrderNo, fetchSingleOrder]);
+    void fetchSingleOrder(queryOrderNo, true, queryClaim || undefined);
+  }, [queryOrderNo, queryClaim, fetchSingleOrder]);
 
   useEffect(() => {
     if (!order) return;
@@ -551,12 +670,15 @@ function ActivateWorkspaceInner() {
     setSubmitting(true);
     setFeedback(null);
     try {
-      const claimToken = readSavedOrderClaims()[order.orderNo];
+      const claimToken = resolveLocalClaimForOrder(order.orderNo);
       const res = await fetch(
         `/api/orders/${encodeURIComponent(order.orderNo)}/activate`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(claimToken ? { "X-Order-Claim": claimToken } : {}),
+          },
           body: JSON.stringify({ sessionJson: raw, claimToken }),
         }
       );
@@ -632,14 +754,15 @@ function ActivateWorkspaceInner() {
         return;
       }
       saveOrderNoLocally(data.order.orderNo);
-      saveOrderClaimLocally(data.order.orderNo, data.claimToken);
+      rememberOrderClaim(data.order.orderNo, data.claimToken);
       setOrder(data.order);
+      setOrderClaimVerified(true);
       setCredentialText("");
       setRedeemInput("");
       setVerifiedCode(null);
       setWorkspaceMode("order");
       router.replace(
-        `/activate?orderNo=${encodeURIComponent(data.order.orderNo)}`
+        buildSignedActivatePath(data.order.orderNo, data.claimToken, sessionClaims)
       );
     } finally {
       setSubmitting(false);
@@ -782,18 +905,27 @@ function ActivateWorkspaceInner() {
               查询已付款订单并继续激活
             </h2>
             <p className="mt-1 text-xs text-[var(--ios-fg-secondary)]">
-              输入你的订单号（OP- 开头），即可打开宽屏激活工作台粘贴凭证或查看开通进度
+              跨设备电脑激活请粘贴原付款设备上复制的「跨设备激活链接」；在原下单浏览器内可直接输入 OP- 订单号
             </p>
 
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!lookupInput.trim()) return;
+                const parsed = parseOrderLookupInput(lookupInput);
+                if (!parsed.orderNo) return;
+                if (parsed.claimToken) {
+                  rememberOrderClaim(parsed.orderNo, parsed.claimToken);
+                }
+                setLookupInput(parsed.orderNo);
                 setLoadingOrder(true);
                 router.replace(
-                  `/activate?orderNo=${encodeURIComponent(lookupInput.trim())}`
+                  buildSignedActivatePath(
+                    parsed.orderNo,
+                    parsed.claimToken,
+                    sessionClaims
+                  )
                 );
-                void fetchSingleOrder(lookupInput.trim(), true);
+                void fetchSingleOrder(parsed.orderNo, true, parsed.claimToken);
               }}
               className="mt-4 flex flex-col gap-2.5 sm:flex-row"
             >
@@ -803,7 +935,7 @@ function ActivateWorkspaceInner() {
                   type="text"
                   value={lookupInput}
                   onChange={(e) => setLookupInput(e.target.value)}
-                  placeholder="粘贴完整订单号，例如 OP-123456-ABCDEF..."
+                  placeholder="粘贴跨设备激活链接，或原浏览器输入 OP-123456-ABCDEF..."
                   className="ios-admin-input w-full rounded-2xl py-3 pr-4 pl-10 font-mono text-xs sm:text-sm"
                 />
               </div>
@@ -833,10 +965,15 @@ function ActivateWorkspaceInner() {
                       key={item.orderNo}
                       type="button"
                       onClick={() => {
-                        setOrder(item);
+                        setLoadingOrder(true);
                         router.replace(
-                          `/activate?orderNo=${encodeURIComponent(item.orderNo)}`
+                          buildSignedActivatePath(
+                            item.orderNo,
+                            undefined,
+                            sessionClaims
+                          )
                         );
+                        void fetchSingleOrder(item.orderNo, true);
                       }}
                       className="ios-cell flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left transition hover:border-[var(--ios-border-strong)]"
                     >
@@ -896,13 +1033,52 @@ function ActivateWorkspaceInner() {
                             )}
                             <span>{copiedOrderNo ? "已复制" : "复制"}</span>
                           </button>
+                          {Boolean(resolveLocalClaimForOrder(order.orderNo)) && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const signedPath = buildSignedActivatePath(
+                                    order.orderNo,
+                                    resolveLocalClaimForOrder(order.orderNo),
+                                    sessionClaims
+                                  );
+                                  const fullUrl =
+                                    typeof window !== "undefined"
+                                      ? `${window.location.origin}${signedPath}`
+                                      : signedPath;
+                                  await navigator.clipboard.writeText(fullUrl);
+                                  setCopiedCrossLink(true);
+                                  setTimeout(
+                                    () => setCopiedCrossLink(false),
+                                    1800
+                                  );
+                                } catch {}
+                              }}
+                              className="v-badge-sage inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                            >
+                              {copiedCrossLink ? (
+                                <Check className="h-3 w-3" />
+                              ) : (
+                                <ExternalLink className="h-3 w-3" />
+                              )}
+                              <span>
+                                {copiedCrossLink
+                                  ? "已复制专属链接"
+                                  : "复制跨设备激活链接"}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
 
                     <div className="shrink-0 text-right">
                       <div className="font-editorial text-xl font-bold tabular-nums text-[var(--ios-fg)]">
-                        ¥{order.amountCny.toFixed(2)}
+                        {order.paymentMethod === "redeem_code" ||
+                        order.amountCny <= 0
+                          ? "卡密核销"
+                          : `¥${order.amountCny.toFixed(2)}`}
                       </div>
                       <span
                         className={`mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -913,7 +1089,9 @@ function ActivateWorkspaceInner() {
                       >
                         <CheckCircle2 className="h-3 w-3 shrink-0" />
                         <span>
-                          {order.status === "pending_payment"
+                          {order.paymentMethod === "redeem_code"
+                            ? "卡密兑换"
+                            : order.status === "pending_payment"
                             ? "待支付"
                             : "已付款"}
                         </span>
@@ -1167,6 +1345,91 @@ function ActivateWorkspaceInner() {
                     </button>
                   </div>
                 </section>
+              ) : workspaceMode === "order" &&
+                order &&
+                isOrderEditable &&
+                !orderClaimVerified ? (
+                <section className="v-card flex min-h-[420px] flex-col justify-center rounded-[28px] p-6 sm:p-8">
+                  <div className="v-badge-sage inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold">
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>订单防截胡安全保护已生效</span>
+                  </div>
+                  <h2 className="mt-3 text-lg font-bold text-[var(--ios-fg)] sm:text-xl">
+                    跨设备激活请粘贴「专属激活链接」解锁
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--ios-fg-secondary)] sm:text-sm">
+                    为防止他人猜到或看到订单号后抢先绑定恶意账号截胡，跨设备（例如手机扫码付款后换到电脑粘贴凭证）需核验归属签名。请在原下单付款设备上点击订单号旁的
+                    <strong className="text-[var(--ios-fg)]">
+                      「复制电脑激活链接 / 复制跨设备激活链接」
+                    </strong>
+                    ，将完整链接粘贴到下方即可立即解锁本单激活台！
+                  </p>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const raw = unlockLinkInput.trim();
+                      if (!raw) {
+                        setUnlockLinkError(
+                          "请粘贴原付款设备上复制的完整跨设备激活链接"
+                        );
+                        return;
+                      }
+                      const parsed = parseOrderLookupInput(raw);
+                      const directHex = /^[a-f0-9]{24}$/i.test(raw)
+                        ? raw.toLowerCase()
+                        : undefined;
+                      const extractedClaim = parsed.claimToken || directHex;
+                      const targetNo =
+                        parsed.claimToken && parsed.orderNo
+                          ? parsed.orderNo
+                          : order.orderNo;
+
+                      if (!extractedClaim) {
+                        setUnlockLinkError(
+                          "未在粘贴内容中检测到安全签名（链接中应包含 &claim=...），请回原付款设备点击「复制跨设备激活链接」"
+                        );
+                        return;
+                      }
+                      setUnlockLinkError(null);
+                      rememberOrderClaim(targetNo, extractedClaim);
+                      setUnlockLinkInput("");
+                      router.replace(
+                        buildSignedActivatePath(
+                          targetNo,
+                          extractedClaim,
+                          sessionClaims
+                        )
+                      );
+                      void fetchSingleOrder(targetNo, true, extractedClaim);
+                    }}
+                    className="mt-5 space-y-3"
+                  >
+                    <input
+                      type="text"
+                      value={unlockLinkInput}
+                      onChange={(e) => {
+                        setUnlockLinkInput(e.target.value);
+                        if (unlockLinkError) setUnlockLinkError(null);
+                      }}
+                      placeholder="粘贴完整跨设备激活链接（含 ?orderNo=OP-...&claim=...）"
+                      className="ios-admin-input w-full rounded-2xl px-4 py-3.5 font-mono text-xs sm:text-sm"
+                    />
+                    {unlockLinkError && (
+                      <div className="flex items-center gap-2 rounded-2xl bg-red-500/10 px-4 py-3 text-xs text-red-600">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{unlockLinkError}</span>
+                      </div>
+                    )}
+                    <button
+                      type="submit"
+                      className="v-pill-primary flex w-full items-center justify-center gap-2 rounded-[18px] px-6 py-3.5 text-sm font-semibold shadow-sm"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      <span>验证专属链接，立即解锁凭证输入框</span>
+                    </button>
+                  </form>
+                </section>
               ) : workspaceMode === "redeem" || isOrderEditable ? (
                 <section className="v-card flex flex-col rounded-[28px] p-5 sm:p-7">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1359,7 +1622,11 @@ function ActivateWorkspaceInner() {
                                 恭喜！{order.planName} 已充值开通成功
                               </h3>
                               <p className="mt-1.5 text-xs leading-relaxed opacity-90 sm:text-sm">
-                                本单实付 ¥{order.amountCny.toFixed(2)} 已履约完毕，一次性凭证已销毁并自动关闭次月续费。现在刷新你的{" "}
+                                {order.paymentMethod === "redeem_code" ||
+                                order.amountCny <= 0
+                                  ? "本单卡密核销已履约完毕"
+                                  : `本单实付 ¥${order.amountCny.toFixed(2)} 已履约完毕`}
+                                ，一次性凭证已销毁并自动关闭次月续费。现在刷新你的{" "}
                                 {activeMeta.label} 页面即可畅享最新旗舰模型！
                               </p>
                             </div>

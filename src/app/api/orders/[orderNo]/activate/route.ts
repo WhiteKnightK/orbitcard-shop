@@ -2,11 +2,13 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { fulfillPaidOrder } from "@/lib/fulfillment";
 import {
+  appendOrderClaimCookieValue,
   extractOrderClaimFromCookie,
   getInFlightOrdersSet,
   getStoredOrder,
   ORDER_CLAIM_COOKIE,
   setOrderCredential,
+  signOrderClaimToken,
   updateStoredOrder,
   verifyOrderClaimToken,
 } from "@/lib/order-store";
@@ -15,6 +17,7 @@ import {
   getClientIp,
   parseJsonObject,
 } from "@/lib/rate-limit";
+import { validateAndParseActivationCredential } from "@/lib/redeem-service";
 import { RESELLER_TOPUP_PLAN_TYPE } from "@/lib/reseller-store";
 
 // 【功能】已支付订单提交账号凭证并立即触发自动开通（强制校验买家归属权签名防截胡）
@@ -36,7 +39,8 @@ export async function POST(
   }
 
   try {
-    const { orderNo } = await context.params;
+    const rawParams = await context.params;
+    const orderNo = (rawParams.orderNo || "").trim().toUpperCase();
     const rawBody = await parseJsonObject(request);
     if (!rawBody) {
       return NextResponse.json(
@@ -65,24 +69,21 @@ export async function POST(
 
     const bodyClaim =
       typeof rawBody.claimToken === "string" ? rawBody.claimToken.trim() : "";
+    const headerClaim = (request.headers.get("x-order-claim") || "").trim();
     const cookieClaim = extractOrderClaimFromCookie(
       request.cookies.get(ORDER_CLAIM_COOKIE)?.value,
       orderNo
     );
-    const hasHighEntropyOrderSecret = /^OP-\d{6}-[0-9A-F]{8,24}$/i.test(
-      orderNo
-    );
     const hasValidClaim =
       verifyOrderClaimToken(orderNo, bodyClaim) ||
+      verifyOrderClaimToken(orderNo, headerClaim) ||
       verifyOrderClaimToken(orderNo, cookieClaim);
-    const hasForgedClaim =
-      Boolean(bodyClaim || cookieClaim) && !hasValidClaim;
 
-    if (hasForgedClaim || (!hasValidClaim && !hasHighEntropyOrderSecret)) {
+    if (!hasValidClaim) {
       return NextResponse.json(
         {
           error:
-            "订单校验未通过，请核对完整的 OP- 订单号后重试或联系右下角在线客服",
+            "订单归属权安全签名校验未通过，请在原下单设备打开或使用带安全签名的专属激活链接访问",
         },
         { status: 403 }
       );
@@ -121,91 +122,25 @@ export async function POST(
       );
     }
 
-    const body = rawBody as {
-      sessionJson?: unknown;
-    };
-
-    const validSession =
-      (typeof body.sessionJson === "string" &&
-        body.sessionJson.trim().length > 0 &&
-        body.sessionJson.length <= 524_288) ||
-      (typeof body.sessionJson === "object" &&
-        body.sessionJson !== null &&
-        !Array.isArray(body.sessionJson));
-
-    if (!validSession) {
+    const credCheck = validateAndParseActivationCredential(
+      existing.serviceCode,
+      rawBody.sessionJson,
+      existing.targetEmail
+    );
+    if (!credCheck.ok) {
       return NextResponse.json(
-        { error: "请先粘贴有效的账号充值凭证（内容不能为空且不超过 512KB）" },
-        { status: 400 }
+        { error: credCheck.error },
+        { status: credCheck.httpStatus }
       );
     }
 
-    let parsedCredential: string | Record<string, unknown> =
-      body.sessionJson as string | Record<string, unknown>;
-    let targetEmail: string | undefined = existing.targetEmail;
-
-    if (
-      existing.serviceCode === "chatgpt" ||
-      existing.serviceCode === "google-one"
-    ) {
-      if (typeof body.sessionJson === "string") {
-        try {
-          parsedCredential = JSON.parse(body.sessionJson) as Record<
-            string,
-            unknown
-          >;
-        } catch {
-          return NextResponse.json(
-            { error: "凭证不是完整的 JSON 格式（须以 { 开头、以 } 结尾），请全选复制重试" },
-            { status: 400 }
-          );
-        }
-      }
-      if (typeof parsedCredential === "object" && parsedCredential !== null) {
-        const userObj = parsedCredential.user as
-          | Record<string, unknown>
-          | undefined;
-        if (typeof userObj?.email === "string") {
-          targetEmail = userObj.email;
-        } else if (typeof parsedCredential.email === "string") {
-          targetEmail = parsedCredential.email;
-        }
-        if (
-          existing.serviceCode === "chatgpt" &&
-          JSON.stringify(parsedCredential).length > 60_000
-        ) {
-          const slimUser = userObj
-            ? {
-                id: userObj.id,
-                name: userObj.name,
-                email: userObj.email,
-                idp: userObj.idp,
-                iat: userObj.iat,
-                mfa: userObj.mfa,
-              }
-            : undefined;
-          parsedCredential = {
-            ...(slimUser ? { user: slimUser } : {}),
-            ...(parsedCredential.expires ? { expires: parsedCredential.expires } : {}),
-            ...(parsedCredential.accessToken
-              ? { accessToken: parsedCredential.accessToken }
-              : {}),
-            ...(parsedCredential.authProvider
-              ? { authProvider: parsedCredential.authProvider }
-              : {}),
-            ...(parsedCredential.account ? { account: parsedCredential.account } : {}),
-          };
-        }
-      }
-    }
-
-    setOrderCredential(orderNo, parsedCredential);
+    setOrderCredential(orderNo, credCheck.parsedCredential);
     const retrySuffix = isFailedRetry
       ? `_rt${crypto.randomBytes(2).toString("hex")}`
       : "";
     updateStoredOrder(orderNo, {
       status: "awaiting_credential",
-      targetEmail,
+      targetEmail: credCheck.targetEmail,
       failureMessage: undefined,
       ...(isFailedRetry
         ? {
@@ -221,7 +156,24 @@ export async function POST(
     });
 
     const result = await fulfillPaidOrder(orderNo);
-    return NextResponse.json(result);
+    const canonicalClaim = signOrderClaimToken(orderNo);
+    const res = NextResponse.json(result);
+    res.cookies.set(
+      ORDER_CLAIM_COOKIE,
+      appendOrderClaimCookieValue(
+        request.cookies.get(ORDER_CLAIM_COOKIE)?.value,
+        orderNo,
+        canonicalClaim
+      ),
+      {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      }
+    );
+    return res;
   } catch {
     return NextResponse.json(
       { error: "Failed to activate paid order" },

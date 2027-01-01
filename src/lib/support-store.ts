@@ -192,7 +192,7 @@ export function classifySupportAttackTag(text: string): string | null {
   return null;
 }
 
-// 【功能】对公开展览文本做二次隐私脱敏（自动隐去邮箱、订单号后段、卡密与长令牌）
+// 【功能】对公开展览文本做二次隐私脱敏（自动隐去邮箱、订单号后段、卡密、分销密钥与长令牌）
 export function sanitizePublicWallText(raw: string): string {
   return raw
     .replace(
@@ -200,7 +200,8 @@ export function sanitizePublicWallText(raw: string): string {
       "$1***@$2"
     )
     .replace(/\b(OP-[A-Z0-9]{4,8}-)[A-Z0-9]{4,24}\b/gi, "$1******")
-    .replace(/\b((?:RC|ORB)-[A-Z0-9]{3,6}-)[A-Z0-9-]{4,28}\b/gi, "$1******")
+    .replace(/\b((?:OC|RC|ORB)-[A-Z0-9]{2,6}-)[A-Z0-9-]{4,48}\b/gi, "$1******")
+    .replace(/\b(r[ks])_[A-Za-z0-9]{8,96}\b/gi, "$1_******")
     .replace(/\beyJ[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]{8,})*/g, "[已脱敏凭证]");
 }
 

@@ -102,6 +102,12 @@ export async function POST(
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
+    if (existing.paymentMethod !== "direct") {
+      return NextResponse.json(
+        { error: "Redeem code orders do not use direct payment checkout" },
+        { status: 400 }
+      );
+    }
 
     const body = (await request.json().catch(() => ({}))) as {
       action?: string;
@@ -181,6 +187,12 @@ export async function GET(
     const existing = getStoredOrder(orderNo);
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+    if (existing.paymentMethod !== "direct") {
+      return NextResponse.json(
+        { error: "Redeem code orders do not use direct payment checkout" },
+        { status: 400 }
+      );
     }
 
     const rawScan = (request.nextUrl.searchParams.get("scan") || "")

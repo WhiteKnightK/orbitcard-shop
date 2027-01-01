@@ -54,7 +54,7 @@ interface VerifiedRedeemInfo {
   planName: string;
   paymentRegion: string;
   seatQuantity?: number;
-  priceCny: number;
+  priceCny?: number;
   activationGuide?: ActivationGuideInfo;
 }
 
@@ -90,6 +90,7 @@ interface SubscribeWorkbenchProps {
   }) => Promise<SubscriptionOrder | null>;
   onTrackPlanView?: (plan: PlanItem, regionCode?: string) => void;
   activeOrder: SubscriptionOrder | null;
+  activeOrderClaimToken?: string;
   paymentSession?: PaymentSessionInfo | null;
   submittingOrder: boolean;
   payingOrder: boolean;
@@ -394,6 +395,7 @@ export function SubscribeWorkbench({
   onRedeemCode,
   onTrackPlanView,
   activeOrder,
+  activeOrderClaimToken,
   paymentSession,
   submittingOrder,
   payingOrder,
@@ -434,6 +436,7 @@ export function SubscribeWorkbench({
 
   const [copiedQuickLink, setCopiedQuickLink] = useState<boolean>(false);
   const [copiedOrderNo, setCopiedOrderNo] = useState<boolean>(false);
+  const [copiedActivateLink, setCopiedActivateLink] = useState<boolean>(false);
   const [copiedMoney, setCopiedMoney] = useState<boolean>(false);
   const [isMobileDevice, setIsMobileDevice] = useState<boolean>(false);
   const [epayChannel, setEpayChannel] = useState<
@@ -1736,7 +1739,7 @@ export function SubscribeWorkbench({
                 <h3 className="mt-0.5 text-lg font-bold text-[var(--ios-fg)]">
                   {activeOrder.planName} ({activeOrder.paymentRegion})
                 </h3>
-                <div className="mt-1 flex items-center gap-1.5">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-xs text-[var(--ios-fg-secondary)]">
                     {activeOrder.orderNo}
                   </span>
@@ -1748,6 +1751,31 @@ export function SubscribeWorkbench({
                     <Copy className="h-2.5 w-2.5" />
                     <span>{copiedOrderNo ? "已复制" : "复制"}</span>
                   </button>
+                  {activeOrderClaimToken && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const path = `/activate?orderNo=${encodeURIComponent(
+                            activeOrder.orderNo
+                          )}&claim=${encodeURIComponent(activeOrderClaimToken)}`;
+                          const url =
+                            typeof window !== "undefined"
+                              ? `${window.location.origin}${path}`
+                              : path;
+                          await navigator.clipboard.writeText(url);
+                          setCopiedActivateLink(true);
+                          setTimeout(() => setCopiedActivateLink(false), 1800);
+                        } catch {}
+                      }}
+                      className="v-badge-sage inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                    >
+                      <ExternalLink className="h-2.5 w-2.5" />
+                      <span>
+                        {copiedActivateLink ? "已复制专属链接" : "复制电脑激活链接"}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
               <button
@@ -1947,7 +1975,13 @@ export function SubscribeWorkbench({
                           <a
                             href={`/pay/crypto?orderNo=${encodeURIComponent(
                               activeOrder.orderNo
-                            )}`}
+                            )}${
+                              activeOrderClaimToken
+                                ? `&claim=${encodeURIComponent(
+                                    activeOrderClaimToken
+                                  )}`
+                                : ""
+                            }`}
                             className="v-pill-primary flex h-11 w-full items-center justify-center gap-2 rounded-[14px] px-4 text-xs font-semibold"
                           >
                             <span>前往加密收银台扫码付款</span>
@@ -2347,7 +2381,11 @@ export function SubscribeWorkbench({
                             订阅开通成功！
                           </div>
                           <p className="mt-0.5 text-xs text-[var(--ios-fg-secondary)]">
-                            本单金额 ¥{activeOrder.amountCny.toFixed(2)}，已自动处理完毕。请刷新目标账号查看会员状态。
+                            {activeOrder.paymentMethod === "redeem_code" ||
+                            activeOrder.amountCny <= 0
+                              ? "本单卡密核销已自动处理完毕。"
+                              : `本单金额 ¥${activeOrder.amountCny.toFixed(2)}，已自动处理完毕。`}
+                            请刷新目标账号查看会员状态。
                           </p>
                         </div>
                       </div>

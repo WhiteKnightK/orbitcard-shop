@@ -93,6 +93,147 @@ function buildSkuMarkdownTable(skus: PromptSkuInput[]): string {
   return [...header, ...rows].join("\n");
 }
 
+// 【功能】构造双核销模式选择引导与自有域名直传核销 JSON 协议完整契约说明块
+function buildDualModeRedemptionSection(
+  origin: string,
+  apiKey: string,
+  secretDisplay: string
+): string {
+  return `## 【第 0 步：先向店主提问二选一，确认核销模式后再动手写代码（强制必做！）】
+在开始修改任何业务代码之前，你**必须先暂停并向我（店主）提问**，让我从以下两种买家核销体验模式中二选一：
+
+- **模式 A（推荐有网站 / 二开能力的店主 · 自有域名 API 直传核销，买家 100% 零跳转）**：
+  - 由你在我自己的网站 / 发卡网里自动生成一个专属核销页（例如 \`https://我自己的域名/redeem\`）以及对应的后端转发接口，后端携带 \`X-Api-Key\` + \`X-Api-Secret\` 调用上游 \`POST ${origin}/api/reseller/open\` 的 \`redeem_lookup\`、\`redeem_submit\`、\`redeem_poll\` 三个动作，完成验卡、传一次性 Session JSON / Cookie 直充与实时进度轮询。
+  - 提卡时可传 \`"delivery_mode": "code_only"\` 获取纯卡密（或取 \`cards\` 数组），拼接为 \`https://我自己的域名/redeem?code=<卡密>\` 发给买家。
+  - **核心优势**：终端买家从买卡到充值到账 **100% 全程留在店主自己的域名内**，绝不跳转到任何外部网页，品牌独立性与复购留存拉满！
+
+- **模式 B（推荐零代码 / 原版独角数卡店主 · 直接用上游 100% 隐藏无痕白标核销页，0 前端开发）**：
+  - 我无需开发任何核销前端页面，提卡时默认返回 \`payload\`（格式：\`卡密：OC-... ｜ 自助充值地址：${origin}/redeem?code=OC-...\`），直接把 \`payload\` 原样发给买家即可。
+  - **核心优势**：开箱即卖零前端开发；且上游 \`${origin}/redeem\` 已做 **100% 深度无痕白标隐藏**（无任何上游店名、无客服悬浮窗、无拿货批发价、无回流外链，F12 网络面板也绝不返回任何成本金额或上游渠道名）。
+
+> 请先向我确认选择「模式 A」还是「模式 B」，等我回复确认后，再按下方完整接口契约一次性完成全部代码开发与自测！
+
+---
+
+## 模式 A 专用：自有域名直传核销 3 个后端转发接口完整契约（全部请求 \`POST ${origin}/api/reseller/open\`）
+所有请求均须由**店主后端服务器**发起（严禁在浏览器前端暴露 \`X-Api-Secret\`），固定请求头：
+- \`Content-Type: application/json\`
+- \`X-Api-Key: ${apiKey}\`
+- \`X-Api-Secret: ${secretDisplay}\`
+- 鉴权与多租户安全保证：上游严格校验租户卡密归属权（只能查询/核销本分销账号名下采购的卡密，跨账号卡密返回 HTTP \`403\` \`"Card does not belong to your reseller account"\`）；且针对已鉴权分销商启用高并发专属配额（\`redeem_lookup\` 120 次/分钟、\`redeem_submit\` 60 次/分钟、\`redeem_poll\` 240 次/分钟），店主单台服务器代理全站买家请求绝不会被误限流 \`429\`。
+
+### A1. 校验卡密并返回平台专属充值指引 (\`action: "redeem_lookup"\`)
+请求体:
+\`\`\`json
+{
+  "action": "redeem_lookup",
+  "code": "OC-GPT-PH-XXXX-XXXX-XXXX-XXXX"
+}
+\`\`\`
+成功响应 (HTTP 200，无任何拿货价字段):
+\`\`\`json
+{
+  "ok": true,
+  "codeInfo": {
+    "code": "OC-GPT-PH-XXXX-XXXX-XXXX-XXXX",
+    "serviceCode": "chatgpt",
+    "planType": "gpt-plus",
+    "planName": "Plus",
+    "paymentRegion": "PH",
+    "status": "unused",
+    "activationGuide": {
+      "label": "ChatGPT",
+      "credentialTitle": "目标账号开通资料 JSON",
+      "credentialBarLabel": "开通资料 JSON",
+      "credentialPlaceholder": "粘贴浏览器页面返回的完整 {...} JSON 文本",
+      "guideTitle": "如何获取开通资料？",
+      "guideSteps": [
+        "在电脑浏览器登录需要开通会员的 ChatGPT 账号（chatgpt.com）。",
+        "在当前浏览器新标签页访问 https://chatgpt.com/api/auth/session。",
+        "全选并复制页面返回的完整 JSON 文本，粘贴到输入框提交即可。"
+      ],
+      "supportsJsonFormat": true,
+      "showExtensionDownload": false,
+      "extensionDownloadUrl": "/api/redeem/google-extension",
+      "quickLinkUrl": "https://chatgpt.com/api/auth/session",
+      "quickLinkLabel": "一键跳转获取"
+    }
+  }
+}
+\`\`\`
+> 注意：当 \`serviceCode === "google-one"\` 时，\`activationGuide.showExtensionDownload\` 为 \`true\`，\`extensionDownloadUrl\` 为相对路径 \`"/api/redeem/google-extension"\`，你可在店主后端代理转发 \`GET ${origin}/api/redeem/google-extension\` 以提供浏览器导出插件 zip 下载。常见错误状态码：\`404\` 卡密不存在、\`409\` 卡密已核销使用、\`410\` 卡密已作废、\`403\` 非本分销商名下卡密。
+
+### A2. 提交一次性凭证并原子核销直充 (\`action: "redeem_submit"\`)
+请求体（\`session_json\` 支持传原始字符串或 JSON 对象；ChatGPT / Google One 为完整 JSON，Grok 为 \`sso\` Cookie 字符串）:
+\`\`\`json
+{
+  "action": "redeem_submit",
+  "code": "OC-GPT-PH-XXXX-XXXX-XXXX-XXXX",
+  "session_json": "{\\"user\\":{\\"email\\":\\"buyer@example.com\\"},\\"accessToken\\":\\"...\\"}"
+}
+\`\`\`
+成功响应 (HTTP 200，零价格字段，凭证在上游仅暂存内存充完即焚):
+\`\`\`json
+{
+  "ok": true,
+  "order": {
+    "orderNo": "OP-839201-A1B2C3D4E5F6",
+    "serviceCode": "chatgpt",
+    "planType": "gpt-plus",
+    "planName": "Plus",
+    "paymentRegion": "PH",
+    "status": "processing",
+    "subscriptionSucceeded": null,
+    "subscriptionCancelled": null,
+    "targetEmail": "bu***@example.com",
+    "createdAt": "2026-12-31 20:00:00",
+    "updatedAt": "2026-12-31 20:00:02"
+  }
+}
+\`\`\`
+
+### A3. 轮询直充进度、人机验证链接与失败自动退卡状态 (\`action: "redeem_poll"\`)
+建议前端每 3 秒轮询一次（可传 \`order_no\` 或 \`code\`）：
+\`\`\`json
+{
+  "action": "redeem_poll",
+  "order_no": "OP-839201-A1B2C3D4E5F6",
+  "code": "OC-GPT-PH-XXXX-XXXX-XXXX-XXXX"
+}
+\`\`\`
+成功响应 (HTTP 200):
+\`\`\`json
+{
+  "ok": true,
+  "cardStage": "processing",
+  "order": {
+    "orderNo": "OP-839201-A1B2C3D4E5F6",
+    "serviceCode": "chatgpt",
+    "planType": "gpt-plus",
+    "planName": "Plus",
+    "paymentRegion": "PH",
+    "status": "awaiting_captcha",
+    "subscriptionSucceeded": null,
+    "subscriptionCancelled": null,
+    "targetEmail": "bu***@example.com",
+    "failureMessage": null,
+    "captcha": {
+      "id": "cap_01",
+      "status": "pending",
+      "url": "https://...",
+      "expiresAt": "2026-12-31T12:05:00.000Z"
+    },
+    "createdAt": "2026-12-31 20:00:00",
+    "updatedAt": "2026-12-31 20:00:10"
+  }
+}
+\`\`\`
+前端状态机处理规范：
+- \`order.status === "succeeded"\`（且 \`cardStage === "redeemed_succeeded"\`）：提示买家充值成功并已自动关闭次月续费！
+- \`order.status === "awaiting_captcha"\` 且存在 \`order.captcha.url\`：展示「点击完成官网人机验证」按钮，新窗口打开 \`order.captcha.url\`，验证后继续自动轮询即可。
+- \`order.status === "failed"\`：展示 \`order.failureMessage\`；此时若 \`cardStage === "unused_returned"\`，代表**卡密额度未扣除且已自动退回可用状态**，提示买家重新复制正确凭证后用**同一张卡密**直接再次提交即可！`;
+}
+
 // 【功能】按不同下游架构场景组装可直接粘贴给 Cursor / Claude Code / Codex / ChatGPT 的完整自动对接提示词
 export function generateDownstreamAiPrompt(params: {
   scenario: PromptScenario;
@@ -109,22 +250,30 @@ export function generateDownstreamAiPrompt(params: {
       : "<请从环境变量 UPSTREAM_API_SECRET 读取，勿硬编码>";
   const skuTable = buildSkuMarkdownTable(params.skus);
   const sampleSkuId = params.skus[0]?.skuId ?? 10001;
+  const dualModeBlock = buildDualModeRedemptionSection(
+    origin,
+    params.apiKey,
+    secretDisplay
+  );
 
   if (params.scenario === "universal_json") {
-    return `你现在是资深全栈工程师。请帮我在当前项目中完整接入「AI 官方会员自动直充上游供货 API」，实现买家付款后自动向上游扣余额拿卡并发货。请直接阅读我项目的现有代码结构并完成代码编写与自测，不要只给伪代码。
+    return `你现在是资深全栈工程师。请帮我在当前项目中完整接入「AI 官方会员自动直充上游供货与核销 API」，实现买家付款后自动向上游扣余额拿卡发货及自助充值核销。请阅读我项目的现有代码结构并完成代码编写与自测，不要只给伪代码。
 
-## 一、上游连接配置（请写入环境变量 / 配置文件，严禁硬编码到前端）
+${dualModeBlock}
+
+---
+
+## 一、上游连接配置（请写入服务端环境变量 / 配置文件，严禁暴露到前端）
 - 上游网关根地址 (UPSTREAM_BASE_URL): \`${origin}\`
 - 统一 JSON 接口地址: \`POST ${origin}/api/reseller/open\`
-- 请求头鉴权（每次调用必传）:
+- 请求头鉴权（每次服务端调用必传）:
   - \`Content-Type: application/json\`
   - \`X-Api-Key: ${params.apiKey}\`
   - \`X-Api-Secret: ${secretDisplay}\`
-- 终端买家 100% 无痕白标自助核销页（零上游店名、零价格露出）: \`${origin}/redeem?code=<卡密>\`
 
-## 二、接口协议契约（全部为 POST JSON，超时请设为 >= 15 秒）
+## 二、供货提卡与售后查卡接口契约（全部为 \`POST ${origin}/api/reseller/open\`，超时请设为 >= 15 秒）
 
-### 1. 查询分销钱包可用余额
+### 1. 查询分销钱包可用余额 (\`action: "balance"\`)
 请求体:
 \`\`\`json
 { "action": "balance" }
@@ -134,20 +283,21 @@ export function generateDownstreamAiPrompt(params: {
 { "ok": true, "username": "merchant01", "balance": "500.00", "currency": "CNY", "discount_percent": 95 }
 \`\`\`
 
-### 2. 查询全量实时在售 SKU 与专属拿货价
+### 2. 查询全量实时在售 SKU 与专属拿货价 (\`action: "products"\`)
 请求体:
 \`\`\`json
 { "action": "products" }
 \`\`\`
 
-### 3. 自动扣款实时提卡发货（核心，天然支持 out_trade_no 幂等防重扣！）
-请求体:
+### 3. 自动扣款实时提卡发货 (\`action: "purchase"\`，天然支持 \`out_trade_no\` 幂等防重扣！)
+请求体（若选**模式 A** 自建核销页，建议传 \`"delivery_mode": "code_only"\` 让 \`payload\` 只返回纯卡密；若选**模式 B** 免开发白标页，传 \`"whitelabel_link"\` 或省略即可）:
 \`\`\`json
 {
   "action": "purchase",
   "sku_id": ${sampleSkuId},
   "quantity": 1,
-  "out_trade_no": "我方系统唯一订单号_必传用于幂等防重扣"
+  "out_trade_no": "我方系统唯一订单号_必传用于幂等防重扣",
+  "delivery_mode": "whitelabel_link"
 }
 \`\`\`
 成功响应 (HTTP 200):
@@ -165,35 +315,40 @@ export function generateDownstreamAiPrompt(params: {
 }
 \`\`\`
 说明：
-- 直接将返回的 \`payload\` 原样展示或发给买家即可（多张卡密时以 \`\\n\` 换行，每行自带一键无痕白标核销链接）。
+- 当 \`"delivery_mode": "code_only"\` 时，\`payload\` 返回纯换行分隔的 \`OC-...\` 卡密文本（不含 \`${origin}/redeem\`），方便直接拼接店主自有域名 \`https://店主自己的域名/redeem?code=<卡密>\`。
 - 若网络超时重试，请务必传入**相同的 \`out_trade_no\`**：上游会直接幂等返回同一批卡密，绝不会二次扣款！
 - 常见错误码：HTTP \`402\` (\`error_code: "insufficient_balance"\` 上游预存余额不足，请触发管理员告警并转待人工补发)；HTTP \`403\` (服务器 IP 未加入上游白名单)；HTTP \`429\` (触发限流，按退避重试)。
 
-### 4. 按订单号回查已出卡密
+### 4. 按订单号回查已出卡密 (\`action: "order"\`)
 请求体:
 \`\`\`json
 { "action": "order", "out_trade_no": "我方系统唯一订单号" }
 \`\`\`
 
-### 5. 售后自助核查卡密核销状态（可接入我方订单详情页或售后机器人）
+### 5. 批量核查卡密核销状态 (\`action: "card_status"\`)
 请求体:
 \`\`\`json
 { "action": "card_status", "codes": ["OC-GPT-PH-XXXX-XXXX-XXXX-XXXX"] }
 \`\`\`
-返回每个卡密的 \`stage\`（\`unused_fresh\` 未核销可用 / \`unused_returned\` 买家上次凭证有误失败已自动退回重兑，含 \`lastFailureReason\` / \`processing\` 正在充值中 / \`redeemed_succeeded\` 已充值成功，含脱敏账号 \`maskedTargetEmail\`）。
+返回每个卡密的 \`stage\`（\`unused_fresh\` 未核销可用 / \`unused_returned\` 买家上次凭证有误失败已自动退回重兑，含脱敏 \`lastFailureReason\` / \`processing\` 正在充值中 / \`redeemed_succeeded\` 已充值成功，含脱敏账号 \`maskedTargetEmail\`）。
 
 ## 三、当前实时可售商品 \`sku_id\` 对照表
 ${skuTable}
 
-## 四、请立即帮我完成以下工作
-1. 先检查我当前项目的技术栈、订单支付成功回调逻辑与商品表结构；
-2. 封装一个高可靠的上游供货客户端模块（读取环境变量 \`UPSTREAM_BASE_URL\`、\`UPSTREAM_API_KEY\`、\`UPSTREAM_API_SECRET\`，带 15s 超时与基于 \`out_trade_no\` 的安全幂等重试）；
-3. 将支付成功的订单按商品绑定的 \`sku_id\` 自动调用 \`purchase\` 取卡并发货给买家，遇到 \`402\` 余额不足时记录明确日志通知管理员；
-4. 写一个最小自测命令（调用 \`balance\` 与 \`products\` 验证签名与连通性正常）。`;
+## 四、实施步骤要求
+1. **第一步必须先向我提问确认采用「模式 A（自有域名直传核销，0 跳转）」还是「模式 B（直接用上游无痕白标核销页，0 前端开发）」**；
+2. 确认后检查我当前项目的技术栈、支付成功回调逻辑与路由结构；
+3. 封装高可靠的上游客户端模块（读取环境变量 \`UPSTREAM_BASE_URL\`、\`UPSTREAM_API_KEY\`、\`UPSTREAM_API_SECRET\`，带 15s 超时与 \`out_trade_no\` 幂等重试）；
+4. 实现自动提卡发货（若选模式 A，同时实现我方自有域名下的 \`/redeem\` 核销页面与后端 \`redeem_lookup\` / \`redeem_submit\` / \`redeem_poll\` 代理路由）；
+5. 运行最小自测命令（调用 \`balance\` 与 \`products\` 验证连通性正常）。`;
   }
 
   if (params.scenario === "dujiaoka_php") {
-    return `你现在是精通 Laravel 与经典版 PHP 独角数卡（assimon/dujiaoka）的高级工程师。请帮我在当前独角数卡（dujiaoka）项目中接入「AI 会员上游实时自动拉卡发货」，无需手搓卡密库存，买家付款后自动从上游实时扣余额提卡并发货。
+    return `你现在是精通 Laravel 与经典版 PHP 独角数卡（assimon/dujiaoka）的高级工程师。请帮我在当前独角数卡（dujiaoka）项目中接入「AI 会员上游实时自动拉卡发货 + 双模式可选核销」，无需手搓卡密库存，买家付款后自动从上游实时扣余额提卡并发货。
+
+${dualModeBlock}
+
+---
 
 ## 一、上游极简 JSON 接口信息
 - 接口地址: \`POST ${origin}/api/reseller/open\`
@@ -213,9 +368,12 @@ ${skuTable}
   "action": "purchase",
   "sku_id": ${sampleSkuId},
   "quantity": 1,
-  "out_trade_no": "<独角数卡订单号 order_sn>"
+  "out_trade_no": "<独角数卡订单号 order_sn>",
+  "delivery_mode": "whitelabel_link"
 }
 \`\`\`
+> 若我选择**模式 A（在独角数卡内自建 \`/redeem\` Blade 核销页，买家 0 跳转）**，请传 \`"delivery_mode": "code_only"\` 并在发货文本中拼接 \`url('/redeem?code=' . $card)\`，同时在 Laravel 中新增 \`RedeemController\` 转发 \`redeem_lookup\`、\`redeem_submit\`、\`redeem_poll\`！若我选择**模式 B（0 前端开发）**，保持 \`"delivery_mode": "whitelabel_link"\` 直接将返回的 \`payload\` 写入 \`$order->info\` 即可。
+
 2. 成功返回 (HTTP 200):
 \`\`\`json
 {
@@ -226,32 +384,39 @@ ${skuTable}
 }
 \`\`\`
 - 上游对 \`out_trade_no\` 做强幂等保护，同一笔 \`order_sn\` 重试绝不重复扣款。
-- 返回的 \`payload\` 已是独角数卡标准的一行一卡文本（自带 100% 无痕白标买家核销页 \`${origin}/redeem\`）。
 
 ## 三、实时商品 \`sku_id\` 对照表
 ${skuTable}
 
-## 四、请在我当前的 dujiaoka 代码库中完成以下改造
-1. 检查当前项目 \`app/Service/OrderProcessService.php\`（及发货相关 Job / Service）的订单完结发货链路；
-2. 新增 \`app/Service/UpstreamCardSupplyService.php\`（使用 Guzzle / Laravel Http 客户端，15 秒超时，支持 \`balance()\`、\`purchase(int $skuId, int $qty, string $orderSn)\`、\`cardStatus(array $codes)\`）；
-3. 支持在商品映射标识（如商品某配置字段或 \`sku_id\` 映射配置表，例如识别形如 \`UPSTREAM_SKU:10001\` 的配置）命中时，支付回调自动向上游拉取 \`buy_amount\` 张卡密，将返回的 \`payload\` 写入订单发货内容 \`$order->info\` 并将订单置为已完成，同时正常触发独角数卡自带的邮件/页面展示；
-4. 若上游返回 HTTP 402（预存余额不足）或网络异常，请保留订单为待处理/异常状态并记录 Laravel 错误日志，切勿吞单；
-5. 提供一条 \`php artisan\` 测试命令（如 \`php artisan upstream:ping\`）用于一键打印当前上游连接状态与可用余额。`;
+## 四、请在我当前的 dujiaoka 代码库中按序执行
+1. **先向我提问二选一：确认选择「模式 A（独角数卡自有域名 \`/redeem\` 直传核销，0 跳转）」还是「模式 B（直接用上游无痕白标核销页，0 前端开发）」**；
+2. 检查当前项目 \`app/Service/OrderProcessService.php\` 的订单完结发货链路，新增 \`app/Service/UpstreamCardSupplyService.php\`（15 秒超时，支持 \`balance()\`、\`purchase()\`、\`cardStatus()\`，若选模式 A 则一并封装 \`redeemLookup()\`、\`redeemSubmit()\`、\`redeemPoll()\`）；
+3. 支持在商品命中上游映射标识（如 \`UPSTREAM_SKU:10001\`）时，支付回调自动拉取 \`buy_amount\` 张卡密写入 \`$order->info\` 完成发货；遇到 HTTP 402（余额不足）或网络异常时保留待处理状态并记日志，切勿吞单；
+4. 若选模式 A，在 Laravel \`routes/web.php\` 与 \`resources/views/\` 下生成自适应手机/电脑的 \`/redeem\` 自有域名核销页（含自动读取 \`?code=\`、展示获取指引、一键粘贴凭证、每 3 秒轮询进度与人机验证跳转）；
+5. 提供 \`php artisan upstream:ping\` 命令用于一键自测上游连通性与可用余额。`;
   }
 
   if (params.scenario === "dujiao_next") {
-    return `你现在是精通新版 Dujiao-Next (Go + Vue) 上游供货协议的资深工程师。以下是我方上游供货站点的完整标准协议凭证与签名规范，请协助我完成对接配置、二开扩展或联调排障。
+    return `你现在是精通新版 Dujiao-Next (Go + Vue) 上游供货协议的资深工程师。以下是我方上游供货站点的完整标准协议凭证、签名规范与自有域名直传核销扩展接口，请协助我完成对接配置或二开定制。
 
-## 一、若使用官方原版 Dujiao-Next 后台（零代码 30 秒直连）
+${dualModeBlock}
+
+---
+
+## 一、若选择「模式 B」且使用官方原版 Dujiao-Next 后台（零代码 30 秒直连）
 直接在 Dujiao-Next 管理后台进入「站点连接 / 上游管理」新建连接：
 - 连接协议：\`Dujiao-Next\`
 - 上游站点地址 (Base URL，末尾不加斜杠)：\`${origin}\`
 - API Key：\`${params.apiKey}\`
 - API Secret：\`${secretDisplay}\`
-点击「测试连接」通过后，进入「上游商品同步」一键拉取全部分类、官方模型 SVG 图标与区服 SKU 即可上架！
+点击「测试连接」通过后，进入「上游商品同步」一键拉取全部分类、官方模型 SVG 图标与区服 SKU 即可上架！发货 \`payload\` 自带 100% 隐藏无痕白标核销链接 \`${origin}/redeem?code=<卡密>\`。
 
-## 二、若需自定义二开或调试 Dujiao-Next HMAC-SHA256 协议
-1. 每次请求需携带 3 个 HTTP 头：
+## 二、若选择「模式 A」在 Dujiao-Next 自有域名内内嵌 \`/redeem\` 零跳转核销页
+- 商品同步与自动提卡继续走 Dujiao-Next 原生协议（或在下单请求体可选传 \`"delivery_mode": "code_only"\`）；
+- 在你的 Dujiao-Next Go 后端新增 3 个轻量化转发接口（调用上游 \`POST ${origin}/api/reseller/open\` 的 \`redeem_lookup\`、\`redeem_submit\`、\`redeem_poll\`，请求头传 \`X-Api-Key\` 与 \`X-Api-Secret\`），并在 Vue 前端新增 \`/redeem\` 页面，即可让买家 100% 全程留在你自己的域名内完成充值！
+
+## 三、Dujiao-Next 官方 HMAC-SHA256 签名协议规范（二开参考）
+1. 每次请求携带 3 个 HTTP 头：
    - \`Dujiao-Next-Api-Key\`: \`${params.apiKey}\`
    - \`Dujiao-Next-Timestamp\`: 当前 Unix 秒级时间戳（允许 ±120 秒偏差）
    - \`Dujiao-Next-Signature\`: 小写十六进制 HMAC-SHA256 签名
@@ -264,21 +429,24 @@ ${skuTable}
    - \`GET  /api/v1/upstream/categories\` — 获取分类列表（101=ChatGPT, 102=xAI Grok, 103=Gemini/Google One）
    - \`GET  /api/v1/upstream/products?page=1&page_size=50\` — 分页同步全部商品、官方图标与 SKU 价格
    - \`GET  /api/v1/upstream/products/:id\` — 单个商品详情
-   - \`POST /api/v1/upstream/orders\` — 幂等下单扣款并秒级返回卡密（支持 \`sku_id\`, \`quantity\`, \`downstream_order_no\`, 以及公网 HTTPS \`callback_url\` 固定路径 \`/api/v1/upstream/callback\`）
+   - \`POST /api/v1/upstream/orders\` — 幂等下单扣款并秒级返回卡密（支持 \`sku_id\`, \`quantity\`, \`downstream_order_no\`, 可选 \`delivery_mode: "code_only" | "whitelabel_link"\`, 以及公网 HTTPS \`callback_url\` 固定路径 \`/api/v1/upstream/callback\`）
    - \`GET  /api/v1/upstream/orders/:id\` — 订单与已发卡密回查
 
-## 三、当前实时商品与 \`sku_id\` 对照表
+## 四、当前实时商品与 \`sku_id\` 对照表
 ${skuTable}`;
   }
 
-  return `你现在是顶尖的数字商品电商运营与高转化发卡网文案专家。我已对接好全自动 AI 官方会员直充货源，请根据下方我的真实拿货成本表与产品优势，帮我一次性生成可直接上架到独角数卡 / 发卡网的：
+  return `你现在是顶尖的数字商品电商运营与高转化发卡网文案专家。我已对接好全自动 AI 官方会员直充货源，请先向我确认我店铺当前使用的买家核销入口地址：
+- **第 0 步请先问我**：我采用的是「**模式 A · 自有域名核销页**（如 \`https://我自己的域名/redeem\`，买家全程 0 跳转）」还是「**模式 B · 无痕白标核销页**（\`${origin}/redeem\`，零店名零价格露出）」？
+
+确认核销网址后，请根据下方我的真实拿货成本表与产品优势，帮我一次性生成可直接上架到独角数卡 / 发卡网的：
 1. 各主力商品的【高点击率标题 + 建议零售定价（帮我留出合理利润且有竞争力）】
-2. 商品详情页【核心卖点介绍 + 买家 3 步无痕自助充值教程】
+2. 商品详情页【核心卖点介绍 + 买家 3 步自助充值教程（带入我选定的核销入口说明）】
 3. 店铺公告与【常见售后 FAQ 话术（含失败自动退卡重兑说明）】
 
 ## 一、我方货源核心卖点（请融入文案）
-- 免账号密码、免验证码：买家绝不需要提供自己的 OpenAI / Google / Grok 账号密码，隐私 100% 安全。
-- 24 小时全自动 30 秒直充官网：下单自动发放「一次性充值卡密 + 专属无痕自助核销网址 \`${origin}/redeem\`」，打开网址验证卡密后按页面指引提交开通资料即刻由正规官方独立卡直付官网开通。
+- 免账号密码、免邮箱验证码：买家绝不需要提供自己的 OpenAI / Google / Grok 账号密码，隐私 100% 安全。
+- 24 小时全自动 30 秒直充官网：下单自动发放「一次性充值卡密 + 自助核销地址」，打开核销页验证卡密后按页面指引粘贴一次性开通资料，即刻由正规官方独立卡直付官网开通并自动关闭次月续费。
 - 正规官方卡段防封：Pro 全系独立新卡一卡一付零关联；ChatGPT 不限账号原注册地（美区/日区老号也能直接充菲律宾/埃及等特惠区，模型权限配额与美区原价 100% 一致，立省几十元）；Grok 需未开过会员的干净新号。
 - 售后零风险兜底：若买家凭证粘贴有误导致未充上，系统会自动将卡密退回未使用状态，买家修正凭证后用同一张卡密即可免费重新兑换！
 
@@ -387,7 +555,14 @@ export function ResellerAiPromptCard({
             <p className="mt-0.5 text-xs text-slate-600">
               已自动写入您的专属网关地址、API Key 与实时全量{" "}
               <strong className="font-mono text-indigo-700">{skus.length}</strong>{" "}
-              个商品 SKU 对照表，复制粘给您的 AI 即可自动写好全套对接代码
+              个商品 SKU 对照表；AI 会先向您提问二选一：
+              <strong className="text-indigo-700">
+                「模式 A · 自有域名 API 直传核销（买家 0 跳转）」
+              </strong>
+              或
+              <strong className="text-emerald-700">
+                「模式 B · 100% 无痕白标核销页（0 前端开发）」
+              </strong>
             </p>
           </div>
         </div>

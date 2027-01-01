@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { isOrderEligibleForActivationGuide } from "@/lib/activation-guide";
 import { isAdminRequest } from "@/lib/admin-auth";
 import { callGptAssistant, isOrbitcardConfigured } from "@/lib/orbitcard";
-import { getStoredOrder } from "@/lib/order-store";
+import {
+  extractOrderClaimFromCookie,
+  getStoredOrder,
+  ORDER_CLAIM_COOKIE,
+  verifyOrderClaimToken,
+} from "@/lib/order-store";
 import {
   checkRateLimit,
   getClientIp,
@@ -51,6 +56,7 @@ export async function POST(request: NextRequest) {
     const body = rawBody as {
       action?: AssistantAction;
       orderNo?: string;
+      claimToken?: string;
       session?: Record<string, unknown>;
       targetPlan?: string;
       accountId?: string;
@@ -60,17 +66,36 @@ export async function POST(request: NextRequest) {
     const isAdmin = isAdminRequest(request);
     if (!isAdmin) {
       const orderNo =
-        typeof body.orderNo === "string" ? body.orderNo.trim() : "";
+        typeof body.orderNo === "string"
+          ? body.orderNo.trim().toUpperCase()
+          : "";
       const paidOrder =
         /^OP-[A-Z0-9-]{6,40}$/i.test(orderNo) ? getStoredOrder(orderNo) : null;
+      const bodyClaim =
+        typeof body.claimToken === "string" ? body.claimToken.trim() : "";
+      const headerClaim = (request.headers.get("x-order-claim") || "").trim();
+      const cookieClaim = paidOrder
+        ? extractOrderClaimFromCookie(
+            request.cookies.get(ORDER_CLAIM_COOKIE)?.value,
+            paidOrder.orderNo
+          )
+        : undefined;
+      const hasValidClaim = Boolean(
+        paidOrder &&
+          (verifyOrderClaimToken(paidOrder.orderNo, bodyClaim) ||
+            verifyOrderClaimToken(paidOrder.orderNo, headerClaim) ||
+            verifyOrderClaimToken(paidOrder.orderNo, cookieClaim))
+      );
+
       if (
         !paidOrder ||
-        !isOrderEligibleForActivationGuide(paidOrder.status)
+        !isOrderEligibleForActivationGuide(paidOrder.status) ||
+        !hasValidClaim
       ) {
         return NextResponse.json(
           {
             error:
-              "A verified paid order number is required to access post-purchase diagnostics",
+              "A verified paid order with valid ownership claim is required to access post-purchase diagnostics",
           },
           { status: 403 }
         );

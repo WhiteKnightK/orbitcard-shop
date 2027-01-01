@@ -58,33 +58,78 @@ function isValidThemePreset(val: unknown): val is UiThemePreset {
   );
 }
 
-// 【功能】读取浏览器本地保存的订单归属权凭证表
-function readSavedOrderClaims(): Record<string, string> {
-  if (typeof window === "undefined") return {};
+// 【功能】读取浏览器本地保存的订单归属权凭证 Map（严格校验键值格式防原型链属性注入）
+function readSavedOrderClaimsMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  if (typeof window === "undefined") return map;
   try {
     const raw = window.localStorage.getItem(LOCAL_ORDER_CLAIMS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : {};
-  } catch {
-    return {};
-  }
+    if (!raw) return map;
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        const normNo = k.trim().toUpperCase();
+        const normTok = typeof v === "string" ? v.trim().toLowerCase() : "";
+        if (
+          /^OP-[A-Z0-9-]{6,40}$/.test(normNo) &&
+          /^[a-f0-9]{24}$/.test(normTok)
+        ) {
+          map.set(normNo, normTok);
+        }
+      }
+    }
+  } catch {}
+  return map;
 }
 
-// 【功能】保存单笔订单的归属权凭证到浏览器本地
+// 【功能】保存单笔订单的归属权凭证到浏览器本地（通过 Map 构造消除动态属性注入）
 function saveOrderClaimLocally(orderNo: string, claimToken?: string) {
   if (typeof window === "undefined" || !orderNo || !claimToken) return;
+  const normNo = orderNo.trim().toUpperCase();
+  const normTok = claimToken.trim().toLowerCase();
+  if (
+    !/^OP-[A-Z0-9-]{6,40}$/.test(normNo) ||
+    !/^[a-f0-9]{24}$/.test(normTok)
+  ) {
+    return;
+  }
   try {
-    const claims = readSavedOrderClaims();
-    claims[orderNo] = claimToken;
-    const entries = Object.entries(claims).slice(-50);
+    const map = readSavedOrderClaimsMap();
+    map.delete(normNo);
+    map.set(normNo, normTok);
+    const entries = Array.from(map.entries()).slice(-50);
     window.localStorage.setItem(
       LOCAL_ORDER_CLAIMS_KEY,
       JSON.stringify(Object.fromEntries(entries))
     );
   } catch {}
+}
+
+// 【功能】从输入的订单号或完整跨设备激活链接中解析订单号与归属权签名
+function parseOrderOrActivateLink(raw: string): {
+  orderNo: string;
+  claimToken?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { orderNo: "" };
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes("orderNo=")) {
+    try {
+      const u = new URL(
+        trimmed.startsWith("http")
+          ? trimmed
+          : `https://local.invalid/${trimmed.replace(/^\/+/, "")}`
+      );
+      const no = (u.searchParams.get("orderNo") || "").trim().toUpperCase();
+      const claim = (u.searchParams.get("claim") || "").trim().toLowerCase();
+      if (no) {
+        return {
+          orderNo: no,
+          claimToken: /^[a-f0-9]{24}$/.test(claim) ? claim : undefined,
+        };
+      }
+    } catch {}
+  }
+  return { orderNo: trimmed.toUpperCase() };
 }
 
 // 【功能】读取浏览器本地保存的订单号列表
@@ -114,16 +159,20 @@ function saveOrderNoLocally(orderNo: string) {
 // 【功能】从浏览器本地移除已取消或失效的历史订单记录
 function removeOrderNoLocally(orderNo: string) {
   if (typeof window === "undefined" || !orderNo) return;
+  const normNo = orderNo.trim().toUpperCase();
   try {
-    const next = readSavedOrderNos().filter((x) => x !== orderNo);
+    const next = readSavedOrderNos().filter(
+      (x) => x.trim().toUpperCase() !== normNo
+    );
     window.localStorage.setItem(LOCAL_ORDERS_KEY, JSON.stringify(next));
-    const claims = readSavedOrderClaims();
-    if (orderNo in claims) {
-      delete claims[orderNo];
-      window.localStorage.setItem(LOCAL_ORDER_CLAIMS_KEY, JSON.stringify(claims));
+    const map = readSavedOrderClaimsMap();
+    if (map.delete(normNo)) {
+      window.localStorage.setItem(
+        LOCAL_ORDER_CLAIMS_KEY,
+        JSON.stringify(Object.fromEntries(map.entries()))
+      );
     }
-  } catch {
-  }
+  } catch {}
 }
 
 // 【功能】对接真实后端 API 的主页面容器与订单轮询控制器
@@ -133,6 +182,55 @@ export default function HomePage() {
   const [apiMode, setApiMode] = useState<"live" | "demo" | "fallback">("demo");
   const [plans, setPlans] = useState<PlanItem[]>(CATALOG_PLANS);
   const [orders, setOrders] = useState<SubscriptionOrder[]>([]);
+  const [sessionClaims, setSessionClaims] = useState<Map<string, string>>(
+    () => new Map()
+  );
+
+  const rememberOrderClaim = useCallback(
+    (orderNo: string, claimToken?: string) => {
+      if (!orderNo || !claimToken) return;
+      const normNo = orderNo.trim().toUpperCase();
+      const normTok = claimToken.trim().toLowerCase();
+      if (
+        !/^OP-[A-Z0-9-]{6,40}$/.test(normNo) ||
+        !/^[a-f0-9]{24}$/.test(normTok)
+      ) {
+        return;
+      }
+      saveOrderClaimLocally(normNo, normTok);
+      setSessionClaims((prev) => {
+        const next = new Map(prev);
+        next.set(normNo, normTok);
+        return next;
+      });
+    },
+    []
+  );
+
+  const resolveOrderClaim = useCallback(
+    (orderNo: string, explicitClaim?: string): string => {
+      const normNo = (orderNo || "").trim().toUpperCase();
+      if (explicitClaim && /^[a-f0-9]{24}$/i.test(explicitClaim.trim())) {
+        return explicitClaim.trim().toLowerCase();
+      }
+      return (
+        sessionClaims.get(normNo) ||
+        readSavedOrderClaimsMap().get(normNo) ||
+        ""
+      );
+    },
+    [sessionClaims]
+  );
+
+  const buildSignedActivateHref = useCallback(
+    (orderNo: string, explicitClaim?: string): string => {
+      const normNo = orderNo.trim().toUpperCase();
+      const claim = resolveOrderClaim(normNo, explicitClaim);
+      const base = `/activate?orderNo=${encodeURIComponent(normNo)}`;
+      return claim ? `${base}&claim=${encodeURIComponent(claim)}` : base;
+    },
+    [resolveOrderClaim]
+  );
   const [activeOrderNo, setActiveOrderNo] = useState<string | null>(null);
   const [activePaymentSession, setActivePaymentSession] =
     useState<PaymentSessionInfo | null>(null);
@@ -325,10 +423,14 @@ export default function HomePage() {
       if (tabParam === "orders" || tabParam === "assistant" || tabParam === "subscribe") {
         setActiveTab(tabParam);
       }
-      const paidNo = sp.get("paidOrderNo")?.trim();
+      const paidNo = sp.get("paidOrderNo")?.trim().toUpperCase();
+      const paidClaim = sp.get("claim")?.trim().toLowerCase();
       if (paidNo) {
         saveOrderNoLocally(paidNo);
-        router.replace(`/activate?orderNo=${encodeURIComponent(paidNo)}`);
+        if (paidClaim) {
+          rememberOrderClaim(paidNo, paidClaim);
+        }
+        router.replace(buildSignedActivateHref(paidNo, paidClaim));
         return;
       }
     }
@@ -350,9 +452,9 @@ export default function HomePage() {
       const targetNo = activeOrder.orderNo;
       setActiveOrderNo(null);
       setActivePaymentSession(null);
-      router.push(`/activate?orderNo=${encodeURIComponent(targetNo)}`);
+      router.push(buildSignedActivateHref(targetNo));
     }
-  }, [activeOrder, router]);
+  }, [activeOrder, buildSignedActivateHref, router]);
 
   const pendingCount = useMemo(() => {
     return orders.filter(
@@ -448,7 +550,7 @@ export default function HomePage() {
         return null;
       }
       saveOrderNoLocally(data.order.orderNo);
-      saveOrderClaimLocally(data.order.orderNo, data.claimToken);
+      rememberOrderClaim(data.order.orderNo, data.claimToken);
       upsertOrder(data.order);
       setActivePaymentSession(data.paymentSession ?? null);
       setActiveOrderNo(data.order.orderNo);
@@ -464,12 +566,15 @@ export default function HomePage() {
   ): Promise<{ ok: boolean; error?: string }> => {
     setPayingOrder(true);
     try {
-      const claimToken = readSavedOrderClaims()[orderNo];
+      const claimToken = resolveOrderClaim(orderNo);
       const res = await fetch(
         `/api/orders/${encodeURIComponent(orderNo)}/activate`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(claimToken ? { "X-Order-Claim": claimToken } : {}),
+          },
           body: JSON.stringify({ sessionJson: credentialRaw, claimToken }),
         }
       );
@@ -517,7 +622,7 @@ export default function HomePage() {
         return null;
       }
       saveOrderNoLocally(data.order.orderNo);
-      saveOrderClaimLocally(data.order.orderNo, data.claimToken);
+      rememberOrderClaim(data.order.orderNo, data.claimToken);
       upsertOrder(data.order);
       setActiveOrderNo(data.order.orderNo);
       setTimeout(() => {
@@ -574,20 +679,36 @@ export default function HomePage() {
   };
 
   const handleSearchRemoteOrder = async (query: string) => {
-    const res = await fetch(`/api/orders?q=${encodeURIComponent(query)}`, {
-      cache: "no-store",
-    });
+    const parsed = parseOrderOrActivateLink(query);
+    if (!parsed.orderNo) return;
+    if (parsed.claimToken) {
+      rememberOrderClaim(parsed.orderNo, parsed.claimToken);
+    }
+    const res = await fetch(
+      `/api/orders?q=${encodeURIComponent(parsed.orderNo)}`,
+      {
+        cache: "no-store",
+      }
+    );
     if (!res.ok) return;
     const data = (await res.json()) as { orders?: SubscriptionOrder[] };
     if (Array.isArray(data.orders)) {
       for (const order of data.orders) {
+        saveOrderNoLocally(order.orderNo);
         upsertOrder(order);
       }
     }
   };
 
   const handleRemoveOrderLocally = useCallback((orderNo: string) => {
-    removeOrderNoLocally(orderNo);
+    const normNo = orderNo.trim().toUpperCase();
+    removeOrderNoLocally(normNo);
+    setSessionClaims((prev) => {
+      if (!prev.has(normNo)) return prev;
+      const next = new Map(prev);
+      next.delete(normNo);
+      return next;
+    });
     setOrders((prev) => prev.filter((o) => o.orderNo !== orderNo));
     setActiveOrderNo((prev) => (prev === orderNo ? null : prev));
     setActivePaymentSession((prev) =>
@@ -600,7 +721,7 @@ export default function HomePage() {
       if (!orderNo) return;
       setCancellingOrderNo(orderNo);
       try {
-        const claimToken = readSavedOrderClaims()[orderNo];
+        const claimToken = resolveOrderClaim(orderNo);
         const res = await fetch(
           `/api/orders/${encodeURIComponent(orderNo)}/cancel`,
           {
@@ -619,7 +740,7 @@ export default function HomePage() {
         if (data.alreadyPaid && data.order) {
           upsertOrder(data.order);
           setActiveOrderNo(null);
-          router.push(`/activate?orderNo=${encodeURIComponent(data.order.orderNo)}`);
+          router.push(buildSignedActivateHref(data.order.orderNo, claimToken));
           return;
         }
 
@@ -648,7 +769,14 @@ export default function HomePage() {
         setCancellingOrderNo((prev) => (prev === orderNo ? null : prev));
       }
     },
-    [orders, upsertOrder, handleRemoveOrderLocally]
+    [
+      orders,
+      upsertOrder,
+      handleRemoveOrderLocally,
+      resolveOrderClaim,
+      buildSignedActivateHref,
+      router,
+    ]
   );
 
   useEffect(() => {
@@ -712,6 +840,11 @@ export default function HomePage() {
               })
             }
             activeOrder={activeOrder}
+            activeOrderClaimToken={
+              activeOrder
+                ? resolveOrderClaim(activeOrder.orderNo) || undefined
+                : undefined
+            }
             epayConfigured={epayConfigured}
             epayChannels={epayChannels}
             cryptoConfigured={cryptoConfigured}
@@ -743,7 +876,7 @@ export default function HomePage() {
             onResumePayment={(orderNo) => {
               const target = orders.find((o) => o.orderNo === orderNo);
               if (target && target.status !== "pending_payment") {
-                router.push(`/activate?orderNo=${encodeURIComponent(orderNo)}`);
+                router.push(buildSignedActivateHref(orderNo));
                 return;
               }
               setActiveOrderNo(orderNo);

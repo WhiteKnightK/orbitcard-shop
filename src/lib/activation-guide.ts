@@ -4,8 +4,7 @@ import {
   ServiceCode,
 } from "@/types/subscription";
 
-const GOOGLE_EXTENSION_URL =
-  "https://file.orbitcard.cc/extensions/google-cookie.zip";
+const GOOGLE_EXTENSION_URL = "/api/redeem/google-extension";
 
 const SERVER_ACTIVATION_GUIDES: Record<ServiceCode, ActivationGuideInfo> = {
   chatgpt: {

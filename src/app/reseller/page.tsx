@@ -222,7 +222,12 @@ export default function ResellerPortalPage() {
   const [creatingTopup, setCreatingTopup] = useState(false);
   const [topupModalOpen, setTopupModalOpen] = useState(false);
   const [topupOrder, setTopupOrder] = useState<SubscriptionOrder | null>(null);
+  const [topupClaimToken, setTopupClaimToken] = useState<string>("");
   const [epayQrUrl, setEpayQrUrl] = useState<string | null>(null);
+  const [epayQrDataUrl, setEpayQrDataUrl] = useState<string | null>(null);
+  const [epayQrMoney, setEpayQrMoney] = useState<string | null>(null);
+  const [epayFixedMatched, setEpayFixedMatched] = useState(true);
+  const [epayQrError, setEpayQrError] = useState<string | null>(null);
   const [epayPayLink, setEpayPayLink] = useState<string | null>(null);
 
   const [catalogCategory, setCatalogCategory] = useState<
@@ -470,6 +475,56 @@ export default function ResellerPortalPage() {
     }
   };
 
+  const fetchTopupEpayQr = async (
+    orderNo: string,
+    method: "alipay" | "wxpay"
+  ) => {
+    setEpayQrUrl(null);
+    setEpayQrDataUrl(null);
+    setEpayQrMoney(null);
+    setEpayFixedMatched(true);
+    setEpayQrError(null);
+    setEpayPayLink(null);
+    try {
+      const qrRes = await fetch(
+        `/api/orders/${encodeURIComponent(orderNo)}/epay`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: method }),
+        }
+      );
+      const qrData = (await qrRes.json()) as {
+        error?: string;
+        qrcode?: string;
+        qrCode?: string;
+        qrcodeDataUrl?: string;
+        money?: string;
+        fixedAmountMatched?: boolean;
+        mobileWakeupUrl?: string;
+        payUrl?: string;
+      };
+      if (!qrRes.ok) {
+        const msg = qrData.error || "获取支付二维码失败";
+        setEpayQrError(msg);
+        toast.error(msg);
+        return;
+      }
+      const rawQr = qrData.qrcode || qrData.qrCode || qrData.payUrl || null;
+      setEpayQrDataUrl(qrData.qrcodeDataUrl || null);
+      setEpayQrUrl(rawQr);
+      setEpayQrMoney(qrData.money || null);
+      setEpayFixedMatched(Boolean(qrData.fixedAmountMatched));
+      setEpayPayLink(qrData.mobileWakeupUrl || qrData.payUrl || null);
+      if (!qrData.qrcodeDataUrl && !rawQr) {
+        setEpayQrError("支付网关未返回有效二维码，请点击重试");
+      }
+    } catch {
+      setEpayQrError("拉取支付二维码网络超时，请点击重试");
+      toast.error("网络异常，请稍后重试");
+    }
+  };
+
   const handleCreateTopup = async () => {
     const amt = Number(topupAmount);
     if (!Number.isFinite(amt) || amt < 20) {
@@ -478,6 +533,9 @@ export default function ResellerPortalPage() {
     }
     setCreatingTopup(true);
     setEpayQrUrl(null);
+    setEpayQrDataUrl(null);
+    setEpayQrMoney(null);
+    setEpayQrError(null);
     setEpayPayLink(null);
     try {
       const res = await fetch("/api/reseller/topup", {
@@ -488,41 +546,29 @@ export default function ResellerPortalPage() {
       const data = (await res.json()) as {
         error?: string;
         order?: SubscriptionOrder;
+        claimToken?: string;
       };
       if (!res.ok || !data.order) {
         toast.error(data.error || "创建充值单失败");
         return;
       }
+      const claim =
+        typeof data.claimToken === "string" ? data.claimToken.trim() : "";
       setTopupOrder(data.order);
+      setTopupClaimToken(claim);
       setTopupModalOpen(true);
 
       if (topupMethod === "crypto") {
         window.open(
-          `/pay/crypto?orderNo=${encodeURIComponent(data.order.orderNo)}`,
+          `/pay/crypto?orderNo=${encodeURIComponent(data.order.orderNo)}${
+            claim ? `&claim=${encodeURIComponent(claim)}` : ""
+          }`,
           "_blank"
         );
         return;
       }
 
-      const qrRes = await fetch(
-        `/api/orders/${encodeURIComponent(data.order.orderNo)}/epay`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: topupMethod }),
-        }
-      );
-      const qrData = (await qrRes.json()) as {
-        error?: string;
-        qrCode?: string;
-        payUrl?: string;
-      };
-      if (!qrRes.ok) {
-        toast.error(qrData.error || "获取支付二维码失败");
-        return;
-      }
-      setEpayQrUrl(qrData.qrCode || qrData.payUrl || null);
-      setEpayPayLink(qrData.payUrl || null);
+      await fetchTopupEpayQr(data.order.orderNo, topupMethod);
     } catch {
       toast.error("网络异常，请稍后重试");
     } finally {
@@ -1575,7 +1621,7 @@ export default function ResellerPortalPage() {
                                 USDT / USDC 链上直充
                               </div>
                               <div className="mt-0.5 text-[11px] text-slate-500">
-                                支持 Arbitrum / Base / Solana 等 8 链
+                                支持 Base / Arbitrum / BSC / Polygon 等 8 条 EVM 链
                               </div>
                             </div>
                           </div>
@@ -2735,9 +2781,40 @@ export default function ResellerPortalPage() {
               </div>
             ) : (
               <>
-                {epayQrUrl ? (
+                {epayQrDataUrl ? (
+                  <div className="mx-auto inline-block space-y-2 rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm">
+                    <img
+                      src={epayQrDataUrl}
+                      alt="支付收款二维码"
+                      className="mx-auto h-48 w-48 rounded-lg"
+                    />
+                    {epayQrMoney && !epayFixedMatched && (
+                      <div className="rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+                        扫码后请准确输入：{epayQrMoney} 元
+                      </div>
+                    )}
+                  </div>
+                ) : epayQrUrl ? (
                   <div className="mx-auto inline-block rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm">
-                    <QRCodeSVG value={epayQrUrl} size={180} />
+                    <QRCodeSVG value={epayQrUrl} size={188} />
+                  </div>
+                ) : epayQrError ? (
+                  <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-700">
+                    <div>{epayQrError}</div>
+                    {topupMethod !== "crypto" && (
+                      <ConsoleButton
+                        tone="outline"
+                        onClick={() =>
+                          void fetchTopupEpayQr(
+                            topupOrder.orderNo,
+                            topupMethod
+                          )
+                        }
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>重新获取二维码</span>
+                      </ConsoleButton>
+                    )}
                   </div>
                 ) : topupMethod !== "crypto" ? (
                   <div className="flex items-center justify-center py-8 text-slate-500">
@@ -2769,7 +2846,11 @@ export default function ResellerPortalPage() {
                     <a
                       href={`/pay/crypto?orderNo=${encodeURIComponent(
                         topupOrder.orderNo
-                      )}`}
+                      )}${
+                        topupClaimToken
+                          ? `&claim=${encodeURIComponent(topupClaimToken)}`
+                          : ""
+                      }`}
                       target="_blank"
                       rel="noreferrer"
                     >

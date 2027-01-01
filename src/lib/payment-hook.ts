@@ -1,11 +1,26 @@
 import crypto from "crypto";
 import QRCode from "qrcode";
+import { signOrderClaimToken } from "@/lib/order-store";
 import { isOrbitcardConfigured } from "@/lib/orbitcard";
+import { sanitizeHttpOrigin } from "@/lib/reseller-store";
 import {
   findFixedQrCode,
   getEpayGatewayConfig,
 } from "@/lib/site-config-store";
 import { SubscriptionOrder } from "@/types/subscription";
+
+// 【功能】解析支付回调与返回链接的安全站点根地址（优先信任 SITE_BASE_URL 与后台配置，剥离异常 Host 头）
+function resolveSafePaymentOrigin(
+  epaySiteBaseUrl?: string,
+  requestOrigin?: string
+): string {
+  return (
+    sanitizeHttpOrigin(process.env.SITE_BASE_URL) ||
+    sanitizeHttpOrigin(epaySiteBaseUrl) ||
+    sanitizeHttpOrigin(requestOrigin) ||
+    "http://localhost:3000"
+  );
+}
 
 export type EpayChannelType = "alipay" | "wxpay";
 
@@ -203,13 +218,12 @@ export async function createEpayQrOrder(
     throw new Error(`Payment channel ${type} is not enabled`);
   }
 
-  const origin = (
-    epay.siteBaseUrl ||
-    requestOrigin ||
-    "http://localhost:3000"
-  ).replace(/\/+$/, "");
+  const origin = resolveSafePaymentOrigin(epay.siteBaseUrl, requestOrigin);
+  const claimToken = signOrderClaimToken(order.orderNo);
   const notifyUrl = `${origin}/api/payment/webhook`;
-  const returnUrl = `${origin}/activate?orderNo=${encodeURIComponent(order.orderNo)}`;
+  const returnUrl = `${origin}/activate?orderNo=${encodeURIComponent(
+    order.orderNo
+  )}&claim=${encodeURIComponent(claimToken)}`;
 
   const base = epay.apiUrl
     .replace(/\/+$/, "")
@@ -355,12 +369,12 @@ export async function createDirectPaymentSession(
   const epay = getEpayGatewayConfig();
 
   if (epay.apiUrl && epay.pid && epay.key) {
-    const origin = (epay.siteBaseUrl || requestOrigin || "http://localhost:3000").replace(
-      /\/+$/,
-      ""
-    );
+    const origin = resolveSafePaymentOrigin(epay.siteBaseUrl, requestOrigin);
+    const claimToken = signOrderClaimToken(order.orderNo);
     const notifyUrl = `${origin}/api/payment/webhook`;
-    const returnUrl = `${origin}/activate?orderNo=${encodeURIComponent(order.orderNo)}`;
+    const returnUrl = `${origin}/activate?orderNo=${encodeURIComponent(
+      order.orderNo
+    )}&claim=${encodeURIComponent(claimToken)}`;
 
     return {
       provider: "epay",

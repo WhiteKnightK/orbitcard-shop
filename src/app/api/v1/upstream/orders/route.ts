@@ -48,6 +48,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const deliveryMode: "code_only" | "whitelabel_link" =
+    payload.delivery_mode === "code_only" ? "code_only" : "whitelabel_link";
+
   const result = await purchaseWholesaleCards({
     resellerId: auth.reseller.id,
     skuId: Number(payload.sku_id),
@@ -60,6 +63,7 @@ export async function POST(request: NextRequest) {
       typeof payload.callback_url === "string" ? payload.callback_url : undefined,
     traceId: typeof payload.trace_id === "string" ? payload.trace_id : undefined,
     originHint: request.nextUrl.origin,
+    deliveryMode,
   });
 
   if (!result.ok) {

@@ -145,6 +145,55 @@ function tokenIcon(symbol: string): string {
     : "/brand/payout/usdc.svg";
 }
 
+const LOCAL_ORDER_CLAIMS_KEY = "orbitpay.order_claims";
+
+// 【功能】读取本地存储的订单归属权签名 Map（严格校验键值格式防原型链属性注入）
+function readSavedOrderClaimsMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  if (typeof window === "undefined") return map;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ORDER_CLAIMS_KEY);
+    if (!raw) return map;
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        const normNo = k.trim().toUpperCase();
+        const normTok = typeof v === "string" ? v.trim().toLowerCase() : "";
+        if (
+          /^OP-[A-Z0-9-]{6,40}$/.test(normNo) &&
+          /^[a-f0-9]{24}$/.test(normTok)
+        ) {
+          map.set(normNo, normTok);
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+
+// 【功能】保存单笔订单归属权签名到本地（通过 Map 构造消除动态属性注入）
+function saveOrderClaimLocally(orderNo: string, claimToken?: string) {
+  if (typeof window === "undefined" || !orderNo || !claimToken) return;
+  const normNo = orderNo.trim().toUpperCase();
+  const normTok = claimToken.trim().toLowerCase();
+  if (
+    !/^OP-[A-Z0-9-]{6,40}$/.test(normNo) ||
+    !/^[a-f0-9]{24}$/.test(normTok)
+  ) {
+    return;
+  }
+  try {
+    const map = readSavedOrderClaimsMap();
+    map.delete(normNo);
+    map.set(normNo, normTok);
+    const entries = Array.from(map.entries()).slice(-50);
+    window.localStorage.setItem(
+      LOCAL_ORDER_CLAIMS_KEY,
+      JSON.stringify(Object.fromEntries(entries))
+    );
+  } catch {}
+}
+
 // 【功能】缩短链上交易哈希用于收据行内展示
 function shortTxHash(hash: string): string {
   const s = (hash || "").trim();
@@ -156,7 +205,27 @@ function shortTxHash(hash: string): string {
 function CryptoPayCheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const orderNo = (searchParams.get("orderNo") || "").trim();
+  const orderNo = (searchParams.get("orderNo") || "").trim().toUpperCase();
+  const queryClaim = (searchParams.get("claim") || "").trim().toLowerCase();
+
+  const resolvedClaimToken = useMemo(() => {
+    if (/^[a-f0-9]{24}$/.test(queryClaim)) return queryClaim;
+    if (!orderNo) return "";
+    return readSavedOrderClaimsMap().get(orderNo) || "";
+  }, [orderNo, queryClaim]);
+
+  useEffect(() => {
+    if (!orderNo || !/^[a-f0-9]{24}$/.test(queryClaim)) return;
+    saveOrderClaimLocally(orderNo, queryClaim);
+  }, [orderNo, queryClaim]);
+
+  const activateOrderHref = useMemo(() => {
+    if (!orderNo) return "/activate";
+    const base = `/activate?orderNo=${encodeURIComponent(orderNo)}`;
+    return resolvedClaimToken
+      ? `${base}&claim=${encodeURIComponent(resolvedClaimToken)}`
+      : base;
+  }, [orderNo, resolvedClaimToken]);
 
   const [session, setSession] = useState<CryptoCheckoutPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -194,9 +263,7 @@ function CryptoPayCheckoutContent() {
   const lastUserActivityAtRef = useRef<number>(Date.now());
 
   const backHref =
-    orderNo && session?.status === "paid"
-      ? `/activate?orderNo=${encodeURIComponent(orderNo)}`
-      : "/";
+    orderNo && session?.status === "paid" ? activateOrderHref : "/";
 
   const loadSession = useCallback(
     async (
@@ -507,15 +574,7 @@ function CryptoPayCheckoutContent() {
     setCancelling(true);
     setActionError(null);
     try {
-      let claimToken: string | undefined;
-      try {
-        const raw = window.localStorage.getItem("orbitpay.order_claims");
-        if (raw) {
-          const parsed = JSON.parse(raw) as Record<string, string>;
-          claimToken = parsed?.[orderNo];
-        }
-      } catch {
-      }
+      const claimToken = resolvedClaimToken || undefined;
       const res = await fetch(
         `/api/orders/${encodeURIComponent(orderNo)}/cancel`,
         {
@@ -530,7 +589,7 @@ function CryptoPayCheckoutContent() {
         error?: string;
       };
       if (data.alreadyPaid) {
-        router.push(`/activate?orderNo=${encodeURIComponent(orderNo)}`);
+        router.push(activateOrderHref);
         return;
       }
       if (!res.ok && res.status !== 403 && res.status !== 404) {
@@ -549,10 +608,10 @@ function CryptoPayCheckoutContent() {
     if (!isSettledPaid || !orderNo) return;
     if (overpaidUsd > 0.01) return;
     const timer = window.setTimeout(() => {
-      router.push(`/activate?orderNo=${encodeURIComponent(orderNo)}`);
+      router.push(activateOrderHref);
     }, 2200);
     return () => window.clearTimeout(timer);
-  }, [isSettledPaid, overpaidUsd, orderNo, router]);
+  }, [isSettledPaid, overpaidUsd, orderNo, activateOrderHref, router]);
 
   if (loading) {
     return (
@@ -861,7 +920,7 @@ function CryptoPayCheckoutContent() {
               ) : null}
 
               <Link
-                href={`/activate?orderNo=${encodeURIComponent(orderNo)}`}
+                href={activateOrderHref}
                 className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-zinc-950 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
               >
                 <span>前往填写凭证激活套餐</span>

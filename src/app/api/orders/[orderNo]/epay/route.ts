@@ -29,6 +29,12 @@ export async function POST(
     if (!existing) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
+    if (existing.paymentMethod !== "direct") {
+      return NextResponse.json(
+        { error: "Redeem code orders do not use direct payment checkout" },
+        { status: 400 }
+      );
+    }
     if (existing.status !== "pending_payment") {
       return NextResponse.json(
         {

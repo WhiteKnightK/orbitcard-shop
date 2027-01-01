@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerActivationGuide } from "@/lib/activation-guide";
-import { recordAnalyticsEvent } from "@/lib/analytics-store";
 import {
   checkRateLimit,
   getClientIp,
   parseJsonObject,
 } from "@/lib/rate-limit";
-import { getRedeemCode } from "@/lib/redeem-store";
+import { lookupPublicRedeemCode } from "@/lib/redeem-service";
 
-// 【功能】校验用户输入的卡密并返回对应的账号类型、套餐与地区信息（含防爆破限流）
+// 【功能】校验用户输入的卡密并返回无拿货价、无渠道痕迹的套餐与指引信息（含防爆破限流）
 export async function POST(request: NextRequest) {
   const rl = checkRateLimit(
     "redeem_lookup",
@@ -33,65 +31,26 @@ export async function POST(request: NextRequest) {
     }
     const rawCode =
       typeof body.code === "string" ? body.code.trim().slice(0, 64) : "";
-    if (!rawCode) {
-      return NextResponse.json(
-        { error: "Redeem code is required" },
-        { status: 400 }
-      );
-    }
-
-    const record = getRedeemCode(rawCode);
-    if (!record) {
-      return NextResponse.json(
-        { error: "卡密不存在，请核对后重试" },
-        { status: 404 }
-      );
-    }
 
     const visitorId = request.cookies.get("orbit_vid")?.value || "anonymous";
-    recordAnalyticsEvent({
+    const result = lookupPublicRedeemCode({
+      rawCode,
       visitorId,
-      eventType: "redeem_lookup",
-      serviceCode: record.serviceCode,
-      planType: record.planType,
-      planName: record.planName,
-      paymentRegion: record.paymentRegion,
-      amountCny: record.priceCny,
-      paymentMethod: "redeem_code",
-      path: "/",
+      analyticsPath: "/",
     });
 
-    if (record.status === "used") {
+    if (!result.ok) {
       return NextResponse.json(
         {
-          error: "该卡密已被核销使用",
-          codeInfo: {
-            status: record.status,
-          },
+          error: result.error,
+          ...(result.status ? { codeInfo: { status: result.status } } : {}),
         },
-        { status: 409 }
-      );
-    }
-
-    if (record.status === "disabled") {
-      return NextResponse.json(
-        { error: "该卡密已被管理员作废，请联系客服" },
-        { status: 410 }
+        { status: result.httpStatus }
       );
     }
 
     return NextResponse.json({
-      codeInfo: {
-        code: record.code,
-        serviceCode: record.serviceCode,
-        planType: record.planType,
-        planName: record.planName,
-        paymentRegion: record.paymentRegion,
-        seatQuantity: record.seatQuantity,
-        priceCny: record.priceCny,
-        status: record.status,
-        activationGuide: getServerActivationGuide(record.serviceCode),
-      },
+      codeInfo: result.codeInfo,
     });
   } catch {
     return NextResponse.json(

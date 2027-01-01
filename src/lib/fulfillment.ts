@@ -50,7 +50,16 @@ const globalCardCreateState = globalThis as unknown as {
   __orbitCreatingCard?: boolean;
   __orbitServiceCooldownCards?: Map<string, number>;
   __orbitOrderFailedBins?: Map<string, Set<string>>;
+  __orbitSyncPollsInFlight?: Set<string>;
 };
+
+// 【功能】获取正在执行上游状态轮询的订单并发锁集合
+function getSyncPollsInFlightSet(): Set<string> {
+  if (!globalCardCreateState.__orbitSyncPollsInFlight) {
+    globalCardCreateState.__orbitSyncPollsInFlight = new Set();
+  }
+  return globalCardCreateState.__orbitSyncPollsInFlight;
+}
 
 // 【功能】获取单笔订单在异步换卡过程中已尝试失败过的卡段集合（确保每次换卡跨不同 BIN）
 function getOrderFailedBins(orderNo: string): Set<string> {
@@ -270,25 +279,27 @@ async function autoCreateAvailableCard(
 
       if (st === "success" && completed && Number.isInteger(cardId) && cardId > 0) {
         locked.add(cardId);
-        const fresh = await getCardDetail(cardId);
-        if (
-          fresh.httpStatus === 200 &&
-          fresh.envelope.code === 0 &&
-          fresh.envelope.data
-        ) {
-          return {
-            cardId,
-            balanceUsd: parseBalance(
-              fresh.envelope.data.available_amount ??
-                fresh.envelope.data.available_balance ??
-                fresh.envelope.data.balance
-            ),
-            minRetainedUsd: parseBalance(
-              fresh.envelope.data.min_retained_balance
-            ),
-            productCode,
-          };
-        }
+        try {
+          const fresh = await getCardDetail(cardId);
+          if (
+            fresh.httpStatus === 200 &&
+            fresh.envelope.code === 0 &&
+            fresh.envelope.data
+          ) {
+            return {
+              cardId,
+              balanceUsd: parseBalance(
+                fresh.envelope.data.available_amount ??
+                  fresh.envelope.data.available_balance ??
+                  fresh.envelope.data.balance
+              ),
+              minRetainedUsd: parseBalance(
+                fresh.envelope.data.min_retained_balance
+              ),
+              productCode,
+            };
+          }
+        } catch {}
         return {
           cardId,
           balanceUsd: parseBalance(amountStr),
@@ -442,22 +453,24 @@ async function acquireAvailableCard(
   const chosen = cards[0];
   locked.add(chosen.cardId);
 
-  const fresh = await getCardDetail(chosen.cardId);
-  if (fresh.httpStatus === 200 && fresh.envelope.code === 0 && fresh.envelope.data) {
-    return {
-      cardId: chosen.cardId,
-      balanceUsd: parseBalance(
-        fresh.envelope.data.available_amount ??
-          fresh.envelope.data.available_balance ??
-          fresh.envelope.data.balance
-      ),
-      minRetainedUsd: parseBalance(
-        fresh.envelope.data.min_retained_balance ?? chosen.minRetainedUsd
-      ),
-      productCode: chosen.productCode,
-      isFreshCard: false,
-    };
-  }
+  try {
+    const fresh = await getCardDetail(chosen.cardId);
+    if (fresh.httpStatus === 200 && fresh.envelope.code === 0 && fresh.envelope.data) {
+      return {
+        cardId: chosen.cardId,
+        balanceUsd: parseBalance(
+          fresh.envelope.data.available_amount ??
+            fresh.envelope.data.available_balance ??
+            fresh.envelope.data.balance
+        ),
+        minRetainedUsd: parseBalance(
+          fresh.envelope.data.min_retained_balance ?? chosen.minRetainedUsd
+        ),
+        productCode: chosen.productCode,
+        isFreshCard: false,
+      };
+    }
+  } catch {}
   return {
     cardId: chosen.cardId,
     balanceUsd: chosen.balanceUsd,
@@ -566,7 +579,11 @@ async function cooldownAndSweepFailedCard(
 // 【功能】支付完成后触发真实 Orbitcard 自动选卡补款与订阅下单（支持异步拒付后强制换新卡重提）
 export async function fulfillPaidOrder(
   orderNo: string,
-  options?: { forceFreshFirst?: boolean; excludeCardId?: number }
+  options?: {
+    forceFreshFirst?: boolean;
+    excludeCardId?: number;
+    callerHoldsInFlightLock?: boolean;
+  }
 ): Promise<{ order: SubscriptionOrder; mode: "live" | "demo" }> {
   const preCheck = getStoredOrder(orderNo);
   if (!preCheck) {
@@ -574,14 +591,16 @@ export async function fulfillPaidOrder(
   }
 
   const inFlight = getInFlightOrdersSet();
-  if (inFlight.has(orderNo)) {
-    return {
-      order: toPublicOrder(preCheck),
-      mode: isOrbitcardConfigured() ? "live" : "demo",
-    };
+  const callerHoldsLock = Boolean(options?.callerHoldsInFlightLock);
+  if (!callerHoldsLock) {
+    if (inFlight.has(orderNo)) {
+      return {
+        order: toPublicOrder(preCheck),
+        mode: isOrbitcardConfigured() ? "live" : "demo",
+      };
+    }
+    inFlight.add(orderNo);
   }
-
-  inFlight.add(orderNo);
   try {
     const existing = getStoredOrder(orderNo);
     if (!existing) {
@@ -591,7 +610,8 @@ export async function fulfillPaidOrder(
     if (
       existing.status !== "pending_payment" &&
       existing.status !== "cancelled" &&
-      existing.status !== "awaiting_credential"
+      existing.status !== "awaiting_credential" &&
+      existing.status !== "queued"
     ) {
       return {
         order: toPublicOrder(existing),
@@ -648,7 +668,7 @@ export async function fulfillPaidOrder(
             captcha: {
               id: `cap_${orderNo.slice(-4)}`,
               status: "pending",
-              url: "https://orbitcard.cc",
+              url: "https://chatgpt.com",
               expiresAt: new Date(Date.now() + 300_000).toISOString(),
             },
           });
@@ -884,11 +904,13 @@ export async function fulfillPaidOrder(
     });
     return { order: toPublicOrder(failed), mode: "live" };
   } finally {
-    inFlight.delete(orderNo);
+    if (!callerHoldsLock) {
+      inFlight.delete(orderNo);
+    }
   }
 }
 
-// 【功能】节流轮询 Orbitcard getSubscription 并实时透传状态与人机验证链接
+// 【功能】节流轮询上游订阅进度并实时透传状态与人机验证链接（含并发防重入换卡锁）
 export async function syncOrderWithUpstream(
   orderNo: string,
   force = false
@@ -897,9 +919,13 @@ export async function syncOrderWithUpstream(
   if (!order) return null;
 
   const now = Date.now();
+  const inFlight = getInFlightOrdersSet();
 
   if (order.status === "pending_payment") {
     if (order.paymentMethod !== "direct") {
+      return toPublicOrder(order);
+    }
+    if (inFlight.has(orderNo)) {
       return toPublicOrder(order);
     }
     if (!force && order.lastPolledAt && now - order.lastPolledAt < 6_000) {
@@ -931,18 +957,18 @@ export async function syncOrderWithUpstream(
       const claimedFirstPay = claimOrderPaymentTransition(orderNo);
       const fulfilled = await fulfillPaidOrder(orderNo);
       if (claimedFirstPay) {
+        const latest = getStoredOrder(orderNo) ?? order;
         recordAnalyticsEvent({
           visitorId: cryptoPaidValid ? "crypto_active_poll" : "epay_active_poll",
           eventType: "order_paid",
-          serviceCode: fulfilled.order.serviceCode,
-          planType: fulfilled.order.planType,
-          planName: fulfilled.order.planName,
-          paymentRegion: fulfilled.order.paymentRegion,
-          amountCny: fulfilled.order.amountCny,
-          paymentMethod: fulfilled.order.paymentMethod,
+          serviceCode: latest.serviceCode,
+          planType: latest.planType,
+          planName: latest.planName,
+          paymentRegion: latest.paymentRegion,
+          amountCny: latest.amountCny,
+          paymentMethod: latest.paymentMethod,
           path: "/api/orders/[orderNo]",
         });
-        const latest = getStoredOrder(orderNo) ?? order;
         notifyPaymentReceived({
           orderNo: latest.orderNo,
           planName: latest.planName,
@@ -963,27 +989,59 @@ export async function syncOrderWithUpstream(
   if (
     order.status === "awaiting_credential" ||
     order.status === "succeeded" ||
-    order.status === "failed"
+    order.status === "failed" ||
+    order.status === "cancelled"
   ) {
+    return toPublicOrder(order);
+  }
+
+  if (order.status === "queued" && !order.upstreamTaskNo) {
+    if (inFlight.has(orderNo)) {
+      return toPublicOrder(order);
+    }
+    const hasCred = Boolean(peekOrderCredential(orderNo));
+    if (!hasCred || countActiveUpstreamOrders() < MAX_UPSTREAM_CONCURRENCY) {
+      const drained = await fulfillPaidOrder(orderNo);
+      return drained.order;
+    }
     return toPublicOrder(order);
   }
 
   if (!isOrbitcardConfigured()) {
     return toPublicOrder(order);
   }
+  const syncPolls = getSyncPollsInFlightSet();
+  if (inFlight.has(orderNo) || syncPolls.has(orderNo)) {
+    return toPublicOrder(order);
+  }
   if (!force && order.lastPolledAt && now - order.lastPolledAt < POLL_THROTTLE_MS) {
     return toPublicOrder(order);
   }
 
+  syncPolls.add(orderNo);
+
   try {
+    updateStoredOrder(orderNo, { lastPolledAt: now });
+
     const query = order.upstreamTaskNo
       ? { task_no: order.upstreamTaskNo }
       : { client_order_no: order.orderNo };
 
     const res = await getSubscription(query);
     if (res.httpStatus !== 200 || res.envelope.code !== 0 || !res.envelope.data) {
-      updateStoredOrder(orderNo, { lastPolledAt: now });
-      return toPublicOrder(order);
+      return toPublicOrder(getStoredOrder(orderNo) ?? order);
+    }
+
+    const latestAfterPoll = getStoredOrder(orderNo);
+    if (
+      !latestAfterPoll ||
+      latestAfterPoll.upstreamTaskNo !== order.upstreamTaskNo ||
+      latestAfterPoll.status === "succeeded" ||
+      latestAfterPoll.status === "failed" ||
+      latestAfterPoll.status === "cancelled" ||
+      inFlight.has(orderNo)
+    ) {
+      return toPublicOrder(latestAfterPoll ?? order);
     }
 
     const d = res.envelope.data;
@@ -1006,11 +1064,13 @@ export async function syncOrderWithUpstream(
     const targetEmail =
       typeof d.targetEmail === "string" && d.targetEmail
         ? d.targetEmail
-        : order.targetEmail;
+        : latestAfterPoll.targetEmail;
     const failureMessage =
       typeof d.failureMessage === "string" && d.failureMessage
         ? d.failureMessage
         : undefined;
+    const nextFeeStatus =
+      typeof d.fee_status === "string" ? d.fee_status : latestAfterPoll.feeStatus;
 
     let ephemeralCaptcha: CaptchaTask | undefined;
     const rawCap = d.captcha as Record<string, unknown> | undefined;
@@ -1041,16 +1101,16 @@ export async function syncOrderWithUpstream(
       taskStatus === "failed" ||
       errorCode === "relay_tracking_timeout"
     ) {
-      let unchargedConfirmed = !order.cardId;
-      if (order.cardId) {
+      let unchargedConfirmed = !latestAfterPoll.cardId;
+      if (latestAfterPoll.cardId) {
         try {
-          const det = await getCardDetail(order.cardId);
+          const det = await getCardDetail(latestAfterPoll.cardId);
           const avail = parseBalance(
             det.envelope.data?.available_amount ??
               det.envelope.data?.available_balance ??
               det.envelope.data?.balance
           );
-          if (avail >= Math.max(0.5, order.estimatedUsd)) {
+          if (avail >= Math.max(0.5, latestAfterPoll.estimatedUsd)) {
             unchargedConfirmed = true;
           }
         } catch {}
@@ -1058,7 +1118,7 @@ export async function syncOrderWithUpstream(
       if (unchargedConfirmed) {
         mappedStatus = "failed";
         resolvedFailureMessage =
-          "上游通道连接支付网关超时未扣款，本次充值未完成，可重新提交凭证或联系客服退款。";
+          "直充通道连接收银台超时未扣款，本次充值未完成，可重新提交凭证或联系客服退款。";
       }
     } else if (stage === "awaiting_captcha") {
       mappedStatus = "awaiting_captcha";
@@ -1066,18 +1126,146 @@ export async function syncOrderWithUpstream(
       mappedStatus = "captcha_submitted";
     }
 
+    if (mappedStatus === "failed") {
+      const errReason = resolvedFailureMessage || "上游订阅失败";
+      const isUserCredErr = isCredentialOrAccountError(errReason);
+      const preRotateSnap = getStoredOrder(orderNo);
+      if (
+        !preRotateSnap ||
+        preRotateSnap.upstreamTaskNo !== order.upstreamTaskNo ||
+        preRotateSnap.status === "succeeded" ||
+        preRotateSnap.status === "failed" ||
+        preRotateSnap.status === "cancelled"
+      ) {
+        return toPublicOrder(preRotateSnap ?? order);
+      }
+
+      const asyncRotations = (
+        preRotateSnap.subscriptionIdempotencyKey.match(/_ar\d+/g) ?? []
+      ).length;
+      const cachedCred = peekOrderCredential(orderNo);
+
+      if (
+        !isUserCredErr &&
+        cachedCred &&
+        asyncRotations < MAX_CARD_ROTATIONS &&
+        !inFlight.has(orderNo)
+      ) {
+        inFlight.add(orderNo);
+        try {
+          updateStoredOrder(orderNo, {
+            status: "processing",
+            targetEmail,
+            feeStatus: nextFeeStatus,
+            lastPolledAt: Date.now(),
+          });
+
+          const failedCardId = preRotateSnap.cardId;
+          if (preRotateSnap.createCardProductCode) {
+            getOrderFailedBins(orderNo).add(preRotateSnap.createCardProductCode);
+          } else if (failedCardId) {
+            try {
+              const det = await getCardDetail(failedCardId);
+              const pCode = (
+                det.envelope.data as { product_code?: string } | undefined
+              )?.product_code;
+              if (pCode) getOrderFailedBins(orderNo).add(pCode);
+            } catch {}
+          }
+
+          const nextAr = asyncRotations + 1;
+          if (failedCardId) {
+            await cooldownAndSweepFailedCard(
+              preRotateSnap.serviceCode,
+              failedCardId,
+              preRotateSnap.orderNo,
+              10 + nextAr
+            );
+          }
+
+          const verifiedBeforeFulfill = getStoredOrder(orderNo);
+          if (
+            !verifiedBeforeFulfill ||
+            verifiedBeforeFulfill.upstreamTaskNo !== order.upstreamTaskNo ||
+            verifiedBeforeFulfill.status !== "processing"
+          ) {
+            return toPublicOrder(verifiedBeforeFulfill ?? preRotateSnap);
+          }
+
+          const arTag = `_ar${nextAr}`;
+          updateStoredOrder(orderNo, {
+            status: "awaiting_credential",
+            upstreamTaskNo: undefined,
+            subscriptionSucceeded: null,
+            failureMessage: undefined,
+            createCardIdempotencyKey: `${verifiedBeforeFulfill.createCardIdempotencyKey}${arTag}`,
+            createCardProductCode: undefined,
+            createCardInitialAmount: undefined,
+            rechargeIdempotencyKey: `${verifiedBeforeFulfill.rechargeIdempotencyKey}${arTag}`,
+            subscriptionIdempotencyKey: `${verifiedBeforeFulfill.subscriptionIdempotencyKey}${arTag}`,
+          });
+
+          const retried = await fulfillPaidOrder(orderNo, {
+            excludeCardId: failedCardId,
+            callerHoldsInFlightLock: true,
+          });
+          return retried.order;
+        } finally {
+          inFlight.delete(orderNo);
+        }
+      }
+
+      let finalFailureMsg = errReason;
+      consumeOrderCredential(orderNo);
+      if (
+        preRotateSnap.paymentMethod === "redeem_code" &&
+        preRotateSnap.redeemCode
+      ) {
+        const released = releaseRedeemCodeForOrder(
+          preRotateSnap.redeemCode,
+          orderNo
+        );
+        if (released && !finalFailureMsg.includes("卡密已自动退回")) {
+          finalFailureMsg = `${finalFailureMsg}；卡密已自动退回`;
+        }
+      }
+      const failedOrder = updateStoredOrder(orderNo, {
+        status: "failed",
+        subscriptionSucceeded: subSucceeded === null ? false : subSucceeded,
+        subscriptionCancelled: subCancelled,
+        targetEmail,
+        failureMessage: finalFailureMsg,
+        feeStatus: nextFeeStatus,
+        lastPolledAt: Date.now(),
+      })!;
+
+      if (failedOrder.cardId && !isUserCredErr) {
+        void cooldownAndSweepFailedCard(
+          failedOrder.serviceCode,
+          failedOrder.cardId,
+          failedOrder.orderNo,
+          9
+        );
+      }
+      notifyOrderFailure({
+        orderNo: failedOrder.orderNo,
+        planName: failedOrder.planName,
+        paymentRegion: failedOrder.paymentRegion,
+        amountCny: failedOrder.amountCny,
+        targetEmail: failedOrder.targetEmail,
+        reason: finalFailureMsg,
+      });
+      return toPublicOrder(failedOrder);
+    }
+
     const updated = updateStoredOrder(orderNo, {
       status: mappedStatus,
-      subscriptionSucceeded:
-        mappedStatus === "failed" && subSucceeded === null ? false : subSucceeded,
+      subscriptionSucceeded: subSucceeded,
       subscriptionCancelled: subCancelled,
       targetEmail,
-      failureMessage:
-        mappedStatus === "failed"
-          ? resolvedFailureMessage || "上游订阅失败"
-          : undefined,
-      feeStatus: typeof d.fee_status === "string" ? d.fee_status : order.feeStatus,
-      lastPolledAt: now,
+      failureMessage: undefined,
+      feeStatus: nextFeeStatus,
+      lastPolledAt: Date.now(),
     })!;
 
     if (mappedStatus === "succeeded") {
@@ -1090,83 +1278,10 @@ export async function syncOrderWithUpstream(
       }
     }
 
-    if (mappedStatus === "failed") {
-      const errReason = updated.failureMessage || "上游订阅失败";
-      const isUserCredErr = isCredentialOrAccountError(errReason);
-      const asyncRotations = (
-        order.subscriptionIdempotencyKey.match(/_ar\d+/g) ?? []
-      ).length;
-      const cachedCred = peekOrderCredential(orderNo);
-
-      if (
-        !isUserCredErr &&
-        cachedCred &&
-        asyncRotations < MAX_CARD_ROTATIONS &&
-        !getInFlightOrdersSet().has(orderNo)
-      ) {
-        const failedCardId = updated.cardId;
-        if (order.createCardProductCode) {
-          getOrderFailedBins(orderNo).add(order.createCardProductCode);
-        } else if (failedCardId) {
-          try {
-            const det = await getCardDetail(failedCardId);
-            const pCode = (det.envelope.data as { product_code?: string } | undefined)
-              ?.product_code;
-            if (pCode) getOrderFailedBins(orderNo).add(pCode);
-          } catch {}
-        }
-        const nextAr = asyncRotations + 1;
-        if (failedCardId) {
-          await cooldownAndSweepFailedCard(
-            updated.serviceCode,
-            failedCardId,
-            updated.orderNo,
-            10 + nextAr
-          );
-        }
-        const arTag = `_ar${nextAr}`;
-        updateStoredOrder(orderNo, {
-          status: "awaiting_credential",
-          upstreamTaskNo: undefined,
-          subscriptionSucceeded: null,
-          failureMessage: undefined,
-          createCardIdempotencyKey: `${order.createCardIdempotencyKey}${arTag}`,
-          createCardProductCode: undefined,
-          createCardInitialAmount: undefined,
-          rechargeIdempotencyKey: `${order.rechargeIdempotencyKey}${arTag}`,
-          subscriptionIdempotencyKey: `${order.subscriptionIdempotencyKey}${arTag}`,
-        });
-        const retried = await fulfillPaidOrder(orderNo, {
-          excludeCardId: failedCardId,
-        });
-        return retried.order;
-      }
-
-      consumeOrderCredential(orderNo);
-      if (updated.paymentMethod === "redeem_code" && updated.redeemCode) {
-        releaseRedeemCodeForOrder(updated.redeemCode, orderNo);
-      }
-      if (updated.cardId && !isUserCredErr) {
-        void cooldownAndSweepFailedCard(
-          updated.serviceCode,
-          updated.cardId,
-          updated.orderNo,
-          9
-        );
-      }
-      notifyOrderFailure({
-        orderNo: updated.orderNo,
-        planName: updated.planName,
-        paymentRegion: updated.paymentRegion,
-        amountCny: updated.amountCny,
-        targetEmail: updated.targetEmail,
-        reason: errReason,
-      });
-    }
-
     return toPublicOrder(updated, ephemeralCaptcha);
   } catch {
-    updateStoredOrder(orderNo, { lastPolledAt: now });
-    return toPublicOrder(order);
+    return toPublicOrder(getStoredOrder(orderNo) ?? order);
+  } finally {
+    syncPolls.delete(orderNo);
   }
 }

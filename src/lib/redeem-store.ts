@@ -202,7 +202,7 @@ export function createRedeemCodesBatch(input: {
     }
   });
 
-  tx();
+  tx.immediate();
   for (const item of created) {
     knownIndex.add(item.code);
   }

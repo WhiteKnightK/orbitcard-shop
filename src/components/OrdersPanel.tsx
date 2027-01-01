@@ -142,7 +142,7 @@ export function OrdersPanel({
             查单与自助激活
           </h2>
           <p className="mt-1 text-xs text-[var(--v-fg-muted)]">
-            无需登录，输入精确订单号（OP-...）即可同步进度；本机提交的订单会自动保存在下方
+            原付款浏览器输入订单号（OP-...）即可查单；跨设备电脑激活请粘贴原设备复制的「跨设备激活链接」
           </p>
         </div>
 
@@ -179,7 +179,7 @@ export function OrdersPanel({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="输入订单号（如 OP-XXXXXX-...）查询..."
+            placeholder="粘贴跨设备激活链接，或输入订单号（OP-XXXXXX-...）..."
             className="v-surface-subtle w-full rounded-full py-2.5 pr-4 pl-10 text-xs text-[var(--v-fg)] placeholder:text-[var(--v-fg-faint)] focus:border-[var(--v-border-strong)] focus:outline-none sm:text-sm"
           />
         </div>
@@ -245,7 +245,10 @@ export function OrdersPanel({
                   <div className="flex items-center gap-2.5">
                     <div className="text-right">
                       <div className="text-base font-bold tracking-tight tabular-nums text-[var(--v-fg)]">
-                        ¥{order.amountCny.toFixed(2)}
+                        {order.paymentMethod === "redeem_code" ||
+                        order.amountCny <= 0
+                          ? "卡密核销"
+                          : `¥${order.amountCny.toFixed(2)}`}
                       </div>
                       {order.subscriptionCancelled && (
                         <div className="text-[11px] text-emerald-500">

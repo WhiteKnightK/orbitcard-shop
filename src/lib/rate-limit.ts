@@ -32,7 +32,9 @@ function getLoginLocks() {
   return globalRateState.__orbitLoginLocks;
 }
 
-// 【功能】安全解析 JSON 对象请求体（拦截表单 Content-Type 跨站伪造，格式非法或非对象时统一返回 null）
+const MAX_JSON_BODY_BYTES = 1_048_576;
+
+// 【功能】安全解析 JSON 对象请求体（限制 1MB 原始体积、拦截表单 Content-Type 跨站伪造，格式非法或非对象时统一返回 null）
 export async function parseJsonObject(
   request: NextRequest
 ): Promise<Record<string, unknown> | null> {
@@ -44,8 +46,19 @@ export async function parseJsonObject(
   ) {
     return null;
   }
+  const clHeader = request.headers.get("content-length");
+  if (clHeader) {
+    const declaredLen = Number(clHeader);
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_JSON_BODY_BYTES) {
+      return null;
+    }
+  }
   try {
-    const parsed: unknown = await request.json();
+    const rawText = await request.text();
+    if (!rawText || Buffer.byteLength(rawText, "utf8") > MAX_JSON_BODY_BYTES) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(rawText);
     if (
       typeof parsed !== "object" ||
       parsed === null ||

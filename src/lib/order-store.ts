@@ -261,15 +261,29 @@ export function createStoredOrder(
   return getStoredOrder(orderNo)!;
 }
 
-// 【功能】写入或更新内存中的临时账号凭证（30 分钟有效，绝不落盘）
+const MAX_EPHEMERAL_CREDENTIALS = 1_000;
+
+// 【功能】写入或更新内存中的临时账号凭证（30 分钟有效、自动清理过期项与 1000 条容量上限，绝不落盘）
 export function setOrderCredential(
   orderNo: string,
   raw: string | Record<string, unknown>
 ): void {
   const creds = getCredentialsMap();
+  const now = Date.now();
+  for (const [k, v] of creds.entries()) {
+    if (now >= v.expiresAt) {
+      creds.delete(k);
+    }
+  }
+  creds.delete(orderNo);
+  while (creds.size >= MAX_EPHEMERAL_CREDENTIALS) {
+    const oldestKey = creds.keys().next().value;
+    if (oldestKey === undefined) break;
+    creds.delete(oldestKey);
+  }
   creds.set(orderNo, {
     raw,
-    expiresAt: Date.now() + 30 * 60 * 1000,
+    expiresAt: now + 30 * 60 * 1000,
   });
 }
 
@@ -582,7 +596,28 @@ function maskRedeemCodeForPublic(code?: string): string | undefined {
   return `${parts[0]}-${parts[1]}-****-${parts[parts.length - 1]}`;
 }
 
-// 【功能】将内部订单转为安全的前端响应结构（脱敏邮箱与卡密）
+// 【功能】对公开接口与下游白标接口返回的失败原因做脱敏清洗（隐去上游品牌、虚拟卡池内部术语与网关 5xx 细节）
+export function sanitizePublicFailureMessage(
+  msg?: string | null
+): string | undefined {
+  if (!msg) return undefined;
+  const trimmed = msg.trim();
+  if (!trimmed) return undefined;
+
+  const hasAutoReturnNote = trimmed.includes("卡密已自动退回");
+  const internalLeakPattern =
+    /orbitcard|已自动轮换支付卡|轮换支付卡|上游拒绝受理|上游订阅失败|card\s*declined|insufficient\s*balance|card\s*pool|auto\s*card\s*creation|auto-create|card\s*recharge|payment\s*card\s*list|virtual\s*card\s*product|product_code|product\s*codes|available_amount|available_balance|min_retained_balance|http\s*50\d|status\s*code\s*50\d|\b50[0234]\b.*(?:gateway|upstream|bad|error)|bad\s*gateway|internal\s*server\s*error|relay_tracking_timeout|another\s+card\s+creation|no\s+available\s+(?:active\s+)?(?:virtual\s+|payment\s+)?card/i;
+
+  if (internalLeakPattern.test(trimmed)) {
+    return hasAutoReturnNote
+      ? "直充发卡通道瞬时繁忙，卡密额度未扣除并已自动退回，请稍后重试"
+      : "直充发卡通道瞬时繁忙，卡密/订单额度未扣除，请稍后重试";
+  }
+
+  return trimmed.replace(/https?:\/\/[a-z0-9.-]*orbitcard\.cc[^\s)]*/gi, "");
+}
+
+// 【功能】将内部订单转为安全的前端响应结构（脱敏邮箱、卡密、卡密拿货价与内部通道错误）
 export function toPublicOrder(
   order: StoredOrder,
   ephemeralCaptcha?: CaptchaTask
@@ -595,7 +630,7 @@ export function toPublicOrder(
     paymentRegion: order.paymentRegion,
     seatConfiguration: order.seatConfiguration,
     seatQuantity: order.seatQuantity,
-    amountCny: order.amountCny,
+    amountCny: order.paymentMethod === "redeem_code" ? 0 : order.amountCny,
     paymentMethod: order.paymentMethod,
     redeemCode: maskRedeemCodeForPublic(order.redeemCode),
     status: order.status,
@@ -603,7 +638,7 @@ export function toPublicOrder(
     subscriptionCancelled: order.subscriptionCancelled,
     targetEmail: maskEmailForPublic(order.targetEmail),
     captcha: ephemeralCaptcha ?? order.captcha,
-    failureMessage: order.failureMessage,
+    failureMessage: sanitizePublicFailureMessage(order.failureMessage),
     cryptoPaidUsd: order.cryptoPaidUsd,
     cryptoOverpaidUsd: order.cryptoOverpaidUsd,
     activationGuide: isOrderEligibleForActivationGuide(order.status)
@@ -614,12 +649,14 @@ export function toPublicOrder(
   };
 }
 
-// 【功能】将内部订单转为管理后台完整财务与追踪结构
+// 【功能】将内部订单转为管理后台完整财务与追踪结构（保留真实金额与原始上游诊断报错）
 export function toAdminOrder(order: StoredOrder): AdminOrderRecord {
   return {
     ...toPublicOrder(order),
+    amountCny: order.amountCny,
     redeemCode: order.redeemCode,
     targetEmail: order.targetEmail,
+    failureMessage: order.failureMessage,
     estimatedUsd: order.estimatedUsd,
     actualCostUsd: order.actualCostUsd,
     serviceFeeUsdt: order.serviceFeeUsdt,

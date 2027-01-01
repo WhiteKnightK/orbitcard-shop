@@ -10,6 +10,7 @@ import { formatLocalTime, getDb, getInternalHmacSecret } from "@/lib/db";
 import {
   createStoredOrder,
   getStoredOrder,
+  sanitizePublicFailureMessage,
   toPublicOrder,
   updateStoredOrder,
 } from "@/lib/order-store";
@@ -596,7 +597,7 @@ export function registerReseller(input: {
       .get(newId) as ResellerRow;
   });
 
-  const row = tx();
+  const row = tx.immediate();
   return { account: mapResellerRow(row), apiSecret };
 }
 
@@ -1083,7 +1084,11 @@ export function computeDujiaoSignature(
     .digest("hex");
 }
 
-// 【功能】消费并登记 Dujiao-Next 下单签名一次性随机数（拦截 120 秒时间窗内的抓包重放扣款）
+const REPLAY_NONCE_TTL_MS = 260_000;
+const REPLAY_NONCE_PRUNE_THRESHOLD = 4_000;
+const REPLAY_NONCE_MAX_ENTRIES = 10_000;
+
+// 【功能】消费并登记 Dujiao-Next 下单签名一次性随机数（覆盖完整 ±120s 签名时间窗并带容量上限裁剪）
 function consumeDujiaoOrderReplayNonce(
   apiKey: string,
   tsRaw: string,
@@ -1094,7 +1099,7 @@ function consumeDujiaoOrderReplayNonce(
   }
   const store = globalResellerCache.__orbitDujiaoPostNonces;
   const now = Date.now();
-  if (store.size > 4000) {
+  if (store.size >= REPLAY_NONCE_PRUNE_THRESHOLD) {
     for (const [k, exp] of store.entries()) {
       if (exp <= now) store.delete(k);
     }
@@ -1104,7 +1109,12 @@ function consumeDujiaoOrderReplayNonce(
   if (existingExp && existingExp > now) {
     return false;
   }
-  store.set(nonceKey, now + 180_000);
+  while (store.size >= REPLAY_NONCE_MAX_ENTRIES) {
+    const oldestKey = store.keys().next().value;
+    if (oldestKey === undefined) break;
+    store.delete(oldestKey);
+  }
+  store.set(nonceKey, now + REPLAY_NONCE_TTL_MS);
   return true;
 }
 
@@ -1286,7 +1296,7 @@ export function verifySimpleResellerHeaders(
 }
 
 // 【功能】安全规范化站点根域名（仅保留 http/https 协议与合法主机端口，剥离一切路径与凭据防 Host 注入）
-function sanitizeHttpOrigin(raw?: string): string {
+export function sanitizeHttpOrigin(raw?: string): string {
   const trimmed = (raw || "").trim();
   if (!trimmed) return "";
   try {
@@ -1309,38 +1319,74 @@ export function resolveSiteOrigin(originHint?: string): string {
   return sanitizeHttpOrigin(originHint);
 }
 
-// 【功能】校验解析后的 IPv4/IPv6 地址是否为私网、回环或保留段（拦截 nip.io 等域名重绑定 SSRF）
-function isPrivateOrReservedIp(ip: string): boolean {
-  const clean = ip.trim().toLowerCase().replace(/^::ffff:/, "");
-  if (net.isIPv4(clean)) {
-    const p = clean.split(".").map((x) => Number(x));
-    if (
-      p[0] === 0 ||
-      p[0] === 10 ||
-      p[0] === 127 ||
-      (p[0] === 100 && p[1] >= 64 && p[1] <= 127) ||
-      (p[0] === 169 && p[1] === 254) ||
-      (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
-      (p[0] === 192 && p[1] === 168) ||
-      p[0] >= 224
-    ) {
+const RFC6890_BLOCK_LIST = (() => {
+  const bl = new net.BlockList();
+  bl.addSubnet("0.0.0.0", 8, "ipv4");
+  bl.addSubnet("10.0.0.0", 8, "ipv4");
+  bl.addSubnet("100.64.0.0", 10, "ipv4");
+  bl.addSubnet("127.0.0.0", 8, "ipv4");
+  bl.addSubnet("169.254.0.0", 16, "ipv4");
+  bl.addSubnet("172.16.0.0", 12, "ipv4");
+  bl.addSubnet("192.0.0.0", 24, "ipv4");
+  bl.addSubnet("192.0.2.0", 24, "ipv4");
+  bl.addSubnet("192.88.99.0", 24, "ipv4");
+  bl.addSubnet("192.168.0.0", 16, "ipv4");
+  bl.addSubnet("198.18.0.0", 15, "ipv4");
+  bl.addSubnet("198.51.100.0", 24, "ipv4");
+  bl.addSubnet("203.0.113.0", 24, "ipv4");
+  bl.addSubnet("224.0.0.0", 4, "ipv4");
+  bl.addSubnet("240.0.0.0", 4, "ipv4");
+  bl.addAddress("255.255.255.255", "ipv4");
+
+  bl.addAddress("::", "ipv6");
+  bl.addAddress("::1", "ipv6");
+  bl.addSubnet("::", 96, "ipv6");
+  bl.addSubnet("64:ff9b::", 96, "ipv6");
+  bl.addSubnet("64:ff9b:1::", 48, "ipv6");
+  bl.addSubnet("100::", 64, "ipv6");
+  bl.addSubnet("2001::", 32, "ipv6");
+  bl.addSubnet("2001:2::", 48, "ipv6");
+  bl.addSubnet("2001:db8::", 32, "ipv6");
+  bl.addSubnet("2002::", 16, "ipv6");
+  bl.addSubnet("fc00::", 7, "ipv6");
+  bl.addSubnet("fe80::", 10, "ipv6");
+  bl.addSubnet("ff00::", 8, "ipv6");
+  return bl;
+})();
+
+// 【功能】校验解析后的 IPv4/IPv6 地址是否为 RFC 6890 私网、回环、转换前缀、保留段或本机公网 IP（防 SSRF 绕过）
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const clean = (ip || "").trim().toLowerCase();
+  if (!clean || clean.includes("%")) {
+    return true;
+  }
+  const familyVer = net.isIP(clean);
+  if (familyVer !== 4 && familyVer !== 6) {
+    return true;
+  }
+  const type = familyVer === 6 ? "ipv6" : "ipv4";
+  if (RFC6890_BLOCK_LIST.check(clean, type)) {
+    return true;
+  }
+
+  const serverIpsRaw = (process.env.SERVER_PUBLIC_IP || "").trim();
+  if (serverIpsRaw) {
+    const serverBl = new net.BlockList();
+    for (const token of serverIpsRaw.split(/[\s,;]+/)) {
+      const candidate = token.trim().toLowerCase();
+      const candVer = net.isIP(candidate);
+      if (candVer === 4) {
+        serverBl.addAddress(candidate, "ipv4");
+      } else if (candVer === 6) {
+        serverBl.addAddress(candidate, "ipv6");
+      }
+    }
+    if (serverBl.check(clean, type)) {
       return true;
     }
-    return false;
   }
-  if (net.isIPv6(clean)) {
-    if (
-      clean === "::1" ||
-      clean === "::" ||
-      clean.startsWith("fc") ||
-      clean.startsWith("fd") ||
-      clean.startsWith("fe80:")
-    ) {
-      return true;
-    }
-    return false;
-  }
-  return true;
+
+  return false;
 }
 
 // 【功能】校验并规范化 Dujiao-Next 下游回调地址（强制公网 HTTPS、无凭据、路径固定为 /api/v1/upstream/callback）
@@ -1449,8 +1495,21 @@ async function triggerDownstreamDujiaoCallback(params: {
         path: fixedCallbackPath,
         method: "POST",
         timeout: 10_000,
-        lookup: (_host, _opts, cb) => {
-          cb(null, pinnedIp, pinnedFamily);
+        lookup: (_host, opts, cb) => {
+          const callback =
+            typeof opts === "function"
+              ? (opts as (
+                  err: NodeJS.ErrnoException | null,
+                  address: string | dns.LookupAddress[],
+                  family?: number
+                ) => void)
+              : cb;
+          if (!callback) return;
+          if (opts && typeof opts === "object" && opts.all) {
+            callback(null, [{ address: pinnedIp, family: pinnedFamily }]);
+            return;
+          }
+          callback(null, pinnedIp, pinnedFamily);
         },
         headers: {
           "Content-Type": "application/json",
@@ -1482,6 +1541,20 @@ async function triggerDownstreamDujiaoCallback(params: {
   });
 }
 
+// 【功能】按指定交付模式格式化采购单卡密交付载荷文本（保持初次发货与幂等重试在全部上游端点一致）
+function applyDeliveryModeToOrder(
+  order: ResellerOrderRecord,
+  deliveryMode?: "code_only" | "whitelabel_link"
+): ResellerOrderRecord {
+  if (deliveryMode === "code_only") {
+    return {
+      ...order,
+      payloadText: order.cards.join("\n"),
+    };
+  }
+  return order;
+}
+
 // 【功能】分销商原子扣减钱包余额并实时制卡发货（含幂等键防重扣、上游实时成本防亏本保护与回调通知）
 export async function purchaseWholesaleCards(input: {
   resellerId: number;
@@ -1491,6 +1564,7 @@ export async function purchaseWholesaleCards(input: {
   callbackUrl?: string;
   traceId?: string;
   originHint?: string;
+  deliveryMode?: "code_only" | "whitelabel_link";
 }): Promise<
   | { ok: true; order: ResellerOrderRecord; idempotentHit: boolean }
   | { ok: false; httpStatus: number; errorCode: string; errorMessage: string }
@@ -1533,7 +1607,10 @@ export async function purchaseWholesaleCards(input: {
     if (existingRow) {
       return {
         ok: true,
-        order: mapResellerOrderRow(existingRow),
+        order: applyDeliveryModeToOrder(
+          mapResellerOrderRow(existingRow),
+          input.deliveryMode
+        ),
         idempotentHit: true,
       };
     }
@@ -1674,8 +1751,9 @@ export async function purchaseWholesaleCards(input: {
       });
 
       const cardCodes = cards.map((c) => c.code);
+      const useCodeOnly = input.deliveryMode === "code_only";
       const payloadLines = cardCodes.map((code) =>
-        siteOrigin
+        !useCodeOnly && siteOrigin
           ? `卡密：${code} ｜ 自助充值地址：${siteOrigin}/redeem?code=${code}`
           : code
       );
@@ -1730,8 +1808,11 @@ export async function purchaseWholesaleCards(input: {
       return { row: createdRow, idempotentHit: false };
     });
 
-    const out = tx();
-    const mapped = mapResellerOrderRow(out.row);
+    const out = tx.immediate();
+    const mapped = applyDeliveryModeToOrder(
+      mapResellerOrderRow(out.row),
+      input.deliveryMode
+    );
 
     if (!out.idempotentHit && cleanCallback) {
       try {
@@ -1842,6 +1923,40 @@ function extractNormalizedCardCodes(input: string | string[]): string[] {
   return unique;
 }
 
+// 【功能】校验指定兑换卡密是否归属于当前分销商名下的采购订单（严格租户隔离防越权核销）
+export function doesResellerOwnRedeemCode(
+  resellerId: number,
+  rawCode: string
+): boolean {
+  const norm = rawCode.trim().toUpperCase().replace(/\s+/g, "");
+  if (!norm || !/^OC-[A-Z0-9-]{10,60}$/.test(norm)) {
+    return false;
+  }
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT cards_json FROM reseller_orders WHERE reseller_id = ? AND cards_json LIKE ? ORDER BY id DESC"
+    )
+    .all(resellerId, `%${norm}%`) as Array<{ cards_json: string }>;
+
+  for (const r of rows) {
+    try {
+      const arr = JSON.parse(r.cards_json);
+      if (
+        Array.isArray(arr) &&
+        arr.some(
+          (item) =>
+            typeof item === "string" &&
+            item.trim().toUpperCase() === norm
+        )
+      ) {
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
 // 【功能】查询当前分销商名下已采购卡密的实时核销状态与售后失败原因（严格租户归属隔离，防跨租户越权探测）
 export function inspectResellerCardsStatus(
   resellerId: number,
@@ -1889,14 +2004,19 @@ export function inspectResellerCardsStatus(
   }
 
   const selectCardStmt = db.prepare(
-    `SELECT code, service_code, plan_type, plan_name, payment_region, status, used_at
+    `SELECT code, service_code, plan_type, plan_name, payment_region, status, order_no, used_at
      FROM redeem_codes WHERE code = ?`
+  );
+  const selectOrderByNoStmt = db.prepare(
+    `SELECT status, subscription_succeeded, target_email, failure_message, updated_at
+     FROM orders
+     WHERE order_no = ?`
   );
   const selectLatestRedeemOrderStmt = db.prepare(
     `SELECT status, subscription_succeeded, target_email, failure_message, updated_at
      FROM orders
      WHERE redeem_code = ?
-     ORDER BY created_at DESC LIMIT 1`
+     ORDER BY rowid DESC LIMIT 1`
   );
 
   const results: ResellerCardStatusItem[] = [];
@@ -1920,6 +2040,7 @@ export function inspectResellerCardsStatus(
           plan_name: string;
           payment_region: string;
           status: string;
+          order_no: string | null;
           used_at: string | null;
         }
       | undefined;
@@ -1934,15 +2055,22 @@ export function inspectResellerCardsStatus(
       continue;
     }
 
-    const latestOrder = selectLatestRedeemOrderStmt.get(code) as
-      | {
-          status: string;
-          subscription_succeeded: number | null;
-          target_email: string | null;
-          failure_message: string | null;
-          updated_at: string;
-        }
-      | undefined;
+    type BoundOrderSummary = {
+      status: string;
+      subscription_succeeded: number | null;
+      target_email: string | null;
+      failure_message: string | null;
+      updated_at: string;
+    };
+
+    const latestOrder = (
+      cardRow.order_no
+        ? (selectOrderByNoStmt.get(cardRow.order_no) as
+            | BoundOrderSummary
+            | undefined)
+        : undefined
+    ) ??
+      (selectLatestRedeemOrderStmt.get(code) as BoundOrderSummary | undefined);
 
     if (cardRow.status === "disabled") {
       results.push({
@@ -1962,9 +2090,10 @@ export function inspectResellerCardsStatus(
     }
 
     if (cardRow.status === "unused") {
-      const hadFailedAttempt =
+      const hadFailedAttempt = Boolean(
         latestOrder &&
-        (latestOrder.status === "failed" || Boolean(latestOrder.failure_message));
+          (latestOrder.status === "failed" || Boolean(latestOrder.failure_message))
+      );
       results.push({
         code,
         owned: true,
@@ -1981,25 +2110,25 @@ export function inspectResellerCardsStatus(
         paymentRegion: cardRow.payment_region,
         maskedTargetEmail: maskBuyerEmailForReseller(latestOrder?.target_email),
         lastFailureReason: hadFailedAttempt
-          ? latestOrder?.failure_message || "买家上次提交的充值凭证校验未通过"
+          ? sanitizePublicFailureMessage(latestOrder?.failure_message) ||
+            "买家上次提交的充值凭证校验未通过"
           : undefined,
       });
       continue;
     }
 
-    const isProcessing =
+    const isConfirmedSucceeded = Boolean(
       latestOrder &&
-      (latestOrder.status === "processing" ||
-        latestOrder.status === "queued" ||
-        latestOrder.status === "awaiting_captcha" ||
-        latestOrder.status === "captcha_submitted");
+        (latestOrder.status === "succeeded" ||
+          latestOrder.subscription_succeeded === 1)
+    );
 
-    if (isProcessing) {
+    if (isConfirmedSucceeded) {
       results.push({
         code,
         owned: true,
-        stage: "processing",
-        stageLabel: "买家正在核销开通中",
+        stage: "redeemed_succeeded",
+        stageLabel: "已核销充值成功",
         wsOrderNo: ownerMeta.wsOrderNo,
         downstreamOrderNo: ownerMeta.downstreamOrderNo,
         purchasedAt: ownerMeta.purchasedAt,
@@ -2016,8 +2145,8 @@ export function inspectResellerCardsStatus(
     results.push({
       code,
       owned: true,
-      stage: "redeemed_succeeded",
-      stageLabel: "已核销充值成功",
+      stage: "processing",
+      stageLabel: "买家正在核销开通中",
       wsOrderNo: ownerMeta.wsOrderNo,
       downstreamOrderNo: ownerMeta.downstreamOrderNo,
       purchasedAt: ownerMeta.purchasedAt,
@@ -2027,6 +2156,9 @@ export function inspectResellerCardsStatus(
       paymentRegion: cardRow.payment_region,
       usedAt: cardRow.used_at || latestOrder?.updated_at,
       maskedTargetEmail: maskBuyerEmailForReseller(latestOrder?.target_email),
+      lastFailureReason: sanitizePublicFailureMessage(
+        latestOrder?.failure_message
+      ),
     });
   }
 
@@ -2213,7 +2345,7 @@ export function settleResellerTopupOrder(orderNo: string): SubscriptionOrder {
     ).run(now, orderNo);
   });
 
-  tx();
+  tx.immediate();
   const updated = getStoredOrder(orderNo) ?? updateStoredOrder(orderNo, { status: "succeeded" })!;
   return toPublicOrder(updated);
 }
@@ -2423,5 +2555,5 @@ export function adminUpdateReseller(input: {
     return mapResellerRow(updated);
   });
 
-  return tx();
+  return tx.immediate();
 }

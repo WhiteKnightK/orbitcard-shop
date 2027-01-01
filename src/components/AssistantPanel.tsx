@@ -39,6 +39,82 @@ const TARGET_UPGRADES = [
   { code: "chatgptpromax", label: "ChatGPT Pro $500" },
 ];
 
+const LOCAL_ORDER_CLAIMS_KEY = "orbitpay.order_claims";
+
+// 【功能】读取本地存储的订单归属权签名 Map（严格校验键值格式防原型链属性注入）
+function readSavedOrderClaimsMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  if (typeof window === "undefined") return map;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ORDER_CLAIMS_KEY);
+    if (!raw) return map;
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        const normNo = k.trim().toUpperCase();
+        const normTok = typeof v === "string" ? v.trim().toLowerCase() : "";
+        if (
+          /^OP-[A-Z0-9-]{6,40}$/.test(normNo) &&
+          /^[a-f0-9]{24}$/.test(normTok)
+        ) {
+          map.set(normNo, normTok);
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+
+// 【功能】保存单笔订单归属权签名到本地（通过 Map 构造消除动态属性注入）
+function saveOrderClaimLocally(orderNo: string, claimToken?: string) {
+  if (typeof window === "undefined" || !orderNo || !claimToken) return;
+  const normNo = orderNo.trim().toUpperCase();
+  const normTok = claimToken.trim().toLowerCase();
+  if (
+    !/^OP-[A-Z0-9-]{6,40}$/.test(normNo) ||
+    !/^[a-f0-9]{24}$/.test(normTok)
+  ) {
+    return;
+  }
+  try {
+    const map = readSavedOrderClaimsMap();
+    map.delete(normNo);
+    map.set(normNo, normTok);
+    const entries = Array.from(map.entries()).slice(-50);
+    window.localStorage.setItem(
+      LOCAL_ORDER_CLAIMS_KEY,
+      JSON.stringify(Object.fromEntries(entries))
+    );
+  } catch {}
+}
+
+// 【功能】从输入的订单号或完整专属激活链接中解析订单号与归属权签名
+function parseAssistantOrderInput(raw: string): {
+  orderNo: string;
+  claimToken?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { orderNo: "" };
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes("orderNo=")) {
+    try {
+      const u = new URL(
+        trimmed.startsWith("http")
+          ? trimmed
+          : `https://local.invalid/${trimmed.replace(/^\/+/, "")}`
+      );
+      const no = (u.searchParams.get("orderNo") || "").trim().toUpperCase();
+      const claim = (u.searchParams.get("claim") || "").trim().toLowerCase();
+      if (no) {
+        return {
+          orderNo: no,
+          claimToken: /^[a-f0-9]{24}$/.test(claim) ? claim : undefined,
+        };
+      }
+    } catch {}
+  }
+  return { orderNo: trimmed.toUpperCase() };
+}
+
 // 【功能】按币种最小单位格式化金额显示
 function formatMinorAmount(amount: number, currency: string): string {
   const zeroDecimal = ["JPY", "KRW", "VND", "CLP"].includes(
@@ -53,6 +129,7 @@ export function AssistantPanel() {
   const [orderNoInput, setOrderNoInput] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [unlockedOrderNo, setUnlockedOrderNo] = useState<string | null>(null);
+  const [unlockedClaimToken, setUnlockedClaimToken] = useState<string>("");
   const [guide, setGuide] = useState<ActivationGuideInfo | null>(null);
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
@@ -70,19 +147,28 @@ export function AssistantPanel() {
   const [error, setError] = useState<string | null>(null);
 
   const handleUnlockByOrder = async () => {
-    const cleaned = orderNoInput.trim().toUpperCase();
+    const parsedInput = parseAssistantOrderInput(orderNoInput);
+    const cleaned = parsedInput.orderNo;
     if (!cleaned) {
-      setUnlockError("请先输入本店已付款的 OP- 开头订单号");
+      setUnlockError("请先输入本店已付款的 OP- 开头订单号或粘贴跨设备激活链接");
       return;
     }
     setUnlocking(true);
     setUnlockError(null);
     try {
+      const candidateClaim =
+        parsedInput.claimToken ||
+        readSavedOrderClaimsMap().get(cleaned) ||
+        "";
       const res = await fetch(`/api/orders/${encodeURIComponent(cleaned)}`, {
+        headers: candidateClaim
+          ? { "X-Order-Claim": candidateClaim }
+          : undefined,
         cache: "no-store",
       });
       const json = (await res.json().catch(() => ({}))) as {
         order?: SubscriptionOrder;
+        claimVerified?: boolean;
         error?: string;
       };
       if (!res.ok || !json.order) {
@@ -93,7 +179,17 @@ export function AssistantPanel() {
         setUnlockError("该订单尚未完成付款，请先完成订单支付后再使用自助检测");
         return;
       }
+      if (!json.claimVerified) {
+        setUnlockError(
+          "跨设备访问需校验订单归属签名：请在原下单设备上复制「跨设备激活链接」完整粘贴到上方输入框重试，或在原付款浏览器中打开本页"
+        );
+        return;
+      }
+      if (parsedInput.claimToken) {
+        saveOrderClaimLocally(json.order.orderNo, parsedInput.claimToken);
+      }
       setUnlockedOrderNo(json.order.orderNo);
+      setUnlockedClaimToken(candidateClaim);
       setGuide(json.order.activationGuide);
     } catch {
       setUnlockError("网络异常，请稍后重试");
@@ -115,6 +211,10 @@ export function AssistantPanel() {
         body: JSON.stringify({
           action: "upgrade-price",
           orderNo: unlockedOrderNo,
+          claimToken:
+            unlockedClaimToken ||
+            readSavedOrderClaimsMap().get(unlockedOrderNo) ||
+            "",
           session: sessionObj,
           targetPlan: planCode,
         }),
@@ -158,6 +258,10 @@ export function AssistantPanel() {
         body: JSON.stringify({
           action: "session",
           orderNo: unlockedOrderNo,
+          claimToken:
+            unlockedClaimToken ||
+            readSavedOrderClaimsMap().get(unlockedOrderNo) ||
+            "",
           session: parsed,
         }),
       });
@@ -194,6 +298,10 @@ export function AssistantPanel() {
         body: JSON.stringify({
           action: "auto-renewal",
           orderNo: unlockedOrderNo,
+          claimToken:
+            unlockedClaimToken ||
+            readSavedOrderClaimsMap().get(unlockedOrderNo) ||
+            "",
           session: activeSessionObj,
           accountId: account.accountId,
           enabled: nextEnabled,
@@ -222,6 +330,10 @@ export function AssistantPanel() {
       body: JSON.stringify({
         action: "billing-portal",
         orderNo: unlockedOrderNo,
+        claimToken:
+          unlockedClaimToken ||
+          readSavedOrderClaimsMap().get(unlockedOrderNo) ||
+          "",
         session: activeSessionObj,
       }),
     });
@@ -258,7 +370,9 @@ export function AssistantPanel() {
             <div className="v-surface-subtle rounded-2xl p-4">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--v-fg)]">
                 <Lock className="h-3.5 w-3.5 text-[var(--v-accent)]" />
-                <span>请输入本店已付款订单号（OP- 开头）解锁售后检测</span>
+                <span>
+                  原付款浏览器输入订单号（OP- 开头），或跨设备直接粘贴「专属激活链接」解锁售后检测
+                </span>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <div className="relative flex-1">
@@ -266,8 +380,8 @@ export function AssistantPanel() {
                   <input
                     type="text"
                     value={orderNoInput}
-                    onChange={(e) => setOrderNoInput(e.target.value.toUpperCase())}
-                    placeholder="OP-XXXXXX-XXXXXXXXXXXX"
+                    onChange={(e) => setOrderNoInput(e.target.value)}
+                    placeholder="粘贴跨设备激活链接，或原浏览器输入 OP-XXXXXX-..."
                     className="v-surface-muted w-full rounded-xl py-2.5 pr-3 pl-10 font-mono text-xs text-[var(--v-fg)] focus:outline-none"
                   />
                 </div>
@@ -301,6 +415,7 @@ export function AssistantPanel() {
                 type="button"
                 onClick={() => {
                   setUnlockedOrderNo(null);
+                  setUnlockedClaimToken("");
                   setGuide(null);
                   setAccount(null);
                   setActiveSessionObj(null);
